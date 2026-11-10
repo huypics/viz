@@ -496,14 +496,27 @@ import DotLottie
                 guard !Task.isCancelled else { return }
                 let url = ProjectStore.mediaURL(for: snapshot, item: item)
                 if item.kind == .image {
-                    if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                       let frame = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceThumbnailMaxPixelSize: 240
-                       ] as CFDictionary) {
-                        images[item.id] = UIImage(cgImage: frame)
+                    let worker = Task.detached(priority: .utility) { () -> Data? in
+                        guard !Task.isCancelled,
+                              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                              let frame = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                kCGImageSourceCreateThumbnailWithTransform: true,
+                                kCGImageSourceThumbnailMaxPixelSize: 240
+                              ] as CFDictionary) else { return nil }
+                        let bytes = NSMutableData()
+                        guard let destination = CGImageDestinationCreateWithData(bytes, "public.png" as CFString, 1, nil) else { return nil }
+                        CGImageDestinationAddImage(destination, frame, nil)
+                        guard !Task.isCancelled, CGImageDestinationFinalize(destination) else { return nil }
+                        return bytes as Data
                     }
+                    let data = await withTaskCancellationHandler {
+                        await worker.value
+                    } onCancel: {
+                        worker.cancel()
+                    }
+                    guard !Task.isCancelled else { return }
+                    if let data, let image = UIImage(data: data) { images[item.id] = image }
                     if let image = images[item.id] { strips[item.id] = [image] }
                     continue
                 }

@@ -27,3 +27,7 @@ After installing the built app using `xcrun simctl install`, DEBUG launch argume
 ## Next priorities
 
 See `NEXT_SESSION.md`: implement real per-clip crop with preview/export parity; responsive rotate; reliable layer drag/auto-scroll; profile and reproduce actual gesture latency; complete touch-driven regression before UI expansion. No remote backup should contain the existing Git history or QA screenshots of personal media.
+
+## Viz 4.0 clean branch update
+
+The clean source root is `85e87fbdc482498853ce2745bf782c6279523436`; the private `huypics/viz` remote was empty and received only that sanitized root on `main` and `redesign/viz-4`. Continue development on `redesign/viz-4`; do not import the original repository's personal-media history. This iteration moves still-image timeline thumbnail decoding off the main actor. It does not complete crop, real-time rotation, auto-scroll or end-to-end touch/export validation. See `QA/VIZ_40_PERFORMANCE.md`, `QA/VIZ_40_TEST_RESULTS.md`, and `QA/VIZ_40_SCORECARD.md`. Schematic layout ideas are in `QA/Viz40/CONCEPTS.md`.
