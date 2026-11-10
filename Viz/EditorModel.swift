@@ -225,6 +225,9 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
     }
 
     private func schedulePlayerRebuild() {
+        // Invalidate an in-flight build as soon as a newer edit arrives, rather than
+        // allowing it to install during the debounce interval for the newer draft.
+        playerBuildTask?.cancel()
         rebuildTask?.cancel()
         rebuildTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(120))

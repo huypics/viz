@@ -3,6 +3,10 @@ import AVKit
 import CoreImage
 import PhotosUI
 import UniformTypeIdentifiers
+#if DEBUG
+import os
+private let vizInteractionLog = OSLog(subsystem: "studio.viz.videoeditor", category: "Interaction")
+#endif
 
 struct PlayerCanvas: UIViewRepresentable {
     let player: AVPlayer
@@ -43,6 +47,12 @@ struct EditorView: View {
     @State private var timelinePosition = ScrollPosition()
     @State private var timelineUserScrolling = false
     @State private var timelineTrimming = false
+    @State private var timelineOffset: CGFloat = 0
+    @State private var layerScrollDelta: CGFloat = 0
+    @State private var layerDragX: CGFloat?
+    @State private var layerScrollTask: Task<Void, Never>?
+    @State private var timelineViewport: CGRect = .zero
+    @State private var timelineMaxOffset: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
     init(project: VideoProject) {
         _model = State(initialValue: EditorModel(project: project))
@@ -122,7 +132,7 @@ struct EditorView: View {
                                     .foregroundStyle(.white).shadow(color: .black.opacity(0.8), radius: 3)
                                     .frame(width: 44, height: 44)
                                     .opacity(model.isPlaying && !showPlaybackControl ? 0.45 : 1)
-                            }.accessibilityLabel(model.isPlaying ? "Pause" : "Play")
+                            }.accessibilityLabel(model.isPlaying ? "Pause" : "Play").accessibilityIdentifier("editor.playback")
                         }
                         .frame(width: videoWidth, height: 44)
                         .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: VizCorners.extraSmall, bottomTrailingRadius: VizCorners.extraSmall))
@@ -184,6 +194,9 @@ struct EditorView: View {
         }
         #if DEBUG
         .onAppear {
+            let arguments = ProcessInfo.processInfo.arguments
+            if let index = arguments.firstIndex(of: "-VizUISeek"), arguments.indices.contains(index + 1),
+               let time = Double(arguments[index + 1]) { model.seek(to: time) }
             if ProcessInfo.processInfo.arguments.contains("selectedGIF") { model.seek(to: 0.3) }
             if ProcessInfo.processInfo.arguments.contains("selectedText"), let text = model.project.textLayers.first {
                 model.seek(to: min(text.end - 0.05, text.start + 0.2))
@@ -313,6 +326,7 @@ struct EditorView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(layersExpanded ? String(localized: "Hide layers", table: "Viz22") : String(localized: "Show layers", table: "Viz22"))
+                    .accessibilityIdentifier("timeline.layers.toggle")
                 }
             multiClipTimeline
         }.padding(.horizontal, VizSpacing.s12).padding(.vertical, VizSpacing.s4)
@@ -378,17 +392,26 @@ struct EditorView: View {
                   timelineUserScrolling = phase == .interacting || phase == .decelerating
               }
               .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, offset in
-                  guard timelineUserScrolling else { return }
+                  timelineOffset = offset
+                  guard timelineUserScrolling, layerDragX == nil else { return }
                   let time = max(0, min(model.project.playbackDuration, Double(offset / pixelsPerSecond)))
                   model.seek(to: model.project.mainTrack == nil ? model.project.trimStart + time * model.project.speed : time)
               }
               .onChange(of: projectTime) { _, time in
-                  if !timelineUserScrolling && !timelineTrimming { timelinePosition.scrollTo(x: CGFloat(time) * pixelsPerSecond) }
+                  if !timelineUserScrolling && !timelineTrimming && layerDragX == nil { timelinePosition.scrollTo(x: CGFloat(time) * pixelsPerSecond) }
               }
-              .onAppear { timelinePosition.scrollTo(x: CGFloat(projectTime) * pixelsPerSecond) }
+              .onAppear {
+                  timelineViewport = geometry.frame(in: .global)
+                  timelineMaxOffset = trackWidth
+                  timelinePosition.scrollTo(x: CGFloat(projectTime) * pixelsPerSecond)
+              }
+              .onChange(of: geometry.frame(in: .global)) { _, frame in timelineViewport = frame }
+              .onChange(of: trackWidth) { _, width in timelineMaxOffset = width }
+              .onDisappear { stopLayerScroll() }
               .overlay {
                   Rectangle().fill(.white).frame(width: 2).allowsHitTesting(false)
               }
+              .accessibilityIdentifier("timeline.scroll")
               .accessibilityLabel(String(localized: "Scrub project timeline", table: "Viz24"))
               .accessibilityValue(timecode(projectTime))
               .accessibilityAdjustableAction { direction in
@@ -399,6 +422,34 @@ struct EditorView: View {
             }
             .frame(height: VizTimelineLayout.mainHeight + (layerHeight > 0 ? layerHeight + VizTimelineLayout.rowGap : 0))
         }
+    }
+
+    private func updateLayerScroll(_ x: CGFloat?) {
+        guard let x else { stopLayerScroll(); return }
+        if layerDragX == nil { layerScrollDelta = 0 }
+        layerDragX = x
+        guard layerScrollTask == nil else { return }
+        layerScrollTask = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard !Task.isCancelled, let finger = layerDragX else { break }
+                let edge: CGFloat = 48
+                let left = max(0, min(1, (timelineViewport.minX + edge - finger) / edge))
+                let right = max(0, min(1, (finger - timelineViewport.maxX + edge) / edge))
+                let step = (right - left) * 6
+                let next = min(timelineMaxOffset, max(0, timelineOffset + step))
+                let delta = next - timelineOffset
+                if delta != 0 {
+                    timelineOffset = next
+                    layerScrollDelta += delta
+                    timelinePosition.scrollTo(x: next)
+                }
+            }
+        }
+    }
+
+    private func stopLayerScroll() {
+        layerScrollTask?.cancel(); layerScrollTask = nil; layerDragX = nil; layerScrollDelta = 0
     }
 
     private func canSplit(_ item: MainTrackItem) -> Bool {
@@ -477,7 +528,7 @@ struct EditorView: View {
         ScrollView {
             LazyVStack(spacing: VizTimelineLayout.rowGap) {
                 ForEach(model.project.textLayers.filter { visibleLayerIDs.contains($0.id) }) { layer in
-                    layerRow(icon: .text, label: layer.text, start: layer.start, end: layer.end,
+                    layerRow(id: layer.id, icon: .text, label: layer.text, start: layer.start, end: layer.end,
                              selected: selectedTextID == layer.id, tool: .text) { value in
                         model.updateInteractiveEdit { project in
                             guard let index = project.textLayers.firstIndex(where: { $0.id == layer.id }) else { return }
@@ -504,7 +555,7 @@ struct EditorView: View {
                     } onDelete: { model.change { $0.textLayers.removeAll { $0.id == layer.id } } }
                 }
                 ForEach(model.project.stickerLayers.filter { visibleLayerIDs.contains($0.id) }) { layer in
-                    layerRow(icon: .sticker, label: layer.name, start: layer.start, end: layer.end,
+                    layerRow(id: layer.id, icon: .sticker, label: layer.name, start: layer.start, end: layer.end,
                              selected: selectedStickerID == layer.id, tool: .sticker) { value in
                         model.updateInteractiveEdit { project in
                             guard let index = project.stickerLayers.firstIndex(where: { $0.id == layer.id }) else { return }
@@ -531,7 +582,7 @@ struct EditorView: View {
                     } onDelete: { model.change { $0.stickerLayers.removeAll { $0.id == layer.id } } }
                 }
                 ForEach(model.project.imageOverlays.filter { visibleLayerIDs.contains($0.id) }) { layer in
-                    layerRow(icon: .overlay, label: "Photo", start: layer.start, end: layer.end,
+                    layerRow(id: layer.id, icon: .overlay, label: "Photo", start: layer.start, end: layer.end,
                              selected: selectedOverlayID == layer.id, tool: .overlay) { value in
                         model.updateInteractiveEdit { project in
                             guard let index = project.imageOverlays.firstIndex(where: { $0.id == layer.id }) else { return }
@@ -558,7 +609,7 @@ struct EditorView: View {
                     } onDelete: { model.change { $0.imageOverlays.removeAll { $0.id == layer.id } } }
                 }
                 ForEach(model.project.audioLayers.filter { visibleLayerIDs.contains($0.id) }) { layer in
-                    layerRow(icon: .sound, label: layer.name, start: layer.start, end: layer.start + layer.duration,
+                    layerRow(id: layer.id, icon: .sound, label: layer.name, start: layer.start, end: layer.start + layer.duration,
                              selected: selectedAudioID == layer.id, tool: .sound, tint: layer.kind == .music ? VizColors.trackMusic : layer.kind == .voice ? VizColors.trackVoice : VizColors.trackSound) { value in
                         model.updateInteractiveEdit { project in
                             guard let index = project.audioLayers.firstIndex(where: { $0.id == layer.id }) else { return }
@@ -580,11 +631,12 @@ struct EditorView: View {
         }.frame(maxHeight: VizTimelineLayout.maxLayerHeight)
     }
 
-    private func layerRow(icon: VizIcon.Symbol, label: String, start: Double, end: Double,
+    private func layerRow(id: UUID, icon: VizIcon.Symbol, label: String, start: Double, end: Double,
                           selected: Bool, tool: EditorTool, tint: Color? = nil, onMove: @escaping (Double) -> Void,
                           onSelect: @escaping () -> Void, onResize: @escaping (Double, Double) -> Void, onReset: (() -> Void)? = nil,
                           onDuplicate: @escaping () -> Void, onDelete: @escaping () -> Void) -> some View {
-        LayerTimelineRow(icon: icon, label: label, start: start, end: end,
+        LayerTimelineRow(id: id, icon: icon, label: label, start: start, end: end,
+                         autoScrollDelta: layerScrollDelta, onDragPosition: updateLayerScroll,
                          range: model.project.mainTrack == nil ? model.project.trimStart...model.project.trimEnd : 0...model.project.playbackDuration,
                          snapPoints: layerSnapPoints,
                          tint: tint ?? (icon == .text ? VizColors.trackText : icon == .sticker ? VizColors.trackSticker : VizColors.trackImage),
@@ -645,7 +697,7 @@ struct EditorView: View {
                 }
             }.padding(.horizontal, VizSpacing.s12)
         }
-        .frame(height: 70).background(VizColors.surfaceElevated)
+        .frame(height: 70).background(VizColors.surfaceElevated).accessibilityIdentifier("editor.toolDock")
     }
     private func toolButton(_ title: String, icon: VizIcon.Symbol, tool: EditorTool, disabled: Bool = false) -> some View {
         Button {
@@ -935,10 +987,13 @@ struct FilterThumbnail: View {
 }
 
 private struct LayerTimelineRow: View {
+    let id: UUID
     let icon: VizIcon.Symbol
     let label: String
     let start: Double
     let end: Double
+    let autoScrollDelta: CGFloat
+    let onDragPosition: (CGFloat?) -> Void
     let range: ClosedRange<Double>
     let snapPoints: [Double]
     let tint: Color
@@ -954,7 +1009,9 @@ private struct LayerTimelineRow: View {
     let onDelete: () -> Void
     @State private var dragOrigin: Double?
     @State private var moveTranslation: CGFloat = 0
+    @State private var fingerTranslation: CGFloat = 0
     @State private var edgeOrigin: Double?
+    @GestureState private var moveGestureActive = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -975,27 +1032,49 @@ private struct LayerTimelineRow: View {
                             .padding(.horizontal, VizSpacing.s8)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        .overlay(alignment: .trailing) {
+                            if let origin = dragOrigin {
+                                Text(String(format: "%.1fs", origin + Double(moveTranslation / max(1, geometry.size.width)) * duration))
+                                    .font(VizTypography.caption).monospacedDigit()
+                                    .padding(.horizontal, 6).background(.black.opacity(0.7), in: Capsule())
+                            }
+                        }
                         .frame(width: width, height: VizTimelineLayout.layerHeight)
                         .offset(x: geometry.size.width * left + moveTranslation)
                         .opacity(dragOrigin == nil ? 1 : 0.8)
                         .contentShape(Rectangle())
                         .onTapGesture(perform: onSelect)
-                        .gesture(LongPressGesture(minimumDuration: 0.35).sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                        .accessibilityIdentifier("timeline.layer.\(id.uuidString)")
+                        .accessibilityValue(String(format: "%.3f,%.3f", start, end))
+                        .highPriorityGesture(LongPressGesture(minimumDuration: 0.35).sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                            .updating($moveGestureActive) { value, active, _ in
+                                if case .second(true, _) = value { active = true }
+                            }
                             .onChanged { value in
                                 guard case .second(true, let drag?) = value else { return }
-                                if dragOrigin == nil { onSelect(); dragOrigin = start; onBeginEdit(); UISelectionFeedbackGenerator().selectionChanged() }
+                                if dragOrigin == nil {
+#if DEBUG
+                                    os_signpost(.event, log: vizInteractionLog, name: "Layer drag began")
+#endif
+                                    onSelect(); dragOrigin = start; onBeginEdit(); UISelectionFeedbackGenerator().selectionChanged()
+                                }
+                                onDragPosition(drag.location.x)
+                                fingerTranslation = drag.translation.width
                                 let length = max(0.05, end - start)
-                                let proposed = VizTimelineLayout.movedStart(origin: dragOrigin ?? start, translation: drag.translation.width, width: geometry.size.width, range: range, length: length)
+                                let proposed = VizTimelineLayout.movedStart(origin: dragOrigin ?? start, translation: drag.translation.width + autoScrollDelta, width: geometry.size.width, range: range, length: length)
                                 let target = VizTimelineLayout.snappedStart(proposed, length: length, boundaries: snapPoints, tolerance: 5 * duration / max(1, geometry.size.width), range: range)
                                 moveTranslation = CGFloat((target - (dragOrigin ?? start)) / duration) * geometry.size.width
+#if DEBUG
+                                os_signpost(.event, log: vizInteractionLog, name: "Layer drag state updated")
+#endif
                             }.onEnded { value in
                                 if case .second(true, let drag?) = value, let origin = dragOrigin {
                                     let length = max(0.05, end - start)
-                                    let proposed = VizTimelineLayout.movedStart(origin: origin, translation: drag.translation.width, width: geometry.size.width, range: range, length: length)
+                                    let proposed = VizTimelineLayout.movedStart(origin: origin, translation: drag.translation.width + autoScrollDelta, width: geometry.size.width, range: range, length: length)
                                     let target = VizTimelineLayout.snappedStart(proposed, length: length, boundaries: snapPoints, tolerance: 5 * duration / max(1, geometry.size.width), range: range)
                                     onMove(target)
                                 }
-                                dragOrigin = nil; moveTranslation = 0; onEndEdit(); UISelectionFeedbackGenerator().selectionChanged()
+                                dragOrigin = nil; moveTranslation = 0; fingerTranslation = 0; onDragPosition(nil); onEndEdit(); UISelectionFeedbackGenerator().selectionChanged()
                             })
                     if selected && dragOrigin == nil {
                         edgeHandle(isStart: true, timelineWidth: geometry.size.width, duration: duration)
@@ -1004,9 +1083,22 @@ private struct LayerTimelineRow: View {
                             .offset(x: min(max(0, geometry.size.width - 44), geometry.size.width * left + width - 26))
                     }
                 }
+                .onChange(of: autoScrollDelta) { _, delta in
+                    guard let origin = dragOrigin else { return }
+                    let length = max(0.05, end - start)
+                    let proposed = VizTimelineLayout.movedStart(origin: origin, translation: fingerTranslation + delta, width: geometry.size.width, range: range, length: length)
+                    let target = VizTimelineLayout.snappedStart(proposed, length: length, boundaries: snapPoints, tolerance: 5 * duration / max(1, geometry.size.width), range: range)
+                    moveTranslation = CGFloat((target - origin) / duration) * geometry.size.width
+                }
+                .onChange(of: moveGestureActive) { wasActive, active in
+                    guard wasActive, !active, dragOrigin != nil else { return }
+                    dragOrigin = nil; moveTranslation = 0; fingerTranslation = 0
+                    onDragPosition(nil); onEndEdit()
+                }
         }
         .foregroundStyle(VizColors.textPrimary)
         .frame(height: VizTimelineLayout.layerHeight)
+        .onDisappear { if dragOrigin != nil { onDragPosition(nil); dragOrigin = nil; onEndEdit() } }
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
         .contextMenu {
@@ -1032,6 +1124,7 @@ private struct LayerTimelineRow: View {
             }
             .onEnded { _ in edgeOrigin = nil; onEndEdit(); UISelectionFeedbackGenerator().selectionChanged() })
         .accessibilityLabel(isStart ? String(localized: "Trim layer start", table: "Viz25") : String(localized: "Trim layer end", table: "Viz25"))
+        .accessibilityIdentifier("timeline.layer.\(id.uuidString).trim.\(isStart ? "start" : "end")")
     }
 }
 

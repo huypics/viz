@@ -7,6 +7,13 @@ import CryptoKit
 
 @MainActor enum SelfTest {
     static func run() async {
+        if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-VizTextTimingExportTest"),
+           ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
+            await textTimingExportTest(id: ProcessInfo.processInfo.arguments[index + 1]); return
+        }
+        if ProcessInfo.processInfo.arguments.contains("-VizCreateUIFixture") {
+            await createUIFixture(); return
+        }
         if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-VizRebuildPlaybackTest"),
            ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
             await rebuildPlaybackTest(id: ProcessInfo.processInfo.arguments[index + 1]); return
@@ -183,6 +190,69 @@ import CryptoKit
         let actual = model.player.currentTime().seconds
         let ok = abs(actual - target) < 0.025
         try? "\(ok ? "PASS" : "FAIL") requests=120 target=\(target) actual=\(actual) submission=\(queued)s convergence=\(elapsed)s".write(to: report, atomically: true, encoding: .utf8)
+    }
+
+    private static func createUIFixture() async {
+        let report = ProjectStore.root.appendingPathComponent("ui-fixture-test.txt")
+        let input = FileManager.default.temporaryDirectory.appendingPathComponent("viz-ui-\(UUID()).mov")
+        defer { try? FileManager.default.removeItem(at: input) }
+        do {
+            try await makeTwoColorVideo(at: input)
+            var project = try await ProjectStore.importVideo(input, duration: 2)
+            project.title = "Synthetic interaction fixture"
+            project.mainTrack = (0..<3).map { _ in MainTrackItem(kind: .video, filename: project.mediaFilename, sourceOut: 2, sourceDuration: 2, speed: 0.4) }
+            var text = TextLayer(start: 1, end: 3); text.text = "Fixture text"
+            project.textLayers = [text]
+            try ProjectStore.save(project)
+            let model = EditorModel(project: project)
+            let gif = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(gif, "com.compuserve.gif" as CFString, 2, nil) else { throw CocoaError(.fileWriteUnknown) }
+            for color in [UIColor.red, UIColor.blue] {
+                guard let context = CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw CocoaError(.fileWriteUnknown) }
+                context.setFillColor(color.cgColor); context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+                guard let frame = context.makeImage() else { throw CocoaError(.fileWriteUnknown) }
+                CGImageDestinationAddImage(destination, frame, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.2]] as CFDictionary)
+            }
+            guard CGImageDestinationFinalize(destination), let music = Bundle.main.url(forResource: "music_ambient", withExtension: "wav"), let effect = Bundle.main.url(forResource: "sfx_pop", withExtension: "wav") else { throw CocoaError(.fileWriteUnknown) }
+            await model.addOwnedGIF(data: gif as Data, name: "Synthetic GIF")
+            await model.addAudio(url: music, name: "Ambient", kind: .music)
+            await model.addAudio(url: effect, name: "Pop", kind: .sound)
+            guard model.errorMessage == nil, model.project.stickerLayers.count == 1, model.project.audioLayers.count == 2 else { throw CocoaError(.fileWriteUnknown) }
+            try "PASS project=\(project.id) text=\(text.id) duration=\(model.project.playbackDuration)".write(to: report, atomically: true, encoding: .utf8)
+        } catch { try? "FAIL \(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8) }
+    }
+
+    private static func textTimingExportTest(id: String) async {
+        let report = ProjectStore.root.appendingPathComponent("text-timing-export-test.txt")
+        do {
+            guard let source = ProjectStore.load().first(where: { $0.id.uuidString == id }),
+                  let text = source.textLayers.first, text.start > 0.25, text.end + 0.25 < source.playbackDuration else { throw CocoaError(.fileReadCorruptFile) }
+            let copy = try ProjectStore.duplicate(source)
+            let model = EditorModel(project: copy)
+            let times = [text.start - 0.2, (text.start + text.end) / 2, text.end + 0.2]
+            func samples(_ url: URL) async throws -> [[UInt8]] {
+                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+                generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+                var output: [[UInt8]] = []
+                for time in times {
+                    let frame = try await VideoFrameGenerator.image(generator, at: CMTime(seconds: time, preferredTimescale: 600))
+                    var pixels = [UInt8](repeating: 0, count: 96 * 96 * 4)
+                    guard let context = CGContext(data: &pixels, width: 96, height: 96, bitsPerComponent: 8, bytesPerRow: 96 * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw CocoaError(.fileReadCorruptFile) }
+                    context.draw(frame, in: CGRect(x: 0, y: 0, width: 96, height: 96)); output.append(pixels)
+                }
+                return output
+            }
+            await model.export(size: 720, fps: 30)
+            guard let withText = model.exportURL else { throw CocoaError(.fileWriteUnknown) }
+            let actual = try await samples(withText)
+            model.change { $0.textLayers = [] }
+            await model.export(size: 720, fps: 30)
+            guard let withoutText = model.exportURL else { throw CocoaError(.fileWriteUnknown) }
+            let baseline = try await samples(withoutText)
+            let differences = zip(actual, baseline).map { a, b in zip(a, b).reduce(0.0) { $0 + Double(abs(Int($1.0) - Int($1.1))) } / Double(a.count) }
+            let passed = differences[0] < 1 && differences[1] > 0.02 && differences[2] < 1
+            try "\(passed ? "PASS" : "FAIL") start=\(text.start) end=\(text.end) times=\(times) frameDiffs=\(differences)".write(to: report, atomically: true, encoding: .utf8)
+        } catch { try? "FAIL \(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8) }
     }
 
     private static func rebuildPlaybackTest(id: String) async {
