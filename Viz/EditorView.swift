@@ -916,9 +916,16 @@ struct FilterThumbnail: View {
             if let cached = Self.cache.object(forKey: key) { image = cached; return }
             var sample = VideoProject(title: "Preview", mediaFilename: "", trimEnd: 1, sourceDuration: 1)
             sample.filter = name
-            let data = await Task.detached(priority: .utility) { () -> Data? in
-                FilterEngine.thumbnail(data: source, project: sample)
-            }.value
+            let worker = Task.detached(priority: .utility) { () -> Data? in
+                guard !Task.isCancelled else { return nil }
+                return FilterEngine.thumbnail(data: source, project: sample)
+            }
+            let data = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled else { return }
             if let data, let rendered = UIImage(data: data) {
                 Self.cache.setObject(rendered, forKey: key, cost: rendered.cgImage.map { $0.bytesPerRow * $0.height } ?? data.count)
                 image = rendered

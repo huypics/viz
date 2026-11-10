@@ -50,6 +50,7 @@ enum MainTrackError: LocalizedError {
         var segmentInfo: [(end: Double, transform: CGAffineTransform, isProxy: Bool)] = []
         var audioInfo: [(track: AVCompositionTrack, start: Double, end: Double, volume: Double, fadeIn: Double, fadeOut: Double)] = []
         for (index, item) in items.enumerated() {
+            try Task.checkCancellation()
             let url = ProjectStore.mediaURL(for: project, item: item)
             guard FileManager.default.fileExists(atPath: url.path) else { throw MainTrackError.missingMedia(item.filename) }
             let asset: AVURLAsset
@@ -96,6 +97,7 @@ enum MainTrackError: LocalizedError {
         }
         let total = cursor
         for layer in project.audioLayers where !layer.muted && layer.duration > 0.01 && layer.start < total {
+            try Task.checkCancellation()
             let url = ProjectStore.audioURL(for: project, filename: layer.filename)
             guard FileManager.default.fileExists(atPath: url.path) else { throw AudioEngineError.missingAudio(layer.name) }
             let source = AVURLAsset(url: url)
@@ -107,6 +109,7 @@ enum MainTrackError: LocalizedError {
             var position = layer.start
             var offset = layer.sourceOffset
             while remaining > 0.01 {
+                try Task.checkCancellation()
                 let length = min(remaining, sourceDuration - offset)
                 try destination.insertTimeRange(CMTimeRange(start: CMTime(seconds: offset, preferredTimescale: 600),
                                                             duration: CMTime(seconds: length, preferredTimescale: 600)),
@@ -137,6 +140,7 @@ enum MainTrackError: LocalizedError {
             }
             return parameters
         }
+        try Task.checkCancellation()
         let overlays = project.imageOverlays.isEmpty ? nil : ImageOverlayRenderer(project: project)
         let stickers = project.stickerLayers.isEmpty ? nil : StickerRenderer(project: project)
         let texts = project.textLayers.isEmpty ? nil : TextRenderer(layers: project.textLayers)

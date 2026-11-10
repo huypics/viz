@@ -31,3 +31,7 @@ See `NEXT_SESSION.md`: implement real per-clip crop with preview/export parity; 
 ## Viz 4.0 clean branch update
 
 The clean source root is `85e87fbdc482498853ce2745bf782c6279523436`; the private `huypics/viz` remote was empty and received only that sanitized root on `main` and `redesign/viz-4`. Continue development on `redesign/viz-4`; do not import the original repository's personal-media history. This iteration moves still-image timeline thumbnail decoding off the main actor. It does not complete crop, real-time rotation, auto-scroll or end-to-end touch/export validation. See `QA/VIZ_40_PERFORMANCE.md`, `QA/VIZ_40_TEST_RESULTS.md`, and `QA/VIZ_40_SCORECARD.md`. Schematic layout ideas are in `QA/Viz40/CONCEPTS.md`.
+
+## Viz 4.1 performance iteration
+
+See `QA/VIZ_41_PERFORMANCE.md` and `QA/VIZ_41_REGRESSION.md`. Main-track rebuild now retains the existing player until a replacement is ready; cancellation checks and filter thumbnail cancellation were added, plus DEBUG signposts. Synthetic export and player-state tests passed with the limitations documented there. No displayed-frame latency or smoothness improvement is established. Layer edge auto-scroll and actual touch validation remain open.

@@ -7,6 +7,10 @@ import CryptoKit
 
 @MainActor enum SelfTest {
     static func run() async {
+        if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-VizRebuildPlaybackTest"),
+           ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
+            await rebuildPlaybackTest(id: ProcessInfo.processInfo.arguments[index + 1]); return
+        }
         if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-VizSeekBenchmark"),
            ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
             await seekBenchmark(id: ProcessInfo.processInfo.arguments[index + 1]); return
@@ -179,6 +183,36 @@ import CryptoKit
         let actual = model.player.currentTime().seconds
         let ok = abs(actual - target) < 0.025
         try? "\(ok ? "PASS" : "FAIL") requests=120 target=\(target) actual=\(actual) submission=\(queued)s convergence=\(elapsed)s".write(to: report, atomically: true, encoding: .utf8)
+    }
+
+    private static func rebuildPlaybackTest(id: String) async {
+        let report = ProjectStore.root.appendingPathComponent("rebuild-playback-test.txt")
+        guard let source = ProjectStore.load().first(where: { $0.id.uuidString == id }), source.mainTrack != nil else {
+            try? "FAIL missing multiclip fixture".write(to: report, atomically: true, encoding: .utf8); return
+        }
+        let model = EditorModel(project: source)
+        for _ in 0..<100 {
+            if model.previewReady { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard model.previewReady, let original = model.player.currentItem else {
+            try? "FAIL initial player not ready".write(to: report, atomically: true, encoding: .utf8); return
+        }
+        model.togglePlay()
+        model.rebuildPlayer()
+        let retained = model.player.currentItem === original && model.isPlaying && model.previewReady
+        for _ in 0..<100 {
+            if model.player.currentItem !== original { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        let replaced = model.player.currentItem !== original
+        let resumed = model.isPlaying
+        try? await Task.sleep(for: .seconds(1))
+        let before = model.player.currentTime().seconds
+        try? await Task.sleep(for: .milliseconds(500))
+        let advance = model.player.currentTime().seconds - before
+        let moving = advance.isFinite && advance > 0.1
+        try? "\(retained && replaced && resumed && moving ? "PASS" : "FAIL") retained=\(retained) replaced=\(replaced) playbackState=\(resumed) timeAdvance=\(advance)".write(to: report, atomically: true, encoding: .utf8)
     }
 
     private static func creativeDraftTest(id: String) async {

@@ -3,6 +3,10 @@ import Photos
 import SwiftUI
 import ImageIO
 import DotLottie
+#if DEBUG
+import os
+private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", category: "Performance")
+#endif
 
 @MainActor @Observable final class EditorModel {
     var project: VideoProject
@@ -239,6 +243,9 @@ import DotLottie
     }
 
     func rebuildPlayer() {
+#if DEBUG
+        os_signpost(.event, log: vizPerformanceLog, name: "Player rebuild requested")
+#endif
         guard FileManager.default.fileExists(atPath: ProjectStore.mediaURL(for: project).path) else { return }
         if project.mainTrack != nil { rebuildMainTrackPlayer(); return }
         playhead = min(max(playhead, project.trimStart), project.trimEnd)
@@ -273,21 +280,30 @@ import DotLottie
     }
     private func rebuildMainTrackPlayer() {
         playhead = min(max(0, playhead), project.playbackDuration)
-        player.pause(); isPlaying = false
-        previewReady = false
+        // Keep the current item visible and playing while the replacement composition
+        // is prepared. It is replaced only after a successful, non-obsolete build.
+        if player.currentItem == nil { previewReady = false }
         playerBuildTask?.cancel()
         let snapshot = project
         let showBefore = before
         playerBuildTask = Task {
+#if DEBUG
+            let signpost = OSSignpostID(log: vizPerformanceLog)
+            os_signpost(.begin, log: vizPerformanceLog, name: "Main track build", signpostID: signpost)
+            defer { os_signpost(.end, log: vizPerformanceLog, name: "Main track build", signpostID: signpost) }
+#endif
             do {
                 let built = try await MainTrackEngine.build(project: snapshot, before: showBefore, outputShortSide: 720)
                 guard !Task.isCancelled else { return }
                 let item = AVPlayerItem(asset: built.composition)
                 item.videoComposition = built.videoComposition
                 item.audioMix = built.audioMix
+                let resumePlayback = isPlaying
+                player.pause()
                 player.replaceCurrentItem(with: item)
                 sourceAspectRatio = built.canvasSize.width / max(1, built.canvasSize.height)
                 seek(to: playhead)
+                if resumePlayback { player.play() }
                 for _ in 0..<100 {
                     guard !Task.isCancelled else { return }
                     if item.status == .readyToPlay { previewReady = true; break }
@@ -412,6 +428,9 @@ import DotLottie
         return layer.id
     }
     func seek(to seconds: Double) {
+#if DEBUG
+        os_signpost(.event, log: vizPerformanceLog, name: "Seek requested")
+#endif
         if project.mainTrack != nil {
             let clamped = min(max(seconds, 0), project.playbackDuration)
             playhead = clamped
@@ -433,7 +452,16 @@ import DotLottie
         guard let time = pendingSeek else { return }
         pendingSeek = nil
         seekInFlight = true
+#if DEBUG
+        let log = vizPerformanceLog
+        let signpost = OSSignpostID(log: log)
+        os_signpost(.begin, log: log, name: "Player seek completion", signpostID: signpost)
+#endif
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+#if DEBUG
+            // AVPlayer's seek completion is not evidence of a displayed frame.
+            os_signpost(.end, log: log, name: "Player seek completion", signpostID: signpost)
+#endif
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.seekInFlight = false
@@ -490,6 +518,11 @@ import DotLottie
         thumbnailTask?.cancel(); thumbnailWorker?.cancel()
         let snapshot = project
         thumbnailTask = Task {
+#if DEBUG
+            let signpost = OSSignpostID(log: vizPerformanceLog)
+            os_signpost(.begin, log: vizPerformanceLog, name: "Main track thumbnails", signpostID: signpost)
+            defer { os_signpost(.end, log: vizPerformanceLog, name: "Main track thumbnails", signpostID: signpost) }
+#endif
             var images: [UUID: UIImage] = [:]
             var strips: [UUID: [UIImage]] = [:]
             for item in snapshot.timelineItems {
