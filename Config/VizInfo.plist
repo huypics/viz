@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>KLIPY_APP_KEY</key><string>$(KLIPY_APP_KEY)</string>
+<key>ICONSCOUT_SEARCH_ENABLED</key><string>$(ICONSCOUT_SEARCH_ENABLED)</string>
+<key>NSPhotoLibraryAddUsageDescription</key><string>Save edited videos to your photo library.</string>
+<key>UIAppFonts</key><array>
+  <string>NotoSans.ttf</string>
+  <string>NotoSerif.ttf</string>
+  <string>NotoSansJP.ttf</string>
+  <string>NotoSansKR.ttf</string>
+  <string>NotoSansSC.ttf</string>
+  <string>dmsans.ttf</string>
+  <string>outfit.ttf</string>
+  <string>spacegrotesk.ttf</string>
+  <string>playfairdisplay.ttf</string>
+  <string>bebasneue.ttf</string>
+  <string>barlowcondensed.ttf</string>
+  <string>caveat.ttf</string>
+  <string>pacifico.ttf</string>
+  <string>manrope.ttf</string>
+  <string>fraunces.ttf</string>
+  <string>oswald.ttf</string>
+  <string>righteous.ttf</string>
+  <string>abrilfatface.ttf</string>
+  <string>rubik.ttf</string>
+  <string>syne.ttf</string>
+</array>
+</dict></plist>

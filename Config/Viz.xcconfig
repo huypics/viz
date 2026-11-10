@@ -1,0 +1,7 @@
+// Optional local credential. Never commit LocalSecrets.xcconfig.
+KLIPY_APP_KEY =
+ICONSCOUT_SEARCH_ENABLED = NO
+#include? "LocalSecrets.xcconfig"
+
+// Static launch screen; no signing settings are changed.
+INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen

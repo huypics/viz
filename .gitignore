@@ -1,0 +1,25 @@
+Config/LocalSecrets.xcconfig
+.DS_Store
+QA/Screenshots/viz22/*.png
+QA/Screenshots/viz23/*.png
+
+# Local media, build products, and credentials must not enter future commits.
+*.mp4
+*.mov
+*.MP4
+*.MOV
+*.mobileprovision
+*.p12
+*.p8
+*.pem
+*.key
+.env
+.env.*
+DerivedData/
+.build/
+*.xcuserstate
+xcuserdata/
+QA/Screenshots/
+QA/Viz30/*.mp4
+QA/Viz30/*.png
+QA/Viz30/*.mov

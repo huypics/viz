@@ -1,0 +1,29 @@
+# Viz development handoff
+
+As inspected: branch `main`, HEAD `b991780`; no remote. The working tree contains pre-existing project configuration and localization edits and staged app-icon assets. Preserve them. This handoff is based on the working tree, not only HEAD.
+
+## Architecture and files
+
+SwiftUI iOS 18+ app: `Viz/VizApp.swift`, `ContentView.swift`, `EditorView.swift`, `EditorModel.swift`. `ProjectModel.swift` and `ProjectStore` persist non-destructive project state and local media. `MainTrackEngine.swift` composes ordered video/image items and provides shared preview/export CI composition; `AudioEngine.swift` handles legacy audio. `FilterEngine.swift`, `LUTLibrary.swift`, PICS additional filters and bundled LUTs implement filters. Text, overlays, owned GIFs, audio and sticker rendering have separate renderer/browser files. `DesignTokens.swift`, `MainClipCell.swift` and `VizIcon.swift` define UI. `SelfTest.swift` contains DEBUG-only simulator fixtures. `Viz.xcodeproj`, `Config/Viz.xcconfig`, `Viz/Assets.xcassets`, string catalogs and bundled fonts are required.
+
+## Verified and unfinished
+
+See `QA/VIZ_29_ACCEPTANCE.md` and `QA/Viz30/TEST_REPORT.md` for precise evidence. Simulator synthetic video/video/image export passed with text, timed GIF, LUT and non-silent added audio. Model tests covered split/reorder/trim, draft cancellation, undo/redo and persistence. Six speeds 0.1x–10x were tested on a one-second audio-bearing clip with expected durations and decoded non-silent audio. Apply-to-All Saigon Chrome changed sampled exported frames on two videos and one image; zero intensity matched the baseline. These are not complete touch-driven or long-form tests; pitch and all frame timestamps remain unverified.
+
+Crop model/gesture/export and immediate rotation preview/grid are missing. Layer long-press edge auto-scroll and live rendering are incomplete; gesture conflicts and short-clip handles need touch testing. Sticker/Overlay and some custom sheets do not have universal draft cancellation. Apply-to-All previews only the selected clip until Apply. Completed canceled audio imports may leave unreferenced project-local copies. A user recording contained a sampled black preview; its cause and duration are unknown. Coalesced seek uses one in-flight and newest pending seek, but real displayed-frame latency and hitch reduction are not measured. No current crash is established by the available evidence.
+
+Export remains subject to simulator codec support, source orientation, SDR/HDR and layer-sync limitations; HDR export is disabled. Original C0088 H.264 High 4:2:2 previously failed simulator decoding; do not claim otherwise without testing. PICS LUT redistribution rights are unconfirmed; see `ASSET_LICENSES.md` and `APP_STORE_RIGHTS_AUDIT.md`. Third-party provider GIF embedding is disabled pending rights. Do not modify PICS.
+
+## Build and tests
+
+Use only existing iPhone 18 Pro iOS 27.2 simulator `DDE8FC55-14EF-48A9-8D90-5BEF422CB461`; do not create, reset or download simulators. Build:
+
+```sh
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -project Viz.xcodeproj -scheme Viz -configuration Debug -destination 'platform=iOS Simulator,id=DDE8FC55-14EF-48A9-8D90-5BEF422CB461' -derivedDataPath /tmp/VizDerived CODE_SIGNING_ALLOWED=NO build
+```
+
+After installing the built app using `xcrun simctl install`, DEBUG launch arguments include `-VizSplitTest`, `-VizSeekBenchmark <project-UUID>`, `-VizSpeedMatrixTest <project-UUID>`, `-VizAllFilterExportTest <project-UUID>`, `-VizCreativeDraftTest <project-UUID>` and `-VizLayeredMultiClipTest <project-UUID>`. Reports are written in the app container `Library/Application Support/VizProjects`. Simulator fixture project IDs are local state, not bundled: `412696AD-0399-4E66-8D52-D9CCBCAA6E2F` (synthetic video/video/image) and `FEE4CB17-BA1B-4439-AA96-5276B5F19CAD` (audio-bearing fixture). They may not exist in a future simulator. User source recordings under Downloads must remain untouched and are not in the snapshot.
+
+## Next priorities
+
+See `NEXT_SESSION.md`: implement real per-clip crop with preview/export parity; responsive rotate; reliable layer drag/auto-scroll; profile and reproduce actual gesture latency; complete touch-driven regression before UI expansion. No remote backup should contain the existing Git history or QA screenshots of personal media.
