@@ -309,7 +309,7 @@ struct EditorView: View {
                                }
                                model.finishSheetDraft(apply: true); activeTool = nil
                            })
-                    .onAppear { model.beginSheetDraft() }
+                    .onAppear { if model.isPlaying { model.togglePlay() }; model.beginSheetDraft() }
                     .presentationDetents([.large])
             }
             else {

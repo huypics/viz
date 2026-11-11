@@ -3,6 +3,7 @@ import AVFoundation
 import CoreImage
 import ImageIO
 import UIKit
+import Combine
 
 /// Draft-only crop editor. The player composition is not rebuilt during gestures.
 struct CropEditor: View {
@@ -19,6 +20,9 @@ struct CropEditor: View {
     @State private var source: CGImage?
     @State private var preview: UIImage?
     @State private var failed = false
+    @State private var frameRevision = 0
+    @StateObject private var live: CropLiveController
+    @State private var sampleProjectTime: Double
 
     init(item: MainTrackItem, project: VideoProject, canvasAspect: Double, sourceURL: URL, sourceTime: Double, projectTime: Double,
          cancel: @escaping () -> Void, apply: @escaping (ClipCrop, Double) -> Void) {
@@ -26,6 +30,8 @@ struct CropEditor: View {
         self.sourceURL = sourceURL; self.sourceTime = sourceTime; self.projectTime = projectTime
         self.cancel = cancel; self.apply = apply
         _crop = State(initialValue: item.crop ?? ClipCrop())
+        _sampleProjectTime = State(initialValue: projectTime)
+        _live = StateObject(wrappedValue: CropLiveController(project: project, item: item, projectTime: projectTime))
         let remainder = item.rotationDegrees.truncatingRemainder(dividingBy: 360)
         let normalized = remainder > 180 ? remainder - 360 : remainder < -180 ? remainder + 360 : remainder
         _angle = State(initialValue: normalized)
@@ -42,8 +48,10 @@ struct CropEditor: View {
                             let width = min(geometry.size.width, geometry.size.height * ratio)
                             let height = width / max(0.01, ratio)
                             let cropRatio = CGFloat(crop.aspect == .custom ? crop.customRatio : (crop.aspect.ratio ?? source.map { Double($0.width) / Double(max(1, $0.height)) } ?? canvasAspect))
-                            Image(uiImage: preview).resizable().scaledToFit()
-                                .frame(width: width, height: height)
+                            ZStack {
+                                Image(uiImage: preview).resizable().scaledToFit().opacity(live.isPlaying ? 0 : 1)
+                                if live.ready { PlayerCanvas(player: live.player).opacity(live.isPlaying ? 1 : 0) }
+                            }.frame(width: width, height: height)
                                 .overlay {
                                     let gridWidth = min(width, height * cropRatio)
                                     let gridHeight = gridWidth / max(0.01, cropRatio)
@@ -58,6 +66,16 @@ struct CropEditor: View {
                         else { ProgressView().tint(VizColors.accent) }
                     }.frame(width: geometry.size.width, height: geometry.size.height)
                 }.frame(maxHeight: .infinity)
+                if project.mainTrack != nil {
+                    HStack(spacing: 12) {
+                        Button { live.toggle() } label: { Image(systemName: live.isPlaying ? "pause.fill" : "play.fill").frame(width: 44, height: 44) }
+                            .disabled(!live.ready).accessibilityLabel(live.isPlaying ? "Pause" : "Play").accessibilityIdentifier("crop.playback")
+                        Text(Self.timeLabel(live.time - live.start)).monospacedDigit().font(VizTypography.caption)
+                        Slider(value: Binding(get: { live.time }, set: { live.seek(to: $0); if !live.isPlaying { sampleProjectTime = live.time } }), in: live.start...max(live.start + 0.01, live.end))
+                            .disabled(!live.ready).accessibilityIdentifier("crop.seek")
+                        Text(Self.timeLabel(live.end - live.start)).monospacedDigit().font(VizTypography.caption)
+                    }.padding(.horizontal, 16)
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(ClipCrop.Aspect.allCases, id: \.self) { aspect in
@@ -79,23 +97,36 @@ struct CropEditor: View {
                     Slider(value: $angle, in: -180...180).accessibilityIdentifier("crop.rotation")
                     Button("Reset") { crop = ClipCrop(); angle = 0 }.frame(minWidth: 52, minHeight: 44).accessibilityIdentifier("crop.reset")
                 }.padding(.horizontal, 16)
-                Text("Frame preview; the project canvas stays the same size.").font(VizTypography.caption).foregroundStyle(VizColors.textSecondary)
+                if project.mainTrack == nil { Text("Frame preview; the project canvas stays the same size.").font(VizTypography.caption).foregroundStyle(VizColors.textSecondary) }
             }
             .padding(.vertical, 8).background(VizColors.backgroundPrimary)
             .navigationTitle("Crop").navigationBarTitleDisplayMode(.inline)
             .toolbar { EditingSheetActions(cancel: cancel, apply: { apply(crop, angle) }, canApply: source != nil) }
-            .task { source = await CropPreviewRenderer.load(url: sourceURL, kind: item.kind, time: sourceTime); failed = source == nil }
-            .task(id: PreviewKey(crop: crop, angle: angle, hasSource: source != nil)) {
-                guard let source else { return }
+            .task { await live.prepare() }
+            .task(id: sampleProjectTime) {
+                let clipStart = live.start
+                let sampleSource = project.mainTrack == nil ? sourceTime : item.sourceIn + max(0, sampleProjectTime - clipStart) * item.speed
+                let loaded = await CropPreviewRenderer.load(url: sourceURL, kind: item.kind, time: sampleSource)
+                guard !Task.isCancelled else { return }
+                if let loaded { source = loaded; frameRevision += 1; failed = false }
+                else if source == nil { failed = true }
+            }
+            .onChange(of: crop) { _, value in live.update(crop: value, angle: angle) }
+            .onChange(of: angle) { _, value in live.update(crop: crop, angle: value) }
+            .onChange(of: live.isPlaying) { _, playing in if !playing { sampleProjectTime = live.time; frameRevision += 1 } }
+            .onDisappear { live.stop() }
+            .task(id: PreviewKey(crop: crop, angle: angle, frameRevision: frameRevision, isPlaying: live.isPlaying)) {
+                guard !live.isPlaying, let source else { return }
                 let snapshot = crop, degrees = angle
                 let result = await CropRenderActor.shared.renderComposited(source: source, crop: snapshot, angle: degrees,
-                                                                           item: item, project: project, time: projectTime,
+                                                                           item: item, project: project, time: sampleProjectTime,
                                                                            canvasAspect: canvasAspect)
                 guard !Task.isCancelled, let result else { return }
                 preview = UIImage(cgImage: result)
             }
         }.tint(VizColors.accent).preferredColorScheme(.dark)
     }
+    private static func timeLabel(_ time: Double) -> String { let n = max(0, Int(time.isFinite ? time : 0)); return String(format: "%02d:%02d", n / 60, n % 60) }
     private func label(_ aspect: ClipCrop.Aspect) -> String {
         switch aspect {
         case .original: String(localized: "Original")
@@ -107,7 +138,62 @@ struct CropEditor: View {
         case .custom: String(localized: "Custom")
         }
     }
-    private struct PreviewKey: Hashable { let crop: ClipCrop; let angle: Double; let hasSource: Bool }
+    private struct PreviewKey: Hashable { let crop: ClipCrop; let angle: Double; let frameRevision: Int; let isPlaying: Bool }
+}
+
+
+@MainActor private final class CropLiveController: ObservableObject {
+    let player = AVPlayer()
+    let project: VideoProject
+    let item: MainTrackItem
+    let draft: CropPreviewDraft
+    let start: Double
+    let end: Double
+    @Published var time: Double
+    @Published var isPlaying = false
+    @Published var ready = false
+    private var observer: Any?
+    init(project: VideoProject, item: MainTrackItem, projectTime: Double) {
+        self.project = project; self.item = item
+        start = project.timelineItems.prefix { $0.id != item.id }.reduce(0) { $0 + $1.timelineDuration }
+        end = start + item.timelineDuration
+        time = min(max(start, projectTime), max(start, end - 0.05))
+        draft = CropPreviewDraft(clipID: item.id, crop: item.crop ?? ClipCrop(), angle: item.rotationDegrees)
+    }
+    func prepare() async {
+        guard project.mainTrack != nil, !ready else { return }
+        var snapshot = project
+        if let i = snapshot.mainTrack?.firstIndex(where: { $0.id == item.id }), item.kind == .image, item.crop == nil {
+            snapshot.mainTrack?[i].crop = ClipCrop()
+        }
+        do {
+            let built = try await MainTrackEngine.build(project: snapshot, outputShortSide: 720, cropPreviewDraft: draft)
+            guard !Task.isCancelled else { return }
+            let item = AVPlayerItem(asset: built.composition); item.videoComposition = built.videoComposition; item.audioMix = built.audioMix
+            player.replaceCurrentItem(with: item)
+            await player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            guard !Task.isCancelled else { player.replaceCurrentItem(with: nil); return }
+            observer = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main) { [weak self] position in
+                Task { @MainActor in
+                    guard let self, self.isPlaying, position.seconds.isFinite else { return }
+                    if position.seconds >= self.end - 0.03 { self.player.pause(); self.isPlaying = false; self.time = max(self.start, self.end - 0.05) }
+                    else { self.time = max(self.start, position.seconds) }
+                }
+            }
+            ready = true
+        } catch { ready = false }
+    }
+    func update(crop: ClipCrop, angle: Double) { draft.update(crop: crop, angle: angle) }
+    func toggle() {
+        guard ready else { return }
+        if isPlaying { player.pause(); isPlaying = false }
+        else { if time >= end - 0.1 { seek(to: start) }; isPlaying = true; player.play() }
+    }
+    func seek(to position: Double) {
+        time = min(max(start, position), max(start, end - 0.05))
+        player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+    func stop() { player.pause(); isPlaying = false; if let observer { player.removeTimeObserver(observer); self.observer = nil } }
 }
 
 private struct CropGrid: Shape {
@@ -164,6 +250,7 @@ nonisolated private enum CropPreviewRenderer {
                 image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 640] as CFDictionary)
             } else {
                 let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url)); generator.appliesPreferredTrackTransform = true
+                generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
                 generator.maximumSize = CGSize(width: 640, height: 640)
                 image = try? await VideoFrameGenerator.image(generator, at: CMTime(seconds: max(0, time), preferredTimescale: 600))
             }

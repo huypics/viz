@@ -23,6 +23,21 @@ enum MainTrackError: LocalizedError {
 /// Creates a composition in *project time*. The same composition and CI callback serve
 /// AVPlayer and AVAssetExportSession. Image clips use a one-frame local proxy so AVFoundation
 /// requests a frame throughout their scaled timeline interval; the original image stays intact.
+/// Mutable preview-only crop state, read by the compositor without touching the saved project.
+nonisolated final class CropPreviewDraft: @unchecked Sendable {
+    private let lock = NSLock()
+    let clipID: UUID
+    private var value: (ClipCrop, Double)
+    init(clipID: UUID, crop: ClipCrop, angle: Double) { self.clipID = clipID; value = (crop, angle) }
+    func update(crop: ClipCrop, angle: Double) { lock.lock(); value = (crop, angle); lock.unlock() }
+    func applying(to item: MainTrackItem) -> MainTrackItem {
+        guard item.id == clipID else { return item }
+        lock.lock(); let snapshot = value; lock.unlock()
+        var result = item; result.crop = snapshot.0; result.rotationDegrees = snapshot.1
+        return result
+    }
+}
+
 @MainActor enum MainTrackEngine {
     private static var proxyTasks: [URL: Task<Void, Error>] = [:]
 
@@ -38,7 +53,7 @@ enum MainTrackError: LocalizedError {
     }
 
     static func build(project: VideoProject, before: Bool = false, outputShortSide: Int? = nil,
-                      fps: Int? = nil) async throws -> MainTrackBuild {
+                      fps: Int? = nil, cropPreviewDraft: CropPreviewDraft? = nil) async throws -> MainTrackBuild {
         let items = project.timelineItems
         guard !items.isEmpty else { throw MainTrackError.cannotCreateTrack }
         let composition = AVMutableComposition()
@@ -177,7 +192,8 @@ enum MainTrackError: LocalizedError {
             // source display transform maps the decoded pixels to our upright canvas.
             if !info.isProxy { frame = frame.transformed(by: info.transform.inverted()) }
             frame = frame.transformed(by: CGAffineTransform(translationX: -frame.extent.minX, y: -frame.extent.minY))
-            var output = ClipFrameCompositor.render(frame, item: items[index], canvas: baseCanvas,
+            let renderItem = cropPreviewDraft?.applying(to: items[index]) ?? items[index]
+            var output = ClipFrameCompositor.render(frame, item: renderItem, canvas: baseCanvas,
                                                     grade: grades[index], before: before, time: time,
                                                     images: overlays, stickers: stickers, texts: texts)
             if let outputShortSide {

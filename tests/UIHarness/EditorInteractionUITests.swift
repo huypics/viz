@@ -289,4 +289,26 @@ final class EditorInteractionUITests: XCTestCase {
         XCTAssertTrue(restored.waitForExistence(timeout: 20)); XCTAssertEqual(restored.value as? String, "Selected")
     }
 
+    func testCropLivePlaybackAndSeek() throws {
+        let (app, _) = try fixture(start: 1, seek: 1, screen: "crop")
+        let play = app.buttons["crop.playback"]
+        XCTAssertTrue(play.waitForExistence(timeout: 30))
+        let ready = NSPredicate(format: "isEnabled == true")
+        expectation(for: ready, evaluatedWith: play)
+        waitForExpectations(timeout: 30)
+        let seek = app.sliders["crop.seek"]
+        XCTAssertTrue(seek.waitForExistence(timeout: 10))
+        seek.adjust(toNormalizedSliderPosition: 0)
+        play.tap()
+        XCTAssertEqual(play.label, "Pause")
+        let first = XCTAttachment(screenshot: app.screenshot()); first.name = "Crop live early"; first.lifetime = .keepAlways; add(first)
+        sleep(3)
+        let second = XCTAttachment(screenshot: app.screenshot()); second.name = "Crop live later"; second.lifetime = .keepAlways; add(second)
+        XCTAssertEqual(play.label, "Pause")
+        play.tap()
+        XCTAssertEqual(play.label, "Play")
+        seek.adjust(toNormalizedSliderPosition: 0.7)
+        app.buttons["Cancel"].tap()
+    }
+
 }
