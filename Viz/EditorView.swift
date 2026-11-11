@@ -92,6 +92,7 @@ struct EditorView: View {
     @State private var timelinePosition = ScrollPosition()
     @State private var timelineUserScrolling = false
     @State private var timelineTrimming = false
+    @State private var previewTrimLayerID: UUID?
     @State private var timelineOffset: CGFloat = 0
     @State private var layerScrollDelta: CGFloat = 0
     @State private var layerDragX: CGFloat?
@@ -204,7 +205,7 @@ struct EditorView: View {
                         .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: VizCorners.extraSmall, bottomTrailingRadius: VizCorners.extraSmall))
                         .position(x: proxy.size.width / 2, y: proxy.size.height - 22)
                         ForEach(model.project.stickerLayers) { layer in
-                            if model.playhead >= layer.start && model.playhead < layer.end {
+                            if (model.playhead >= layer.start && model.playhead < layer.end) || previewTrimLayerID == layer.id {
                                 StickerSelectionHandle(layer: layer, videoSize: CGSize(width: videoWidth, height: videoHeight),
                                                        selected: selectedStickerID == layer.id) { edit in
                                     model.change { project in
@@ -217,7 +218,7 @@ struct EditorView: View {
                             }
                         }
                         ForEach(model.project.imageOverlays) { layer in
-                            if model.playhead >= layer.start && model.playhead < layer.end {
+                            if (model.playhead >= layer.start && model.playhead < layer.end) || previewTrimLayerID == layer.id {
                                 OverlaySelectionHandle(layer: layer, videoSize: CGSize(width: videoWidth, height: videoHeight),
                                                        selected: selectedOverlayID == layer.id) { edit in
                                     model.change { project in
@@ -230,7 +231,7 @@ struct EditorView: View {
                             }
                         }
                         ForEach(model.project.textLayers) { layer in
-                            if model.playhead >= layer.start && model.playhead < layer.end {
+                            if (model.playhead >= layer.start && model.playhead < layer.end) || previewTrimLayerID == layer.id {
                                 TextSelectionHandle(layer: layer, videoSize: CGSize(width: videoWidth, height: videoHeight),
                                                     selected: selectedTextID == layer.id) { edit in
                                     model.change { project in
@@ -782,6 +783,21 @@ struct EditorView: View {
                          selected: selected,
                          onMove: onMove, onSelect: onSelect, onResize: onResize,
                          onBeginEdit: { model.beginInteractiveEdit() }, onEndEdit: { model.endInteractiveEdit() },
+                         onTrimActivity: { active, newStart, newEnd in
+                             timelineTrimming = active
+                             previewTrimLayerID = active ? id : nil
+                             if let newStart, let newEnd, !model.isPlaying,
+                                model.playhead < newStart || model.playhead >= newEnd {
+                                 let target = active ? (newStart + newEnd) / 2 : max(newStart, newEnd - 0.05)
+                                 model.seek(to: target)
+                             }
+                             if !active {
+                                 let time = model.project.mainTrack == nil
+                                     ? max(0, (model.playhead - model.project.trimStart) / max(0.1, model.project.speed))
+                                     : model.playhead
+                                 timelinePosition.scrollTo(x: CGFloat(time) * VizTimelineLayout.pointsPerSecond)
+                             }
+                         },
                          onEdit: { activeTool = tool },
                          onReset: onReset, onDuplicate: onDuplicate, onDelete: onDelete)
     }
@@ -1168,6 +1184,7 @@ private struct LayerTimelineRow: View {
     let onResize: (Double, Double) -> Void
     let onBeginEdit: () -> Void
     let onEndEdit: () -> Void
+    let onTrimActivity: (Bool, Double?, Double?) -> Void
     let onEdit: () -> Void
     let onReset: (() -> Void)?
     let onDuplicate: () -> Void
@@ -1176,13 +1193,17 @@ private struct LayerTimelineRow: View {
     @State private var moveTranslation: CGFloat = 0
     @State private var fingerTranslation: CGFloat = 0
     @State private var edgeOrigin: Double?
+    @State private var trimDraft: ClosedRange<Double>?
+    @GestureState private var trimGestureActive = false
     @GestureState private var moveGestureActive = false
 
     var body: some View {
         GeometryReader { geometry in
                 let duration = max(0.01, range.upperBound - range.lowerBound)
-                let left = min(1, max(0, (start - range.lowerBound) / duration))
-                let width = max(20, geometry.size.width * min(1, max(0.01, (end - start) / duration)))
+                let visibleStart = trimDraft?.lowerBound ?? start
+                let visibleEnd = trimDraft?.upperBound ?? end
+                let left = min(1, max(0, (visibleStart - range.lowerBound) / duration))
+                let width = max(20, geometry.size.width * min(1, max(0.01, (visibleEnd - visibleStart) / duration)))
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: VizCorners.extraSmall)
                         .fill(tint.opacity(selected || dragOrigin != nil ? 0.58 : 0.35))
@@ -1200,6 +1221,10 @@ private struct LayerTimelineRow: View {
                         .overlay(alignment: .trailing) {
                             if let origin = dragOrigin {
                                 Text(String(format: "%.1fs", origin + Double(moveTranslation / max(1, geometry.size.width)) * duration))
+                                    .font(VizTypography.caption).monospacedDigit()
+                                    .padding(.horizontal, 6).background(.black.opacity(0.7), in: Capsule())
+                            } else if let draft = trimDraft, let origin = edgeOrigin {
+                                Text(String(format: "%.1fs", origin == start ? draft.lowerBound : draft.upperBound))
                                     .font(VizTypography.caption).monospacedDigit()
                                     .padding(.horizontal, 6).background(.black.opacity(0.7), in: Capsule())
                             }
@@ -1259,6 +1284,11 @@ private struct LayerTimelineRow: View {
                     let target = VizTimelineLayout.snappedStart(proposed, length: length, boundaries: snapPoints, tolerance: 5 * duration / max(1, geometry.size.width), range: range)
                     moveTranslation = CGFloat((target - origin) / duration) * geometry.size.width
                 }
+                .onChange(of: trimGestureActive) { wasActive, active in
+                    guard wasActive, !active, edgeOrigin != nil else { return }
+                    edgeOrigin = nil; trimDraft = nil
+                    onTrimActivity(false, nil, nil); onEndEdit()
+                }
                 .onChange(of: moveGestureActive) { wasActive, active in
                     guard wasActive, !active, dragOrigin != nil else { return }
 #if DEBUG
@@ -1270,7 +1300,10 @@ private struct LayerTimelineRow: View {
         }
         .foregroundStyle(VizColors.textPrimary)
         .frame(height: VizTimelineLayout.layerHeight)
-        .onDisappear { if dragOrigin != nil { onDragPosition(nil); dragOrigin = nil; onEndEdit() } }
+        .onDisappear {
+            if dragOrigin != nil { onDragPosition(nil); dragOrigin = nil; onEndEdit() }
+            if edgeOrigin != nil { edgeOrigin = nil; trimDraft = nil; onTrimActivity(false, nil, nil); onEndEdit() }
+        }
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
         .contextMenu {
@@ -1333,20 +1366,29 @@ private struct LayerTimelineRow: View {
             RoundedRectangle(cornerRadius: 2).fill(tint).frame(width: 6, height: 29)
         }
         .contentShape(LayerHandleHitShape(isStart: isStart, short: short))
-        .highPriorityGesture(DragGesture(minimumDistance: 2)
+        .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+            .updating($trimGestureActive) { _, active, _ in active = true }
             .onChanged { value in
-                if edgeOrigin == nil { edgeOrigin = isStart ? start : end; onBeginEdit() }
+                if edgeOrigin == nil {
+                    edgeOrigin = isStart ? start : end
+                    onBeginEdit(); onTrimActivity(true, start, end)
+                }
                 let proposed = (edgeOrigin ?? (isStart ? start : end)) + Double(value.translation.width / max(1, timelineWidth)) * duration
-                if isStart { onResize(min(max(range.lowerBound, proposed), end - 0.05), end) }
-                else { onResize(start, max(start + 0.05, min(range.upperBound, proposed))) }
+                trimDraft = isStart
+                    ? min(max(range.lowerBound, proposed), end - 0.05)...end
+                    : start...max(start + 0.05, min(range.upperBound, proposed))
             }
             .onEnded { value in
                 if let origin = edgeOrigin {
                     let proposed = origin + Double(value.translation.width / max(1, timelineWidth)) * duration
-                    if isStart { onResize(min(max(range.lowerBound, proposed), end - 0.05), end) }
-                    else { onResize(start, max(start + 0.05, min(range.upperBound, proposed))) }
+                    let result = isStart
+                        ? min(max(range.lowerBound, proposed), end - 0.05)...end
+                        : start...max(start + 0.05, min(range.upperBound, proposed))
+                    onResize(result.lowerBound, result.upperBound)
+                    edgeOrigin = nil; trimDraft = nil
+                    onEndEdit(); onTrimActivity(false, result.lowerBound, result.upperBound)
+                    UISelectionFeedbackGenerator().selectionChanged()
                 }
-                edgeOrigin = nil; onEndEdit(); UISelectionFeedbackGenerator().selectionChanged()
             })
         .accessibilityLabel(isStart ? String(localized: "Trim layer start", table: "Viz25") : String(localized: "Trim layer end", table: "Viz25"))
         .accessibilityIdentifier("timeline.layer.\(id.uuidString).trim.\(isStart ? "start" : "end")")

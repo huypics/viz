@@ -88,7 +88,7 @@ struct MainClipCell: View {
                 .overlay { Capsule().fill(VizColors.accentForeground.opacity(0.75)).frame(width: 2, height: 19) }
         }
         .contentShape(Rectangle())
-        .highPriorityGesture(DragGesture(minimumDistance: 2)
+        .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
             .onChanged { value in
                 if activeEdge == nil { activeEdge = isStart; onSelect() }
                 trimOffset = value.translation.width
@@ -97,8 +97,8 @@ struct MainClipCell: View {
             }
             .onEnded { value in
                 let source = sourceTime(isStart: isStart, translation: value.translation.width)
-                activeEdge = nil; trimOffset = 0
                 onCommitTrim(isStart, source)
+                activeEdge = nil; trimOffset = 0
                 UISelectionFeedbackGenerator().selectionChanged()
             })
         .accessibilityLabel(isStart ? String(localized: "Trim start", table: "Viz25") : String(localized: "Trim end", table: "Viz25"))
