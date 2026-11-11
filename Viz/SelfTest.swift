@@ -1217,6 +1217,16 @@ import CryptoKit
                 frameImage = marker.composited(over: frameImage)
                 let moving = CIImage(color: .yellow).cropped(to: CGRect(x: 190 + frame % 30 * 4, y: 30, width: 32, height: 32))
                 frameImage = moving.composited(over: frameImage)
+                if ProcessInfo.processInfo.arguments.contains("-VizTrimEvidence") {
+                    let stamp = UIGraphicsImageRenderer(size: CGSize(width: 150, height: 48)).image { canvas in
+                        UIColor.black.setFill(); canvas.fill(CGRect(x: 0, y: 0, width: 150, height: 48))
+                        let value = String(format: "SRC %02d:%02d", frame / 30, frame % 30)
+                        (value as NSString).draw(at: CGPoint(x: 5, y: 5), withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 22, weight: .bold), .foregroundColor: UIColor.white])
+                    }
+                    if let overlay = CIImage(image: stamp) {
+                        frameImage = overlay.transformed(by: CGAffineTransform(translationX: 10, y: 490)).composited(over: frameImage)
+                    }
+                }
             }
             context.render(frameImage, to: buffer)
             while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }

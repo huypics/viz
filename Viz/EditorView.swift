@@ -474,10 +474,15 @@ struct EditorView: View {
                                          let target = start + local
                                          model.seek(to: model.project.mainTrack == nil ? model.project.trimStart + target * model.project.speed : target)
                                      },
-                                     onCommitTrim: { isStart, sourceTime in
-                                         timelineTrimming = false
+                                     onCommitTrim: { isStart, sourceTime, translation in
+                                         let requestedOffset = max(0, timelineOffset - (isStart ? translation : 0))
                                          if item.kind == .image { model.changeImageDuration(id: item.id, seconds: sourceTime) }
                                          else { model.trimMainVideo(id: item.id, isStart: isStart, sourceTime: sourceTime) }
+                                         let offset = min(CGFloat(model.project.playbackDuration) * pixelsPerSecond, requestedOffset)
+                                         let projectTime = Double(offset / pixelsPerSecond)
+                                         timelinePosition.scrollTo(x: offset)
+                                         model.seek(to: model.project.mainTrack == nil ? model.project.trimStart + projectTime * model.project.speed : projectTime)
+                                         timelineTrimming = false
                                      },
                                      onCancelTrim: { timelineTrimming = false },
                                      onMove: { identifier in
@@ -792,16 +797,15 @@ struct EditorView: View {
                              }
                              timelineTrimming = active
                              previewTrimLayerID = active ? id : nil
-                             if let newStart, let newEnd, !model.isPlaying,
+                             if active, let newStart, let newEnd, !model.isPlaying,
                                 model.playhead < newStart || model.playhead >= newEnd {
-                                 let target = active ? (newStart + newEnd) / 2 : max(newStart, newEnd - 0.05)
-                                 model.seek(to: target)
+                                 model.seek(to: (newStart + newEnd) / 2)
                              }
                              if !active {
-                                 let time = model.project.mainTrack == nil
-                                     ? max(0, (model.playhead - model.project.trimStart) / max(0.1, model.project.speed))
-                                     : model.playhead
-                                 timelinePosition.scrollTo(x: CGFloat(time) * VizTimelineLayout.pointsPerSecond)
+                                 let timelineTime = min(model.project.playbackDuration, max(0, Double(timelineOffset / VizTimelineLayout.pointsPerSecond)))
+                                 let target = model.project.mainTrack == nil
+                                     ? model.project.trimStart + timelineTime * model.project.speed : timelineTime
+                                 if abs(model.playhead - target) > 1.0 / 600 { model.seek(to: target) }
                                  if resumeAfterLayerTrim {
                                      resumeAfterLayerTrim = false
                                      if !model.isPlaying { model.togglePlay() }
@@ -1218,6 +1222,9 @@ private struct LayerTimelineRow: View {
     @State private var trimDraft: ClosedRange<Double>?
     @GestureState private var trimGestureActive = false
     @GestureState private var moveGestureActive = false
+#if DEBUG
+    @State private var debugTrimTouch: CGPoint?
+#endif
 
     var body: some View {
         GeometryReader { geometry in
@@ -1314,6 +1321,9 @@ private struct LayerTimelineRow: View {
                 .onChange(of: trimGestureActive) { wasActive, active in
                     guard wasActive, !active, edgeOrigin != nil else { return }
                     edgeOrigin = nil; trimmingStartEdge = nil; trimDraft = nil
+#if DEBUG
+                    debugTrimTouch = nil
+#endif
                     onDragPosition(nil); onTrimActivity(false, nil, nil); onEndEdit()
                 }
                 .onChange(of: moveGestureActive) { wasActive, active in
@@ -1327,6 +1337,17 @@ private struct LayerTimelineRow: View {
         }
         .foregroundStyle(VizColors.textPrimary)
         .frame(height: VizTimelineLayout.layerHeight)
+#if DEBUG
+        .overlay {
+            GeometryReader { proxy in
+                if let touch = debugTrimTouch, ProcessInfo.processInfo.arguments.contains("-VizTrimEvidence") {
+                    Circle().fill(.white.opacity(0.55)).overlay(Circle().stroke(.black, lineWidth: 2))
+                        .frame(width: 24, height: 24)
+                        .position(x: touch.x - proxy.frame(in: .global).minX, y: touch.y - proxy.frame(in: .global).minY)
+                }
+            }.allowsHitTesting(false)
+        }
+#endif
         .onDisappear {
             if dragOrigin != nil { onDragPosition(nil); dragOrigin = nil; onEndEdit() }
             if edgeOrigin != nil { edgeOrigin = nil; trimmingStartEdge = nil; trimDraft = nil; onDragPosition(nil); onTrimActivity(false, nil, nil); onEndEdit() }
@@ -1403,6 +1424,9 @@ private struct LayerTimelineRow: View {
         .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
             .updating($trimGestureActive) { _, active, _ in active = true }
             .onChanged { value in
+#if DEBUG
+                debugTrimTouch = value.location
+#endif
                 if edgeOrigin == nil {
                     edgeOrigin = isStart ? start : end; trimmingStartEdge = isStart
                     onBeginEdit(); onTrimActivity(true, start, end)
@@ -1418,6 +1442,9 @@ private struct LayerTimelineRow: View {
                     let result = proposedTrim(isStart: isStart, origin: origin, translation: value.translation.width + autoScrollDelta, timelineWidth: timelineWidth, duration: duration)
                     onResize(result.lowerBound, result.upperBound)
                     edgeOrigin = nil; trimmingStartEdge = nil; trimDraft = nil
+#if DEBUG
+                    debugTrimTouch = nil
+#endif
                     onDragPosition(nil); onEndEdit(); onTrimActivity(false, result.lowerBound, result.upperBound)
                     UISelectionFeedbackGenerator().selectionChanged()
                 }

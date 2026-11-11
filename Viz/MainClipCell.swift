@@ -9,13 +9,16 @@ struct MainClipCell: View {
     let selected: Bool
     let onSelect: () -> Void
     let onPreviewTrim: (Bool, Double) -> Void
-    let onCommitTrim: (Bool, Double) -> Void
+    let onCommitTrim: (Bool, Double, CGFloat) -> Void
     let onCancelTrim: () -> Void
     let onMove: (String) -> Bool
     @State private var trimOffset: CGFloat = 0
     @State private var activeEdge: Bool?
     @GestureState private var trimGestureActive = false
     @State private var dropTarget = false
+#if DEBUG
+    @State private var debugTouch: CGPoint?
+#endif
 
 #if DEBUG
     private func trace(_ event: String) {
@@ -31,7 +34,10 @@ struct MainClipCell: View {
     private var sourceSpan: Double { max(0.1, item.sourceOut - item.sourceIn) }
 
     var body: some View {
-        ZStack(alignment: .leading) {
+        let draftLeft = activeEdge == true ? trimOffset : 0
+        let draftRight = activeEdge == false ? trimOffset : 0
+        let draftWidth = max(0.01, width + draftRight - draftLeft)
+        return ZStack(alignment: .leading) {
             HStack(spacing: 0) {
                 if frames.isEmpty {
                     Rectangle().fill(VizColors.surfaceElevated)
@@ -45,7 +51,11 @@ struct MainClipCell: View {
                 }
             }
             .frame(width: width, height: VizTimelineLayout.mainHeight)
+            .offset(x: -draftLeft)
+            .frame(width: draftWidth, height: VizTimelineLayout.mainHeight, alignment: .leading)
+            .clipped()
             .clipShape(RoundedRectangle(cornerRadius: VizCorners.extraSmall))
+            .offset(x: draftLeft)
             .contentShape(Rectangle())
             .onTapGesture(perform: onSelect)
             .draggable(item.id.uuidString)
@@ -72,14 +82,34 @@ struct MainClipCell: View {
                     .offset(x: width - 29 + (activeEdge == false ? boundedTranslation(trimOffset, isStart: false) : 0))
             }
         }
-        .frame(width: width, height: VizTimelineLayout.mainHeight)
-        .overlay(RoundedRectangle(cornerRadius: VizCorners.extraSmall).stroke(selected ? VizColors.accent : VizColors.border, lineWidth: selected ? 2 : 1))
+        .frame(width: width, height: VizTimelineLayout.mainHeight, alignment: .leading)
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: VizCorners.extraSmall)
+                .stroke(selected ? VizColors.accent : VizColors.border, lineWidth: selected ? 2 : 1)
+                .frame(width: draftWidth, height: VizTimelineLayout.mainHeight)
+                .offset(x: draftLeft)
+                .allowsHitTesting(false)
+        }
+#if DEBUG
+        .overlay {
+            GeometryReader { proxy in
+                if let touch = debugTouch, ProcessInfo.processInfo.arguments.contains("-VizTrimEvidence") {
+                    Circle().fill(.white.opacity(0.55)).overlay(Circle().stroke(.black, lineWidth: 2))
+                        .frame(width: 24, height: 24)
+                        .position(x: touch.x - proxy.frame(in: .global).minX, y: touch.y - proxy.frame(in: .global).minY)
+                }
+            }.allowsHitTesting(false)
+        }
+#endif
         .overlay(alignment: .leading) {
             if dropTarget { Capsule().fill(VizColors.accent).frame(width: 3, height: 64).offset(x: -3) }
         }
         .onChange(of: trimGestureActive) { wasActive, active in
             if wasActive && !active && activeEdge != nil {
                 activeEdge = nil; trimOffset = 0; onCancelTrim()
+#if DEBUG
+                debugTouch = nil
+#endif
             }
         }
         .onDisappear {
@@ -87,6 +117,16 @@ struct MainClipCell: View {
         }
         .accessibilityLabel(item.kind == .image ? String(localized: "Photo clip", table: "Viz25") : String(localized: "Video clip", table: "Viz25"))
         .accessibilityIdentifier("timeline.clip.\(item.id.uuidString)")
+#if DEBUG
+        .overlay {
+            GeometryReader { proxy in
+                Color.clear.frame(width: 1, height: 1)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityIdentifier("timeline.debug.clip.\(item.id.uuidString)")
+                    .accessibilityValue(String(format: "%.3f,%.3f", proxy.frame(in: .global).minX + draftLeft, draftWidth))
+            }.allowsHitTesting(false)
+        }
+#endif
     }
 
     private func trimHandle(isStart: Bool) -> some View {
@@ -101,15 +141,25 @@ struct MainClipCell: View {
         .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
             .updating($trimGestureActive) { _, active, _ in active = true }
             .onChanged { value in
+#if DEBUG
+                debugTouch = value.location
+#endif
                 if activeEdge == nil { activeEdge = isStart; onSelect() }
                 trimOffset = boundedTranslation(value.translation.width, isStart: isStart)
                 let source = sourceTime(isStart: isStart, translation: trimOffset)
                 onPreviewTrim(isStart, source)
             }
             .onEnded { value in
-                let source = sourceTime(isStart: isStart, translation: boundedTranslation(value.translation.width, isStart: isStart))
-                onCommitTrim(isStart, source)
+                let translation = boundedTranslation(value.translation.width, isStart: isStart)
+                let source = sourceTime(isStart: isStart, translation: translation)
+#if DEBUG
+                trace("trim edge=\(isStart ? "start" : "end") fingerStart=\(value.startLocation.x) fingerEnd=\(value.location.x) translation=\(translation) source=\(source) width=\(width)")
+#endif
+                onCommitTrim(isStart, source, translation)
                 activeEdge = nil; trimOffset = 0
+#if DEBUG
+                debugTouch = nil
+#endif
                 UISelectionFeedbackGenerator().selectionChanged()
             })
         .accessibilityLabel(isStart ? String(localized: "Trim start", table: "Viz25") : String(localized: "Trim end", table: "Viz25"))

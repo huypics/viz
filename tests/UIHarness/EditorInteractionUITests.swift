@@ -2,9 +2,9 @@ import XCTest
 import UIKit
 
 final class EditorInteractionUITests: XCTestCase {
-    private func fixture(start: Double, seek: Double, screen: String = "layers", imageFirst: Bool = false, patterned: Bool = false, concept: String? = nil, stress: String? = nil, noAudio: Bool = false, volumeZero: Bool = false) throws -> (XCUIApplication, String) {
+    private func fixture(start: Double, seek: Double, screen: String = "layers", imageFirst: Bool = false, patterned: Bool = false, evidence: Bool = false, concept: String? = nil, stress: String? = nil, noAudio: Bool = false, volumeZero: Bool = false) throws -> (XCUIApplication, String) {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor")
-        app.launchArguments = ["-VizGestureTrace", "-VizUIFixtureCreate"] + (imageFirst ? ["-VizFixtureImage"] : []) + (patterned ? ["-VizFixturePattern"] : []) + (concept.map { ["-Viz43Concept", $0] } ?? []) + (stress.map { ["-VizStressPreset", $0] } ?? []) + (noAudio ? ["-VizStressNoAudio"] : []) + (volumeZero ? ["-VizStressVolumeZero"] : []) + ["-VizFixtureStart", "\(start)", "-VizUISeek", "\(seek)", "-VizUIScreen", screen]
+        app.launchArguments = ["-VizGestureTrace", "-VizUIFixtureCreate"] + (imageFirst ? ["-VizFixtureImage"] : []) + (patterned ? ["-VizFixturePattern"] : []) + (evidence ? ["-VizTrimEvidence"] : []) + (concept.map { ["-Viz43Concept", $0] } ?? []) + (stress.map { ["-VizStressPreset", $0] } ?? []) + (noAudio ? ["-VizStressNoAudio"] : []) + (volumeZero ? ["-VizStressVolumeZero"] : []) + ["-VizFixtureStart", "\(start)", "-VizUISeek", "\(seek)", "-VizUIScreen", screen]
         app.launch()
         let status = app.staticTexts["fixture.status"]
         XCTAssertTrue(status.waitForExistence(timeout: 35), "Synthetic fixture creation did not finish")
@@ -505,6 +505,59 @@ final class EditorInteractionUITests: XCTestCase {
         if actual.count == 2 { XCTAssertGreaterThan(actual[0], 1.1); XCTAssertLessThan(actual[1], 2.9); XCTAssertGreaterThan(actual[1], actual[0]) }
     }
 
+    func testTrimPreviewDoesNotJumpTimelineOnRelease() throws {
+        let (app, _) = try fixture(start: 1, seek: 0)
+        let (_, layer) = controls(app)
+        let offset = app.descendants(matching: .any).matching(identifier: "timeline.debug.offset").firstMatch
+        XCTAssertTrue(offset.waitForExistence(timeout: 10))
+        guard let initial = Double(offset.value as? String ?? "") else { XCTFail("Missing initial timeline offset"); return }
+        layer.tap()
+        let start = app.descendants(matching: .any).matching(identifier: layer.identifier + ".trim.start").firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        let point = start.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: 30, dy: 0)))
+        guard let after = Double(offset.value as? String ?? "") else { XCTFail("Missing final timeline offset"); return }
+        let result = times(layer)
+        print("VIZ_TRIM_PREVIEW_OFFSET initial=\(initial) after=\(after) timing=\(result)")
+        XCTAssertEqual(after, initial, accuracy: 3, "Preview seeking should not move the timeline on release")
+        XCTAssertGreaterThan(result.first ?? 0, 1.2)
+    }
+
+    func testTrimLayerLeftEdgeAutoScroll() throws {
+        let (app, _) = try fixture(start: 13, seek: 14)
+        let (timeline, layer) = controls(app)
+        layer.tap()
+        let handle = app.descendants(matching: .any).matching(identifier: layer.identifier + ".trim.start").firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 10))
+        let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let to = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0)).withOffset(CGVector(dx: 0, dy: 20))
+        from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 1.5)
+        let result = times(layer)
+        print("VIZ_TRIM_LEFT_RESULT \(result)")
+        XCTAssertEqual(result.count, 2)
+        if result.count == 2 {
+            XCTAssertLessThan(result[0], 12.0)
+            XCTAssertEqual(result[1], 15, accuracy: 0.05)
+        }
+    }
+
+    func testTrimLayerMinimumDuration() throws {
+        let (app, _) = try fixture(start: 1, seek: 2)
+        let (_, layer) = controls(app)
+        layer.tap()
+        let handle = app.descendants(matching: .any).matching(identifier: layer.identifier + ".trim.end").firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 10))
+        let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: -130, dy: 0)))
+        let result = times(layer)
+        print("VIZ_TRIM_MINIMUM_RESULT \(result)")
+        XCTAssertEqual(result.count, 2)
+        if result.count == 2 {
+            XCTAssertEqual(result[0], 1, accuracy: 0.05)
+            XCTAssertEqual(result[1] - result[0], 0.05, accuracy: 0.02)
+        }
+    }
+
     func testTrimLayerRightEdgeAutoScroll() throws {
         let (app, _) = try fixture(start: 1, seek: 2)
         let (timeline, layer) = controls(app)
@@ -560,6 +613,39 @@ final class EditorInteractionUITests: XCTestCase {
         print("VIZ_TRIM_PLAYBACK label=\(playback.label) timing=\(times(layer)) timeline=\(timeline.frame)")
         XCTAssertEqual(playback.label, "Pause", "Playback should resume after the trim interaction")
         XCTAssertLessThan(times(layer).last ?? 99, 2.9)
+    }
+
+    func testTrimEvidenceRecording() throws {
+        let (app, _) = try fixture(start: 1, seek: 2.5, patterned: true, evidence: true)
+        let (timeline, layer) = controls(app)
+        let body = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -25))
+        body.tap()
+        let clips = app.images.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        XCTAssertTrue(clips.firstMatch.waitForExistence(timeout: 10))
+        guard let first = clips.allElementsBoundByIndex.sorted(by: { $0.frame.minX < $1.frame.minX }).first else { XCTFail("No clip"); return }
+        let clipID = first.identifier
+        func bounds() -> CGRect { app.images.matching(identifier: clipID).allElementsBoundByIndex.map(\.frame).reduce(CGRect.null) { $0.union($1) } }
+        let before = bounds().width
+        let screen = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+        let geometryID = clipID.replacingOccurrences(of: "timeline.clip.", with: "timeline.debug.clip.")
+        let geometry = app.descendants(matching: .any).matching(identifier: geometryID).firstMatch
+        XCTAssertTrue(geometry.waitForExistence(timeout: 10))
+        func edge() -> Double? { (geometry.value as? String)?.split(separator: ",").first.flatMap { Double($0) } }
+        guard let actualInitialEdge = edge() else { XCTFail("Missing clip geometry"); return }
+        let initialEdge = bounds().minX
+        let handle = screen.withOffset(CGVector(dx: initialEdge + 7, dy: timeline.frame.maxY - 25))
+        handle.press(forDuration: 0.2, thenDragTo: handle.withOffset(CGVector(dx: 80, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertLessThan(bounds().width, before - 20)
+        guard let actualFinalEdge = edge() else { XCTFail("Missing final clip geometry"); return }
+        print("VIZ_TRIM_RELEASE_EDGE before=\(actualInitialEdge) after=\(actualFinalEdge)")
+        XCTAssertEqual(actualFinalEdge, actualInitialEdge + 80, accuracy: 3, "Start edge should remain at its release position")
+        layer.tap()
+        let end = app.descendants(matching: .any).matching(identifier: layer.identifier + ".trim.end").firstMatch
+        XCTAssertTrue(end.waitForExistence(timeout: 10))
+        let drag = end.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        drag.press(forDuration: 0.2, thenDragTo: drag.withOffset(CGVector(dx: -35, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertLessThan(times(layer).last ?? 99, 2.9)
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "Trim evidence"; shot.lifetime = .keepAlways; add(shot)
     }
 
     func testClipTrimBothEdges() throws {
