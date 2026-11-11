@@ -2,9 +2,9 @@ import XCTest
 import UIKit
 
 final class EditorInteractionUITests: XCTestCase {
-    private func fixture(start: Double, seek: Double, screen: String = "layers", imageFirst: Bool = false, patterned: Bool = false, concept: String? = nil, stress: String? = nil) throws -> (XCUIApplication, String) {
+    private func fixture(start: Double, seek: Double, screen: String = "layers", imageFirst: Bool = false, patterned: Bool = false, concept: String? = nil, stress: String? = nil, noAudio: Bool = false) throws -> (XCUIApplication, String) {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor")
-        app.launchArguments = ["-VizGestureTrace", "-VizUIFixtureCreate"] + (imageFirst ? ["-VizFixtureImage"] : []) + (patterned ? ["-VizFixturePattern"] : []) + (concept.map { ["-Viz43Concept", $0] } ?? []) + (stress.map { ["-VizStressPreset", $0] } ?? []) + ["-VizFixtureStart", "\(start)", "-VizUISeek", "\(seek)", "-VizUIScreen", screen]
+        app.launchArguments = ["-VizGestureTrace", "-VizUIFixtureCreate"] + (imageFirst ? ["-VizFixtureImage"] : []) + (patterned ? ["-VizFixturePattern"] : []) + (concept.map { ["-Viz43Concept", $0] } ?? []) + (stress.map { ["-VizStressPreset", $0] } ?? []) + (noAudio ? ["-VizStressNoAudio"] : []) + ["-VizFixtureStart", "\(start)", "-VizUISeek", "\(seek)", "-VizUIScreen", screen]
         app.launch()
         let status = app.staticTexts["fixture.status"]
         XCTAssertTrue(status.waitForExistence(timeout: 35), "Synthetic fixture creation did not finish")
@@ -51,10 +51,26 @@ final class EditorInteractionUITests: XCTestCase {
         print("VIZ434_AX selected layer=\(layer.frame)")
         XCTAssertEqual(layer.frame.width, 120, accuracy: 2)
         XCTAssertTrue(layer.isHittable)
+        let identifier = layer.identifier
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: identifier + ".trim.start").firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: identifier + ".trim.end").firstMatch.exists)
     }
 
-    private func verifyStress(_ preset: String, expected: String) throws {
-        let (app, _) = try fixture(start: 1, seek: 1, stress: preset)
+    func testLayerAccessibilityOffscreen() throws {
+        let (app, _) = try fixture(start: 1, seek: 2)
+        let (timeline, layer) = controls(app)
+        let strip = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -28))
+        for _ in 0..<3 {
+            strip.press(forDuration: 0.05, thenDragTo: strip.withOffset(CGVector(dx: -100, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0.05)
+        }
+        print("VIZ435_OFFSCREEN timeline=\(timeline.frame) layer=\(layer.frame)")
+        XCTAssertFalse(layer.frame.intersects(timeline.frame), "Offscreen layer geometry must not cover the viewport")
+        XCTAssertFalse(layer.isHittable)
+    }
+
+    private func verifyStress(_ preset: String, expected: String, noAudio: Bool = false, playing: Bool = false) throws {
+        let (app, _) = try fixture(start: 1, seek: 1, stress: preset, noAudio: noAudio)
+        if playing { app.buttons["editor.playback"].tap() }
         let summary = app.staticTexts["fixture.summary"]
         XCTAssertTrue(summary.waitForExistence(timeout: 40))
         XCTAssertEqual(summary.label, expected)
@@ -107,6 +123,8 @@ final class EditorInteractionUITests: XCTestCase {
     func testStressProjectA() throws { try verifyStress("A", expected: "3,5,15") }
     func testStressProjectB() throws { try verifyStress("B", expected: "12,10,60") }
     func testStressProjectC() throws { try verifyStress("C", expected: "30,20,180") }
+    func testStressProjectCNoAudio() throws { try verifyStress("C", expected: "30,20,180", noAudio: true) }
+    func testStressProjectCPlaying() throws { try verifyStress("C", expected: "30,20,180", playing: true) }
 
     func testSelectedLayerRepeatedMovement() throws {
         let (app, _) = try fixture(start: 1, seek: 2)

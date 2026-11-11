@@ -1207,8 +1207,6 @@ private struct LayerTimelineRow: View {
                         .offset(x: geometry.size.width * left + moveTranslation)
                         .opacity(dragOrigin == nil ? 1 : 0.8)
                         .simultaneousGesture(TapGesture().onEnded { onSelect() })
-                        .accessibilityIdentifier("timeline.layer.\(id.uuidString)")
-                        .accessibilityValue(String(format: "%.3f,%.3f", start, end))
                         .highPriorityGesture(LongPressGesture(minimumDuration: 0.35).sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
                             .updating($moveGestureActive) { value, active, _ in
                                 if case .second(true, _) = value { active = true }
@@ -1279,6 +1277,52 @@ private struct LayerTimelineRow: View {
             Button("Duplicate") { onDuplicate() }
             Button("Delete", role: .destructive) { onDelete() }
         }
+        .accessibilityHidden(true)
+        .overlay(alignment: .leading) {
+            GeometryReader { geometry in
+                let duration = max(0.01, range.upperBound - range.lowerBound)
+                let left = min(1, max(0, (start - range.lowerBound) / duration))
+                let width = max(20, geometry.size.width * min(1, max(0.01, (end - start) / duration)))
+                ZStack(alignment: .leading) {
+                    Color.clear.frame(width: width, height: VizTimelineLayout.layerHeight)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(label)
+                        .accessibilityValue(String(format: "%.3f,%.3f", start, end))
+                        .accessibilityIdentifier("timeline.layer.\(id.uuidString)")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { onSelect() }
+                        .accessibilityActions {
+                            Button("Edit", action: onEdit)
+                            if let onReset { Button("Reset transform", action: onReset) }
+                            Button("Duplicate", action: onDuplicate)
+                            Button("Delete", role: .destructive, action: onDelete)
+                        }
+                        .offset(x: geometry.size.width * left + moveTranslation)
+                    if selected && dragOrigin == nil {
+                        accessibleEdge(isStart: true)
+                            .offset(x: max(0, geometry.size.width * left - 18))
+                        accessibleEdge(isStart: false)
+                            .offset(x: min(max(0, geometry.size.width - 44), geometry.size.width * left + width - 26))
+                    }
+                }.frame(width: geometry.size.width, alignment: .leading)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func accessibleEdge(isStart: Bool) -> some View {
+        Color.clear.frame(width: 44, height: 44)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(isStart ? String(localized: "Trim layer start", table: "Viz25") : String(localized: "Trim layer end", table: "Viz25"))
+            .accessibilityValue(String(format: "%.2f", isStart ? start : end))
+            .accessibilityIdentifier("timeline.layer.\(id.uuidString).trim.\(isStart ? "start" : "end")")
+            .accessibilityAdjustableAction { direction in
+                let delta = direction == .increment ? 0.1 : -0.1
+                onBeginEdit()
+                if isStart { onResize(min(max(range.lowerBound, start + delta), end - 0.05), end) }
+                else { onResize(start, max(start + 0.05, min(range.upperBound, end + delta))) }
+                onEndEdit()
+            }
     }
 
     private func edgeHandle(isStart: Bool, short: Bool, timelineWidth: CGFloat, duration: Double) -> some View {
@@ -1294,7 +1338,14 @@ private struct LayerTimelineRow: View {
                 if isStart { onResize(min(max(range.lowerBound, proposed), end - 0.05), end) }
                 else { onResize(start, max(start + 0.05, min(range.upperBound, proposed))) }
             }
-            .onEnded { _ in edgeOrigin = nil; onEndEdit(); UISelectionFeedbackGenerator().selectionChanged() })
+            .onEnded { value in
+                if let origin = edgeOrigin {
+                    let proposed = origin + Double(value.translation.width / max(1, timelineWidth)) * duration
+                    if isStart { onResize(min(max(range.lowerBound, proposed), end - 0.05), end) }
+                    else { onResize(start, max(start + 0.05, min(range.upperBound, proposed))) }
+                }
+                edgeOrigin = nil; onEndEdit(); UISelectionFeedbackGenerator().selectionChanged()
+            })
         .accessibilityLabel(isStart ? String(localized: "Trim layer start", table: "Viz25") : String(localized: "Trim layer end", table: "Viz25"))
         .accessibilityIdentifier("timeline.layer.\(id.uuidString).trim.\(isStart ? "start" : "end")")
     }

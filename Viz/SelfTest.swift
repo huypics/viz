@@ -19,6 +19,9 @@ import CryptoKit
         if ProcessInfo.processInfo.arguments.contains("-VizCropMixedTest") {
             await cropMixedTest(); return
         }
+        if ProcessInfo.processInfo.arguments.contains("-VizAudioTimingTest") {
+            await audioTimingTest(); return
+        }
         if ProcessInfo.processInfo.arguments.contains("-VizCropRenderBenchmark") {
             await cropRenderBenchmark(); return
         }
@@ -500,6 +503,10 @@ import CryptoKit
                     var music = originalMusic; music.id = UUID(); music.start = offset; result.audioLayers.append(music)
                     var sound = originalSound; sound.id = UUID(); sound.start = offset; result.audioLayers.append(sound)
                 }
+                if ProcessInfo.processInfo.arguments.contains("-VizStressNoAudio") {
+                    for index in result.mainTrack?.indices ?? (0..<0) { result.mainTrack?[index].muted = true }
+                    for index in result.audioLayers.indices { result.audioLayers[index].muted = true }
+                }
                 try ProjectStore.save(result)
             }
             try "PASS project=\(project.id) text=\(text.id) duration=\(result.playbackDuration)".write(to: report, atomically: true, encoding: .utf8)
@@ -508,6 +515,27 @@ import CryptoKit
             try? "FAIL \(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8)
             return nil
         }
+    }
+
+    private static func audioTimingTest() async {
+        let report = ProjectStore.root.appendingPathComponent("audio-timing-test.txt")
+        guard var project = await createUIFixture(start: 1) else {
+            try? "FAIL fixture".write(to: report, atomically: true, encoding: .utf8); return
+        }
+        defer { try? ProjectStore.delete(project) }
+        guard var sound = project.audioLayers.first(where: { $0.kind == .sound }) else {
+            try? "FAIL sound".write(to: report, atomically: true, encoding: .utf8); return
+        }
+        sound.start = 3; sound.duration = 0.2; sound.sourceOffset = 0
+        sound.fadeIn = 0; sound.fadeOut = 0; sound.loop = false; sound.muted = false
+        project.audioLayers = [sound]
+        for index in project.mainTrack?.indices ?? (0..<0) { project.mainTrack?[index].muted = true }
+        let model = EditorModel(project: project)
+        await model.export(size: 720, fps: 30)
+        guard let output = model.exportURL else {
+            try? "FAIL export \(model.errorMessage ?? "unknown")".write(to: report, atomically: true, encoding: .utf8); return
+        }
+        try? "EXPORTED expectedStart=3.0 expectedEnd=3.2 path=\(output.path)".write(to: report, atomically: true, encoding: .utf8)
     }
 
     static func reorderedClipExportTest(id: String) async -> String {
