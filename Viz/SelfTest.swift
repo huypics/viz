@@ -1,5 +1,5 @@
 #if DEBUG
-import AVFoundation
+@preconcurrency import AVFoundation
 import CoreImage
 import UIKit
 import DotLottie
@@ -27,6 +27,9 @@ import CryptoKit
         }
         if ProcessInfo.processInfo.arguments.contains("-VizSeekReplacementTest") {
             await seekReplacementTest(); return
+        }
+        if ProcessInfo.processInfo.arguments.contains("-VizSeekIsolationTest") {
+            await seekIsolationTest(); return
         }
         if ProcessInfo.processInfo.arguments.contains("-VizCropRenderBenchmark") {
             await cropRenderBenchmark(); return
@@ -513,6 +516,10 @@ import CryptoKit
                     for index in result.mainTrack?.indices ?? (0..<0) { result.mainTrack?[index].muted = true }
                     for index in result.audioLayers.indices { result.audioLayers[index].muted = true }
                 }
+                if ProcessInfo.processInfo.arguments.contains("-VizStressVolumeZero") {
+                    for index in result.mainTrack?.indices ?? (0..<0) { result.mainTrack?[index].sourceVolume = 0 }
+                    for index in result.audioLayers.indices { result.audioLayers[index].volume = 0 }
+                }
                 try ProjectStore.save(result)
             }
             try "PASS project=\(project.id) text=\(text.id) duration=\(result.playbackDuration)".write(to: report, atomically: true, encoding: .utf8)
@@ -520,6 +527,77 @@ import CryptoKit
         } catch {
             try? "FAIL \(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8)
             return nil
+        }
+    }
+
+    // DEBUG-only controlled experiment. The minimal path copies the same source
+    // track edit lists into a fresh AVFoundation composition and omits Viz's
+    // video compositor and EditorModel's seek scheduler. It is not visually
+    // equivalent to the editor and must not be used as an export reference.
+    private static func seekIsolationTest() async {
+        let args = ProcessInfo.processInfo.arguments
+        let mode = args.firstIndex(of: "-VizIsolationMode").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil } ?? "A"
+        let report = ProjectStore.root.appendingPathComponent("seek-isolation-\(mode).txt")
+        try? "START mode=\(mode)".write(to: report, atomically: true, encoding: .utf8)
+        guard let project = await createUIFixture(start: 1, stress: "C") else {
+            try? "FAIL fixture".write(to: report, atomically: true, encoding: .utf8); return
+        }
+        var flattenedURL: URL?
+        defer {
+            try? ProjectStore.delete(project)
+            if let flattenedURL { try? FileManager.default.removeItem(at: flattenedURL) }
+        }
+        do {
+            let model: EditorModel?
+            let player: AVPlayer
+            if mode == "E" {
+                let built = try await MainTrackEngine.build(project: project, outputShortSide: 720)
+                guard let export = AVAssetExportSession(asset: built.composition, presetName: AVAssetExportPresetHighestQuality) else { throw CocoaError(.fileWriteUnknown) }
+                export.audioMix = built.audioMix
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("viz-isolation-flat-\(UUID().uuidString).mp4")
+                flattenedURL = url
+                try? "PREPARING mode=\(mode) project=\(project.id.uuidString)".write(to: report, atomically: true, encoding: .utf8)
+                try await export.export(to: url, as: .mp4)
+                player = AVPlayer(url: url); model = nil
+            } else if mode == "D" {
+                let built = try await MainTrackEngine.build(project: project, outputShortSide: 720)
+                let duration = try await built.composition.load(.duration)
+                let clone = AVMutableComposition()
+                for mediaType in [AVMediaType.video, .audio] {
+                    for track in try await built.composition.loadTracks(withMediaType: mediaType) {
+                        guard let dest = clone.addMutableTrack(withMediaType: mediaType, preferredTrackID: track.trackID) else { throw CocoaError(.fileWriteUnknown) }
+                        let range = try await track.load(.timeRange)
+                        guard range.duration > .zero, range.start < duration else { continue }
+                        try dest.insertTimeRange(range, of: track, at: range.start)
+                        if mediaType == .video { dest.preferredTransform = try await track.load(.preferredTransform) }
+                    }
+                }
+                let item = AVPlayerItem(asset: clone)
+                item.audioMix = built.audioMix
+                player = AVPlayer(playerItem: item); model = nil
+            } else {
+                let editor = EditorModel(project: project)
+                for _ in 0..<100 {
+                    if editor.previewReady { break }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                guard editor.previewReady else { throw CocoaError(.fileReadUnknown) }
+                model = editor; player = editor.player
+            }
+            guard let asset = player.currentItem?.asset else { throw CocoaError(.fileReadUnknown) }
+            let audioTracks = try await asset.loadTracks(withMediaType: .audio).count
+            for index in 0..<2000 {
+                let time = Double((index * 71) % 18000) / 100
+                if let model { model.seek(to: time) }
+                else { player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in }) }
+                if index % 250 == 0 { try? "RUN mode=\(mode) project=\(project.id.uuidString) audioTracks=\(audioTracks) submitted=\(index)".write(to: report, atomically: true, encoding: .utf8) }
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            try await Task.sleep(for: .seconds(1))
+            let counts = model.map { "requests=\($0.debugSeekRequests) submissions=\($0.debugSeekSubmissions) completions=\($0.debugSeekCompletions) stale=\($0.debugStaleSeekCompletions)" } ?? "minimal-direct-seeks=2000"
+            try "PASS mode=\(mode) project=\(project.id.uuidString) audioTracks=\(audioTracks) \(counts) playerTime=\(player.currentTime().seconds)".write(to: report, atomically: true, encoding: .utf8)
+        } catch {
+            try? "FAIL mode=\(mode) error=\(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8)
         }
     }
 

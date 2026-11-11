@@ -2,9 +2,9 @@ import XCTest
 import UIKit
 
 final class EditorInteractionUITests: XCTestCase {
-    private func fixture(start: Double, seek: Double, screen: String = "layers", imageFirst: Bool = false, patterned: Bool = false, concept: String? = nil, stress: String? = nil, noAudio: Bool = false) throws -> (XCUIApplication, String) {
+    private func fixture(start: Double, seek: Double, screen: String = "layers", imageFirst: Bool = false, patterned: Bool = false, concept: String? = nil, stress: String? = nil, noAudio: Bool = false, volumeZero: Bool = false) throws -> (XCUIApplication, String) {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor")
-        app.launchArguments = ["-VizGestureTrace", "-VizUIFixtureCreate"] + (imageFirst ? ["-VizFixtureImage"] : []) + (patterned ? ["-VizFixturePattern"] : []) + (concept.map { ["-Viz43Concept", $0] } ?? []) + (stress.map { ["-VizStressPreset", $0] } ?? []) + (noAudio ? ["-VizStressNoAudio"] : []) + ["-VizFixtureStart", "\(start)", "-VizUISeek", "\(seek)", "-VizUIScreen", screen]
+        app.launchArguments = ["-VizGestureTrace", "-VizUIFixtureCreate"] + (imageFirst ? ["-VizFixtureImage"] : []) + (patterned ? ["-VizFixturePattern"] : []) + (concept.map { ["-Viz43Concept", $0] } ?? []) + (stress.map { ["-VizStressPreset", $0] } ?? []) + (noAudio ? ["-VizStressNoAudio"] : []) + (volumeZero ? ["-VizStressVolumeZero"] : []) + ["-VizFixtureStart", "\(start)", "-VizUISeek", "\(seek)", "-VizUIScreen", screen]
         app.launch()
         let status = app.staticTexts["fixture.status"]
         XCTAssertTrue(status.waitForExistence(timeout: 35), "Synthetic fixture creation did not finish")
@@ -93,8 +93,8 @@ final class EditorInteractionUITests: XCTestCase {
         XCTAssertEqual(times(sound).count, 2)
     }
 
-    private func verifyStress(_ preset: String, expected: String, noAudio: Bool = false, playing: Bool = false) throws {
-        let (app, _) = try fixture(start: 1, seek: 1, stress: preset, noAudio: noAudio)
+    private func verifyStress(_ preset: String, expected: String, noAudio: Bool = false, playing: Bool = false, volumeZero: Bool = false) throws {
+        let (app, _) = try fixture(start: 1, seek: 1, stress: preset, noAudio: noAudio, volumeZero: volumeZero)
         if playing { app.buttons["editor.playback"].tap() }
         let summary = app.staticTexts["fixture.summary"]
         XCTAssertTrue(summary.waitForExistence(timeout: 40))
@@ -151,6 +151,7 @@ final class EditorInteractionUITests: XCTestCase {
     func testStressProjectB() throws { try verifyStress("B", expected: "12,10,60") }
     func testStressProjectC() throws { try verifyStress("C", expected: "30,20,180") }
     func testStressProjectCNoAudio() throws { try verifyStress("C", expected: "30,20,180", noAudio: true) }
+    func testStressProjectCZeroVolume() throws { try verifyStress("C", expected: "30,20,180", volumeZero: true) }
     func testStressProjectCPlaying() throws { try verifyStress("C", expected: "30,20,180", playing: true) }
 
     func testSelectedLayerRepeatedMovement() throws {

@@ -527,6 +527,12 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
             os_signpost(.end, log: log, name: "Player seek completion", signpostID: signpost)
 #endif
             Task { @MainActor [weak self] in
+#if DEBUG
+                // Diagnostic only: make completion processing overlap a later item replacement.
+                if ProcessInfo.processInfo.arguments.contains("-VizDelaySeekCompletion") {
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+#endif
                 guard let self else { return }
 #if DEBUG
                 self.debugSeekCompletions += 1
