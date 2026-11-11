@@ -505,6 +505,96 @@ final class EditorInteractionUITests: XCTestCase {
         if actual.count == 2 { XCTAssertGreaterThan(actual[0], 1.1); XCTAssertLessThan(actual[1], 2.9); XCTAssertGreaterThan(actual[1], actual[0]) }
     }
 
+    func testTrimLayerRightEdgeAutoScroll() throws {
+        let (app, _) = try fixture(start: 1, seek: 2)
+        let (timeline, layer) = controls(app)
+        layer.tap()
+        let handle = app.descendants(matching: .any).matching(identifier: layer.identifier + ".trim.end").firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 10))
+        let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let to = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0)).withOffset(CGVector(dx: 0, dy: 20))
+        from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 1.5)
+        let result = times(layer)
+        print("VIZ_TRIM_EDGE_RESULT \(result)")
+        XCTAssertEqual(result.count, 2)
+        if result.count == 2 {
+            XCTAssertEqual(result[0], 1, accuracy: 0.05)
+            XCTAssertGreaterThan(result[1], 4.0, "A sustained edge drag should extend the layer and scroll the timeline")
+        }
+    }
+
+    func testTextTrimUndoRedoReopen() throws {
+        let (app, id) = try fixture(start: 1, seek: 2)
+        let (_, layer) = controls(app)
+        layer.tap()
+        let handle = app.descendants(matching: .any).matching(identifier: layer.identifier + ".trim.end").firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 10))
+        let a = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        a.press(forDuration: 0.1, thenDragTo: a.withOffset(CGVector(dx: -20, dy: 0)))
+        let changed = times(layer)
+        XCTAssertEqual(changed.count, 2)
+        guard changed.count == 2 else { return }
+        XCTAssertLessThan(changed[1], 2.9)
+        app.buttons["Undo"].tap()
+        XCTAssertEqual(times(layer).last ?? 0, 3, accuracy: 0.05)
+        app.buttons["Redo"].tap()
+        XCTAssertEqual(times(layer).last ?? 0, changed[1], accuracy: 0.05)
+        let identifier = layer.identifier
+        app.terminate(); app.launchArguments = ["-VizUIProject", id, "-VizUIScreen", "layers", "-VizUISeek", "2"]; app.launch()
+        let reopened = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        XCTAssertTrue(reopened.waitForExistence(timeout: 20))
+        XCTAssertEqual(times(reopened).last ?? 0, changed[1], accuracy: 0.05)
+    }
+
+    func testTextTrimResumesPlayback() throws {
+        let (app, _) = try fixture(start: 1, seek: 1.5)
+        let (timeline, layer) = controls(app)
+        layer.tap()
+        let playback = app.buttons["editor.playback"]
+        playback.tap()
+        XCTAssertEqual(playback.label, "Pause")
+        let handle = app.descendants(matching: .any).matching(identifier: layer.identifier + ".trim.end").firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 10))
+        let a = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        a.press(forDuration: 0.1, thenDragTo: a.withOffset(CGVector(dx: -15, dy: 0)))
+        print("VIZ_TRIM_PLAYBACK label=\(playback.label) timing=\(times(layer)) timeline=\(timeline.frame)")
+        XCTAssertEqual(playback.label, "Pause", "Playback should resume after the trim interaction")
+        XCTAssertLessThan(times(layer).last ?? 99, 2.9)
+    }
+
+    func testClipTrimBothEdges() throws {
+        let (app, _) = try fixture(start: 1, seek: 2.5)
+        let (timeline, _) = controls(app)
+        let body = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -25))
+        body.tap()
+        let clips = app.images.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        XCTAssertTrue(clips.firstMatch.waitForExistence(timeout: 10))
+        guard let firstClip = clips.allElementsBoundByIndex.sorted(by: { $0.frame.minX < $1.frame.minX }).first else {
+            XCTFail("No visible clip thumbnails"); return
+        }
+        let clipID = firstClip.identifier
+        func bounds() -> CGRect {
+            app.images.matching(identifier: clipID).allElementsBoundByIndex.map(\.frame).reduce(CGRect.null) { $0.union($1) }
+        }
+        let before = bounds().width
+        let screen = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+        func at(_ x: CGFloat) -> XCUICoordinate { screen.withOffset(CGVector(dx: x, dy: timeline.frame.maxY - 25)) }
+        let first = at(bounds().minX + 7)
+        first.press(forDuration: 0.1, thenDragTo: first.withOffset(CGVector(dx: 20, dy: 0)))
+        let afterStart = bounds().width
+        let scrub = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 1)).withOffset(CGVector(dx: 0, dy: -25))
+        scrub.press(forDuration: 0.1, thenDragTo: scrub.withOffset(CGVector(dx: -140, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        let frame = bounds()
+        XCTAssertTrue(timeline.frame.contains(CGPoint(x: frame.maxX - 7, y: timeline.frame.maxY - 25)), "End handle should be onscreen before the drag")
+        let last = at(frame.maxX - 7)
+        last.press(forDuration: 0.1, thenDragTo: last.withOffset(CGVector(dx: -20, dy: 0)))
+        let afterEnd = bounds().width
+        print("VIZ_CLIP_TRIM_WIDTHS \(before),\(afterStart),\(afterEnd)")
+        XCTAssertLessThan(afterStart, before - 5)
+        XCTAssertLessThan(afterEnd, afterStart - 5)
+        let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = "Trimmed clip"; attachment.lifetime = .keepAlways; add(attachment)
+    }
+
     func testCropDraftAndPinch() throws {
         let (app, id) = try fixture(start: 1, seek: 1, screen: "crop")
         let square = app.buttons["crop.ratio.square"]

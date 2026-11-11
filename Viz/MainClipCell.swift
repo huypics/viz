@@ -10,9 +10,11 @@ struct MainClipCell: View {
     let onSelect: () -> Void
     let onPreviewTrim: (Bool, Double) -> Void
     let onCommitTrim: (Bool, Double) -> Void
+    let onCancelTrim: () -> Void
     let onMove: (String) -> Bool
     @State private var trimOffset: CGFloat = 0
     @State private var activeEdge: Bool?
+    @GestureState private var trimGestureActive = false
     @State private var dropTarget = false
 
 #if DEBUG
@@ -64,16 +66,24 @@ struct MainClipCell: View {
             if selected {
                 if item.kind == .video {
                     trimHandle(isStart: true)
-                        .offset(x: activeEdge == true ? max(0, min(width - 20, trimOffset)) - 15 : -15)
+                        .offset(x: activeEdge == true ? boundedTranslation(trimOffset, isStart: true) - 15 : -15)
                 }
                 trimHandle(isStart: false)
-                    .offset(x: width - 29 + (activeEdge == false ? max(-width + 20, min(0, trimOffset)) : 0))
+                    .offset(x: width - 29 + (activeEdge == false ? boundedTranslation(trimOffset, isStart: false) : 0))
             }
         }
         .frame(width: width, height: VizTimelineLayout.mainHeight)
         .overlay(RoundedRectangle(cornerRadius: VizCorners.extraSmall).stroke(selected ? VizColors.accent : VizColors.border, lineWidth: selected ? 2 : 1))
         .overlay(alignment: .leading) {
             if dropTarget { Capsule().fill(VizColors.accent).frame(width: 3, height: 64).offset(x: -3) }
+        }
+        .onChange(of: trimGestureActive) { wasActive, active in
+            if wasActive && !active && activeEdge != nil {
+                activeEdge = nil; trimOffset = 0; onCancelTrim()
+            }
+        }
+        .onDisappear {
+            if activeEdge != nil { activeEdge = nil; trimOffset = 0; onCancelTrim() }
         }
         .accessibilityLabel(item.kind == .image ? String(localized: "Photo clip", table: "Viz25") : String(localized: "Video clip", table: "Viz25"))
         .accessibilityIdentifier("timeline.clip.\(item.id.uuidString)")
@@ -89,19 +99,35 @@ struct MainClipCell: View {
         }
         .contentShape(Rectangle())
         .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+            .updating($trimGestureActive) { _, active, _ in active = true }
             .onChanged { value in
                 if activeEdge == nil { activeEdge = isStart; onSelect() }
-                trimOffset = value.translation.width
+                trimOffset = boundedTranslation(value.translation.width, isStart: isStart)
                 let source = sourceTime(isStart: isStart, translation: trimOffset)
                 onPreviewTrim(isStart, source)
             }
             .onEnded { value in
-                let source = sourceTime(isStart: isStart, translation: value.translation.width)
+                let source = sourceTime(isStart: isStart, translation: boundedTranslation(value.translation.width, isStart: isStart))
                 onCommitTrim(isStart, source)
                 activeEdge = nil; trimOffset = 0
                 UISelectionFeedbackGenerator().selectionChanged()
             })
         .accessibilityLabel(isStart ? String(localized: "Trim start", table: "Viz25") : String(localized: "Trim end", table: "Viz25"))
+        .accessibilityIdentifier("timeline.clip.\(item.id.uuidString).trim.\(isStart ? "start" : "end")")
+    }
+
+    private func boundedTranslation(_ translation: CGFloat, isStart: Bool) -> CGFloat {
+        let minimum = item.kind == .image ? 0.5 : 0.1
+        let span = item.kind == .image ? max(0.1, item.sourceOut) : sourceSpan
+        let minWidth = width * CGFloat(min(1, minimum / span))
+        let distance = max(0, width - minWidth)
+        if isStart {
+            let extensionWidth = width * CGFloat(max(0, item.sourceIn) / span)
+            return min(distance, max(-extensionWidth, translation))
+        }
+        let available = item.kind == .image ? max(0, 30 - item.sourceOut) : max(0, (item.sourceDuration ?? item.sourceOut) - item.sourceOut)
+        let extensionWidth = width * CGFloat(available / span)
+        return max(-distance, min(extensionWidth, translation))
     }
 
     private func sourceTime(isStart: Bool, translation: CGFloat) -> Double {
