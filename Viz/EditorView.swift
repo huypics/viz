@@ -54,6 +54,10 @@ final class PlayerView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
+private enum Viz43Concept: String, CaseIterable {
+    case canvas = "Canvas First", timeline = "Timeline First", focus = "Focus Mode"
+}
+
 private enum EditorTool: String, Identifiable {
     case filters, adjust, text, sticker, overlay, sound, speed, rotate
     var id: String { rawValue }
@@ -67,6 +71,7 @@ private struct TimelineScrollGeometry: Equatable {
 struct EditorView: View {
     @State private var model: EditorModel
     @State private var activeTool: EditorTool?
+    @State private var designConcept: Viz43Concept = .canvas
     @State private var filterAll = false
     @State private var exportSize = 1080
     @State private var exportFPS = 30
@@ -99,6 +104,12 @@ struct EditorView: View {
     init(project: VideoProject) {
         _model = State(initialValue: EditorModel(project: project))
         #if DEBUG
+        if let marker = ProcessInfo.processInfo.arguments.firstIndex(of: "-Viz43Concept"), ProcessInfo.processInfo.arguments.indices.contains(marker + 1) {
+            let value = ProcessInfo.processInfo.arguments[marker + 1]
+            let selected: Viz43Concept = value == "B" ? .timeline : value == "C" ? .focus : .canvas
+            _designConcept = State(initialValue: selected)
+            if selected == .timeline { _layersExpanded = State(initialValue: true) }
+        }
         if let marker = ProcessInfo.processInfo.arguments.firstIndex(of: "-VizUIScreen"),
            ProcessInfo.processInfo.arguments.indices.contains(marker + 1) {
             let screen = ProcessInfo.processInfo.arguments[marker + 1]
@@ -132,6 +143,18 @@ struct EditorView: View {
                     }
                     HStack {
                         Button { dismiss() } label: { VizIcon(.back).frame(width: 44, height: 44).vizFloatingControl() }.accessibilityLabel("Back to projects")
+                        #if DEBUG
+                        Menu {
+                            ForEach(Viz43Concept.allCases, id: \.self) { concept in
+                                Button(concept.rawValue) {
+                                    designConcept = concept
+                                    layersExpanded = concept == .timeline && layerCount > 0
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "rectangle.3.group").frame(width: 44, height: 44).vizFloatingControl()
+                        }.accessibilityLabel("Editor concept").accessibilityIdentifier("editor.concept")
+                        #endif
                         Spacer()
                         Button { showExport = true } label: {
                             VizIcon(.export).frame(width: 44, height: 44).vizFloatingControl()
@@ -221,8 +244,10 @@ struct EditorView: View {
                     }
                 }
                 .frame(maxHeight: .infinity)
-                .padding(.bottom, 5)
+                .padding(.bottom, designConcept == .focus ? 12 : 5)
                 timeline
+                    .padding(.horizontal, designConcept == .focus ? VizSpacing.s12 : 0)
+                    .padding(.bottom, designConcept == .focus ? VizSpacing.s4 : 0)
             }
         }
         .foregroundStyle(VizColors.textPrimary)
@@ -396,7 +421,7 @@ struct EditorView: View {
                 }
             multiClipTimeline
         }.padding(.horizontal, VizSpacing.s12).padding(.vertical, VizSpacing.s4)
-            .background(VizColors.backgroundSecondary, in: UnevenRoundedRectangle(topLeadingRadius: VizCorners.card, topTrailingRadius: VizCorners.card))
+            .background(VizColors.backgroundSecondary, in: RoundedRectangle(cornerRadius: designConcept == .focus ? VizCorners.medium : VizCorners.card))
     }
 
     private var multiClipTimeline: some View {
@@ -404,7 +429,7 @@ struct EditorView: View {
         let pixelsPerSecond = VizTimelineLayout.pointsPerSecond
         let widths: [CGFloat] = items.map { CGFloat($0.timelineDuration) * pixelsPerSecond }
         let trackWidth = widths.reduce(0, +)
-        let layerHeight: CGFloat = layersExpanded && layerCount > 0 ? min(VizTimelineLayout.maxLayerHeight, CGFloat(layerCount) * VizTimelineLayout.layerHeight + CGFloat(max(0, layerCount - 1)) * VizTimelineLayout.rowGap) : 0
+        let layerHeight: CGFloat = layersExpanded && layerCount > 0 ? min(designConcept == .timeline ? 260 : VizTimelineLayout.maxLayerHeight, CGFloat(layerCount) * VizTimelineLayout.layerHeight + CGFloat(max(0, layerCount - 1)) * VizTimelineLayout.rowGap) : 0
         let projectTime = model.project.mainTrack == nil ? max(0, (model.playhead - model.project.trimStart) / max(0.1, model.project.speed)) : model.playhead
         return VStack(spacing: VizSpacing.s4) {
             GeometryReader { geometry in
@@ -711,7 +736,7 @@ struct EditorView: View {
                     } onDelete: { model.change { $0.audioLayers.removeAll { $0.id == layer.id } } }
                 }
             }
-        }.frame(maxHeight: VizTimelineLayout.maxLayerHeight)
+        }.frame(maxHeight: designConcept == .timeline ? 260 : VizTimelineLayout.maxLayerHeight)
             .accessibilityIdentifier("timeline.layers.scroll")
     }
 
@@ -773,7 +798,7 @@ struct EditorView: View {
                     toolButton("Speed", icon: .speed, tool: .speed, disabled: selected.kind != .video)
                     toolButton("Crop", icon: .rotate, tool: .rotate)
                     toolButton("Volume", icon: .volume, tool: .sound, disabled: selected.kind != .video)
-                } else {
+                } else if designConcept != .focus {
                     toolButton("Filters", icon: .filter, tool: .filters)
                     toolButton("Adjust", icon: .adjust, tool: .adjust)
                     toolButton("Speed", icon: .speed, tool: .speed)
@@ -781,7 +806,9 @@ struct EditorView: View {
                 }
             }.padding(.horizontal, VizSpacing.s12)
         }
-        .frame(height: 70).background(VizColors.surfaceElevated).accessibilityIdentifier("editor.toolDock")
+        .frame(height: 70)
+        .background(designConcept == .focus ? VizColors.backgroundPrimary : VizColors.surfaceElevated)
+        .accessibilityIdentifier("editor.toolDock")
     }
     private func toolButton(_ title: String, icon: VizIcon.Symbol, tool: EditorTool, disabled: Bool = false) -> some View {
         Button {

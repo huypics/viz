@@ -2,9 +2,9 @@ import XCTest
 import UIKit
 
 final class EditorInteractionUITests: XCTestCase {
-    private func fixture(start: Double, seek: Double, screen: String = "layers", imageFirst: Bool = false, patterned: Bool = false) throws -> (XCUIApplication, String) {
+    private func fixture(start: Double, seek: Double, screen: String = "layers", imageFirst: Bool = false, patterned: Bool = false, concept: String? = nil) throws -> (XCUIApplication, String) {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor")
-        app.launchArguments = ["-VizGestureTrace", "-VizUIFixtureCreate"] + (imageFirst ? ["-VizFixtureImage"] : []) + (patterned ? ["-VizFixturePattern"] : []) + ["-VizFixtureStart", "\(start)", "-VizUISeek", "\(seek)", "-VizUIScreen", screen]
+        app.launchArguments = ["-VizGestureTrace", "-VizUIFixtureCreate"] + (imageFirst ? ["-VizFixtureImage"] : []) + (patterned ? ["-VizFixturePattern"] : []) + (concept.map { ["-Viz43Concept", $0] } ?? []) + ["-VizFixtureStart", "\(start)", "-VizUISeek", "\(seek)", "-VizUIScreen", screen]
         app.launch()
         let status = app.staticTexts["fixture.status"]
         XCTAssertTrue(status.waitForExistence(timeout: 35), "Synthetic fixture creation did not finish")
@@ -426,6 +426,103 @@ final class EditorInteractionUITests: XCTestCase {
         }
         print("VIZ_CROP_OBSERVED_AFTER_TAP_MS \(observations)")
         app.buttons["Cancel"].tap()
+    }
+
+    func testViz43ConceptInteractions() throws {
+        for concept in ["A", "B", "C"] {
+            let (app, _) = try fixture(start: 1, seek: 1, screen: "editor", concept: concept)
+            let playback = app.buttons["editor.playback"]
+            XCTAssertTrue(playback.waitForExistence(timeout: 25))
+            let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
+            XCTAssertTrue(timeline.waitForExistence(timeout: 20))
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = "Viz43 concept \(concept)"; screenshot.lifetime = .keepAlways; add(screenshot)
+            print("VIZ43_GEOMETRY \(concept) screen=\(app.frame) timeline=\(timeline.frame) playback=\(playback.frame)")
+            playback.tap(); XCTAssertEqual(playback.label, "Pause")
+            playback.tap(); XCTAssertEqual(playback.label, "Play")
+            let layers = app.buttons["timeline.layers.toggle"]
+            XCTAssertTrue(layers.waitForExistence(timeout: 10))
+            if concept != "B" { layers.tap() }
+            let layer = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.layer.")).firstMatch
+            XCTAssertTrue(layer.waitForExistence(timeout: 10))
+            let expanded = XCTAttachment(screenshot: app.screenshot())
+            expanded.name = "Viz43 expanded \(concept)"; expanded.lifetime = .keepAlways; add(expanded)
+            app.buttons["Export"].tap()
+            XCTAssertTrue(app.buttons["Export video"].waitForExistence(timeout: 15))
+            app.buttons["Done"].tap()
+            app.terminate()
+        }
+    }
+
+    func testViz43SwitchingPreservesPlayhead() throws {
+        let (app, _) = try fixture(start: 1, seek: 1, screen: "editor", concept: "A")
+        let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
+        XCTAssertTrue(timeline.waitForExistence(timeout: 20))
+        let original = timeline.value as? String
+        let switcher = app.buttons["editor.concept"]
+        XCTAssertTrue(switcher.waitForExistence(timeout: 10))
+        switcher.tap(); app.buttons["Timeline First"].tap()
+        XCTAssertGreaterThan(timeline.frame.height, 100)
+        XCTAssertEqual(timeline.value as? String, original)
+        switcher.tap(); app.buttons["Focus Mode"].tap()
+        XCTAssertLessThan(timeline.frame.height, 100)
+        XCTAssertEqual(timeline.value as? String, original)
+    }
+
+    func testViz43ClipToolsAcrossConcepts() throws {
+        for concept in ["A", "B", "C"] {
+            let (app, _) = try fixture(start: 1, seek: 1, screen: "editor", concept: concept)
+            let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
+            XCTAssertTrue(timeline.waitForExistence(timeout: 20))
+            let center = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 15, dy: -29))
+            center.tap()
+            let dock = app.descendants(matching: .any).matching(identifier: "editor.toolDock").firstMatch
+            XCTAssertTrue(dock.waitForExistence(timeout: 10)); dock.swipeLeft()
+            let split = app.buttons["Split"]
+            XCTAssertTrue(split.waitForExistence(timeout: 10)); XCTAssertTrue(split.isEnabled); split.tap()
+            let filters = app.buttons["Filters"]
+            XCTAssertTrue(filters.waitForExistence(timeout: 10)); filters.tap()
+            XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10)); app.buttons["Cancel"].tap()
+            dock.swipeLeft()
+            let crop = app.buttons["Crop"]
+            XCTAssertTrue(crop.waitForExistence(timeout: 10)); crop.tap()
+            let apply = app.buttons["Apply"]
+            XCTAssertTrue(apply.waitForExistence(timeout: 20))
+            let ready = NSPredicate(format: "isEnabled == true"); expectation(for: ready, evaluatedWith: apply); waitForExpectations(timeout: 30)
+            apply.tap()
+            app.terminate()
+        }
+    }
+
+    func testViz43LayerDragAcrossConcepts() throws {
+        for concept in ["A", "B", "C"] {
+            let (app, _) = try fixture(start: 1, seek: 0, screen: "layers", concept: concept)
+            let (timeline, layer) = controls(app)
+            let before = times(layer)
+            let source = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: timeline.frame.width / 2 + 80, dy: 20))
+            source.press(forDuration: 0.6, thenDragTo: source.withOffset(CGVector(dx: 45, dy: 0)))
+            let after = times(layer)
+            print("VIZ43_LAYER_DRAG \(concept) before=\(before) after=\(after)")
+            XCTAssertEqual(before.count, 2); XCTAssertEqual(after.count, 2)
+            if before.count == 2 && after.count == 2 { XCTAssertGreaterThan(after[0], before[0] + 0.3); XCTAssertEqual(after[1] - after[0], 2, accuracy: 0.01) }
+            app.terminate()
+        }
+    }
+
+    func testViz43ScrubAcrossConcepts() throws {
+        for concept in ["A", "B", "C"] {
+            let (app, _) = try fixture(start: 1, seek: 0, screen: "editor", concept: concept)
+            let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
+            XCTAssertTrue(timeline.waitForExistence(timeout: 20))
+            let before = timeline.value as? String ?? ""
+            let point = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 1)).withOffset(CGVector(dx: 0, dy: -29))
+            point.press(forDuration: 0.05, thenDragTo: point.withOffset(CGVector(dx: -100, dy: 0)))
+            sleep(1)
+            let after = timeline.value as? String ?? ""
+            print("VIZ43_SCRUB \(concept) before=\(before) after=\(after)")
+            XCTAssertNotEqual(before, after)
+            app.terminate()
+        }
     }
 
 }
