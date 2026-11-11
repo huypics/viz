@@ -223,20 +223,28 @@ private struct CropGestureSurface: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) { context.coordinator.crop = $crop }
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var crop: Binding<ClipCrop>; private var initialZoom = 1.0; private var initialOffset = CGPoint.zero
+        private var pinchActive = false; private var panActive = false
         init(crop: Binding<ClipCrop>) { self.crop = crop }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
         @objc func pinch(_ gesture: UIPinchGestureRecognizer) {
-            if gesture.state == .began { initialZoom = crop.wrappedValue.zoom }
+            if gesture.state == .began { initialZoom = crop.wrappedValue.zoom; pinchActive = true }
             if gesture.state == .began || gesture.state == .changed { crop.wrappedValue.zoom = min(10, max(1, initialZoom * gesture.scale)) }
+            if gesture.state == .cancelled || gesture.state == .failed { if pinchActive { crop.wrappedValue.zoom = initialZoom }; pinchActive = false }
+            if gesture.state == .ended { pinchActive = false }
         }
         @objc func pan(_ gesture: UIPanGestureRecognizer) {
             guard let view = gesture.view else { return }
-            if gesture.state == .began { initialOffset = CGPoint(x: crop.wrappedValue.offsetX, y: crop.wrappedValue.offsetY) }
+            if gesture.state == .began { initialOffset = CGPoint(x: crop.wrappedValue.offsetX, y: crop.wrappedValue.offsetY); panActive = true }
             if gesture.state == .began || gesture.state == .changed {
                 let translation = gesture.translation(in: view)
                 crop.wrappedValue.offsetX = min(1, max(-1, initialOffset.x - 2 * translation.x / max(1, view.bounds.width)))
                 crop.wrappedValue.offsetY = min(1, max(-1, initialOffset.y + 2 * translation.y / max(1, view.bounds.height)))
             }
+            if gesture.state == .cancelled || gesture.state == .failed {
+                if panActive { crop.wrappedValue.offsetX = initialOffset.x; crop.wrappedValue.offsetY = initialOffset.y }
+                panActive = false
+            }
+            if gesture.state == .ended { panActive = false }
         }
     }
 }

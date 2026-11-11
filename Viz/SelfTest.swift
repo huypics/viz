@@ -435,12 +435,12 @@ import CryptoKit
         } catch { try? "FAIL \(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8) }
     }
 
-    static func createUIFixture(start: Double = 1, imageFirst: Bool = false) async -> VideoProject? {
+    static func createUIFixture(start: Double = 1, imageFirst: Bool = false, patterned: Bool = false) async -> VideoProject? {
         let report = ProjectStore.root.appendingPathComponent("ui-fixture-test.txt")
         let input = FileManager.default.temporaryDirectory.appendingPathComponent("viz-ui-\(UUID()).mov")
         defer { try? FileManager.default.removeItem(at: input) }
         do {
-            try await makeTwoColorVideo(at: input)
+            try await makeTwoColorVideo(at: input, patterned: patterned)
             var project = try await ProjectStore.importVideo(input, duration: 2)
             project.title = "Synthetic interaction fixture"
             project.mainTrack = (0..<3).map { _ in MainTrackItem(kind: .video, filename: project.mediaFilename, sourceOut: 2, sourceDuration: 2, speed: 0.4) }
@@ -988,7 +988,7 @@ import CryptoKit
         } catch { try? "FAIL \(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8) }
     }
 
-    private static func makeTwoColorVideo(at url: URL) async throws {
+    private static func makeTwoColorVideo(at url: URL, patterned: Bool = false) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264,
                                                                           AVVideoWidthKey: 360, AVVideoHeightKey: 640])
@@ -1005,7 +1005,14 @@ import CryptoKit
             guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer) == kCVReturnSuccess,
                   let buffer else { throw NSError(domain: "VizSplitTest", code: 11) }
             let color = frame < 30 ? CIColor.red : CIColor.blue
-            context.render(CIImage(color: color).cropped(to: CGRect(x: 0, y: 0, width: 360, height: 640)), to: buffer)
+            var frameImage = CIImage(color: color).cropped(to: CGRect(x: 0, y: 0, width: 360, height: 640))
+            if patterned {
+                let marker = CIImage(color: .green).cropped(to: CGRect(x: 0, y: 320, width: 180, height: 320))
+                frameImage = marker.composited(over: frameImage)
+                let moving = CIImage(color: .yellow).cropped(to: CGRect(x: 190 + frame % 30 * 4, y: 30, width: 32, height: 32))
+                frameImage = moving.composited(over: frameImage)
+            }
+            context.render(frameImage, to: buffer)
             while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
             guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30)) else {
                 throw writer.error ?? NSError(domain: "VizSplitTest", code: 12)

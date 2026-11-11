@@ -1,9 +1,10 @@
 import XCTest
+import UIKit
 
 final class EditorInteractionUITests: XCTestCase {
-    private func fixture(start: Double, seek: Double, screen: String = "layers", imageFirst: Bool = false) throws -> (XCUIApplication, String) {
+    private func fixture(start: Double, seek: Double, screen: String = "layers", imageFirst: Bool = false, patterned: Bool = false) throws -> (XCUIApplication, String) {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor")
-        app.launchArguments = ["-VizGestureTrace", "-VizUIFixtureCreate"] + (imageFirst ? ["-VizFixtureImage"] : []) + ["-VizFixtureStart", "\(start)", "-VizUISeek", "\(seek)", "-VizUIScreen", screen]
+        app.launchArguments = ["-VizGestureTrace", "-VizUIFixtureCreate"] + (imageFirst ? ["-VizFixtureImage"] : []) + (patterned ? ["-VizFixturePattern"] : []) + ["-VizFixtureStart", "\(start)", "-VizUISeek", "\(seek)", "-VizUIScreen", screen]
         app.launch()
         let status = app.staticTexts["fixture.status"]
         XCTAssertTrue(status.waitForExistence(timeout: 35), "Synthetic fixture creation did not finish")
@@ -308,6 +309,122 @@ final class EditorInteractionUITests: XCTestCase {
         play.tap()
         XCTAssertEqual(play.label, "Play")
         seek.adjust(toNormalizedSliderPosition: 0.7)
+        app.buttons["Cancel"].tap()
+    }
+
+    private func pixelBrightness(_ app: XCUIApplication, at point: CGPoint) -> Int {
+        let screenshot = app.screenshot().image
+        guard let cg = screenshot.cgImage else { return -1 }
+        let scaleX = CGFloat(cg.width) / app.frame.width, scaleY = CGFloat(cg.height) / app.frame.height
+        let x = Int(point.x * scaleX), y = Int(point.y * scaleY)
+        guard let cut = cg.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)) else { return -1 }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return -1 }
+        context.draw(cut, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return Int(max(pixel[0], pixel[1], pixel[2]))
+    }
+
+    func testCropDraftChangesDisplayedPixels() throws {
+        let (app, _) = try fixture(start: 1, seek: 1, screen: "crop")
+        let preview = app.descendants(matching: .any).matching(identifier: "crop.preview").firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 30))
+        let point = CGPoint(x: preview.frame.minX + preview.frame.width * 0.12, y: preview.frame.minY + preview.frame.height * 0.12)
+        let original = app.buttons["crop.ratio.original"], square = app.buttons["crop.ratio.square"]
+        let before = pixelBrightness(app, at: point)
+        square.tap(); sleep(2)
+        let paused = pixelBrightness(app, at: point)
+        print("VIZ_CROP_PAUSED_PIXELS before=\(before) square=\(paused)")
+        XCTAssertGreaterThan(before, 100); XCTAssertLessThan(paused, 80)
+        original.tap(); sleep(1)
+        let playback = app.buttons["crop.playback"]
+        XCTAssertTrue(playback.waitForExistence(timeout: 20))
+        let ready = NSPredicate(format: "isEnabled == true"); expectation(for: ready, evaluatedWith: playback); waitForExpectations(timeout: 30)
+        app.sliders["crop.seek"].adjust(toNormalizedSliderPosition: 0)
+        playback.tap(); XCTAssertEqual(playback.label, "Pause")
+        let playingBefore = pixelBrightness(app, at: point)
+        square.tap(); sleep(1)
+        let playingSquare = pixelBrightness(app, at: point)
+        print("VIZ_CROP_PLAY_PIXELS before=\(playingBefore) square=\(playingSquare)")
+        XCTAssertGreaterThan(playingBefore, 100); XCTAssertLessThan(playingSquare, 80)
+        app.buttons["Cancel"].tap()
+    }
+
+    private func pixelGreenDominance(_ app: XCUIApplication, at point: CGPoint) -> Int {
+        let image = app.screenshot().image.cgImage!
+        let x = Int(point.x * CGFloat(image.width) / app.frame.width), y = Int(point.y * CGFloat(image.height) / app.frame.height)
+        guard let cut = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)) else { return 0 }
+        var p = [UInt8](repeating: 0, count: 4)
+        guard let context = CGContext(data: &p, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
+        context.draw(cut, in: CGRect(x: 0, y: 0, width: 1, height: 1)); return Int(p[1]) - max(Int(p[0]), Int(p[2]))
+    }
+
+    func testCropRotationVisibleDuringPlaybackAndPause() throws {
+        let (app, _) = try fixture(start: 1, seek: 0.5, screen: "crop", patterned: true)
+        let preview = app.descendants(matching: .any).matching(identifier: "crop.preview").firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 30))
+        let point = CGPoint(x: preview.frame.minX + preview.frame.width * 0.2, y: preview.frame.minY + preview.frame.height * 0.2)
+        let slider = app.sliders["crop.rotation"]
+        let before = pixelGreenDominance(app, at: point)
+        slider.adjust(toNormalizedSliderPosition: 1); sleep(2)
+        let rotated = pixelGreenDominance(app, at: point)
+        print("VIZ_CROP_PAUSED_ROTATION greenBefore=\(before) greenAfter=\(rotated)")
+        XCTAssertGreaterThan(before, 100); XCTAssertLessThan(rotated, 30)
+        app.buttons["crop.reset"].tap(); sleep(1)
+        let play = app.buttons["crop.playback"]
+        XCTAssertTrue(play.waitForExistence(timeout: 20))
+        let ready = NSPredicate(format: "isEnabled == true"); expectation(for: ready, evaluatedWith: play); waitForExpectations(timeout: 30)
+        app.sliders["crop.seek"].adjust(toNormalizedSliderPosition: 0)
+        play.tap(); XCTAssertEqual(play.label, "Pause")
+        let playingBefore = pixelGreenDominance(app, at: point)
+        slider.adjust(toNormalizedSliderPosition: 1); sleep(1)
+        let playingAfter = pixelGreenDominance(app, at: point)
+        print("VIZ_CROP_PLAY_ROTATION greenBefore=\(playingBefore) greenAfter=\(playingAfter)")
+        XCTAssertGreaterThan(playingBefore, 100); XCTAssertLessThan(playingAfter, 30)
+        app.buttons["Cancel"].tap()
+    }
+
+    private func pixelYellowDominance(_ app: XCUIApplication, at point: CGPoint) -> Int {
+        let image = app.screenshot().image.cgImage!
+        let x = Int(point.x * CGFloat(image.width) / app.frame.width), y = Int(point.y * CGFloat(image.height) / app.frame.height)
+        guard let cut = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)) else { return 0 }
+        var p = [UInt8](repeating: 0, count: 4)
+        guard let context = CGContext(data: &p, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
+        context.draw(cut, in: CGRect(x: 0, y: 0, width: 1, height: 1)); return min(Int(p[0]), Int(p[1])) - Int(p[2])
+    }
+
+    func testCropPinchChangesDisplayedPixels() throws {
+        let (app, _) = try fixture(start: 1, seek: 0.5, screen: "crop", patterned: true)
+        let preview = app.descendants(matching: .any).matching(identifier: "crop.preview").firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 30))
+        let point = CGPoint(x: preview.frame.minX + preview.frame.width * 0.57, y: preview.frame.minY + preview.frame.height * 0.93)
+        let before = pixelYellowDominance(app, at: point)
+        preview.pinch(withScale: 2, velocity: 1); sleep(2)
+        let after = pixelYellowDominance(app, at: point)
+        print("VIZ_CROP_PINCH_PIXELS yellowBefore=\(before) yellowAfter=\(after)")
+        XCTAssertGreaterThan(before, 100); XCTAssertLessThan(after, 50)
+        app.buttons["Cancel"].tap()
+    }
+
+    func testCropPausedUpdateObservation() throws {
+        let (app, _) = try fixture(start: 1, seek: 1, screen: "crop")
+        let preview = app.descendants(matching: .any).matching(identifier: "crop.preview").firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 30))
+        let point = CGPoint(x: preview.frame.minX + preview.frame.width * 0.12, y: preview.frame.minY + preview.frame.height * 0.12)
+        var observations: [Double] = []
+        for index in 0..<6 {
+            let square = index % 2 == 0
+            app.buttons[square ? "crop.ratio.square" : "crop.ratio.original"].tap()
+            let start = Date()
+            var matched = false
+            for _ in 0..<20 {
+                let value = pixelBrightness(app, at: point)
+                if square ? value < 80 : value > 100 { matched = true; break }
+                usleep(100_000)
+            }
+            observations.append(Date().timeIntervalSince(start) * 1000)
+            XCTAssertTrue(matched, "Expected crop pixels were not observed")
+        }
+        print("VIZ_CROP_OBSERVED_AFTER_TAP_MS \(observations)")
         app.buttons["Cancel"].tap()
     }
 
