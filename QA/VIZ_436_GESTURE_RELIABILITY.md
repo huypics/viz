@@ -1,0 +1,7 @@
+# Viz 4.3.6 gesture reliability
+
+The 4.3.5 full run recorded a first-attempt reorder failure with no destination/drop trace and a concept-A text drag with no drag-began trace; later retries passed. The exact cause remains unverified. See `VIZ_435_REGRESSION.md` for the actual failed run. No assertions were relaxed and no gesture implementation was changed merely to make tests pass. Edge reorder, cancellation and physical-device interaction remain unverified.
+
+The 4.3.6 diagnostic-build 36-case suite passed first-attempt reorder, 10 repeated adjacent swaps/reopen, and layer drag in A/B/C, with both edge layer auto-scroll tests, short sound and trim passing. These are one suite run, not a resolution of the prior missed gesture; cancellation, edge reorder and a physical-device test were not executed. Partially clipped accessibility geometry and a 20 pt short-sound element passed separate simulator checks in `/tmp/viz436-extra-ax.log`.
+
+Additional real XCUITest repetitions on the diagnostic build: first-attempt adjacent reorder plus saved-project reopening and decoded video/image order passed **3/3**; the A/B/C text-drag case passed **3/3 per concept** (nine drags total, each 1.0–3.0 s → 1.628–3.628 s). The unchanged 36-case suite separately passed first reorder and ten adjacent swaps/reopen. Log `/tmp/viz436-gesture-repeat.log`. These small samples do not establish why the previous missed callbacks occurred and do not test cancellation or edge reorder.

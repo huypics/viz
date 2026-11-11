@@ -68,6 +68,31 @@ final class EditorInteractionUITests: XCTestCase {
         XCTAssertFalse(layer.isHittable)
     }
 
+    func testLayerAccessibilityPartiallyClipped() throws {
+        let (app, _) = try fixture(start: 1.4, seek: 0)
+        let (timeline, layer) = controls(app)
+        print("VIZ436_PARTIAL viewport=\(timeline.frame) segment=\(layer.frame)")
+        XCTAssertTrue(layer.frame.intersects(timeline.frame))
+        XCTAssertGreaterThan(layer.frame.maxX, timeline.frame.maxX)
+        XCTAssertTrue(layer.isHittable)
+        XCTAssertEqual(layer.frame.width, 120, accuracy: 2)
+    }
+
+    func testShortSoundAccessibilityGeometry() throws {
+        let (app, _) = try fixture(start: 1, seek: 1)
+        let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
+        let layers = app.scrollViews["timeline.layers.scroll"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 20)); XCTAssertTrue(layers.waitForExistence(timeout: 10))
+        layers.swipeUp()
+        let sound = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "timeline.layer.", "Pop")).firstMatch
+        XCTAssertTrue(sound.waitForExistence(timeout: 10))
+        print("VIZ436_SOUND viewport=\(timeline.frame) segment=\(sound.frame) value=\(sound.value ?? "unavailable")")
+        XCTAssertEqual(sound.frame.width, 20, accuracy: 2)
+        XCTAssertTrue(sound.frame.intersects(timeline.frame))
+        XCTAssertTrue(sound.isHittable)
+        XCTAssertEqual(times(sound).count, 2)
+    }
+
     private func verifyStress(_ preset: String, expected: String, noAudio: Bool = false, playing: Bool = false) throws {
         let (app, _) = try fixture(start: 1, seek: 1, stress: preset, noAudio: noAudio)
         if playing { app.buttons["editor.playback"].tap() }
@@ -118,6 +143,8 @@ final class EditorInteractionUITests: XCTestCase {
         }
         print("VIZ433_STRESS \(preset) summary=\(summary.label) countersBefore=\(countersBefore) countersAfter=\(metrics.value ?? "unavailable") farthest=\(farthest) offsets=\(observations)")
         print("VIZ434_SEEKDETAIL \(preset) before=\(detailBefore) after=\(seekDetail.value ?? "unavailable")")
+        let stale = app.descendants(matching: .any).matching(identifier: "timeline.debug.staleseeks").firstMatch
+        print("VIZ436_STALE_SEEKS \(preset) value=\(stale.value ?? "unavailable")")
         let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = "Viz433 stress \(preset)"; attachment.lifetime = .keepAlways; add(attachment)
     }
     func testStressProjectA() throws { try verifyStress("A", expected: "3,5,15") }

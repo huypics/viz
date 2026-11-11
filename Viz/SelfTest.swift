@@ -20,7 +20,13 @@ import CryptoKit
             await cropMixedTest(); return
         }
         if ProcessInfo.processInfo.arguments.contains("-VizAudioTimingTest") {
-            await audioTimingTest(); return
+            await audioTimingTest(overlap: false); return
+        }
+        if ProcessInfo.processInfo.arguments.contains("-VizAudioOverlapTest") {
+            await audioTimingTest(overlap: true); return
+        }
+        if ProcessInfo.processInfo.arguments.contains("-VizSeekReplacementTest") {
+            await seekReplacementTest(); return
         }
         if ProcessInfo.processInfo.arguments.contains("-VizCropRenderBenchmark") {
             await cropRenderBenchmark(); return
@@ -517,8 +523,39 @@ import CryptoKit
         }
     }
 
-    private static func audioTimingTest() async {
-        let report = ProjectStore.root.appendingPathComponent("audio-timing-test.txt")
+    private static func seekReplacementTest() async {
+        let report = ProjectStore.root.appendingPathComponent("seek-replacement-test.txt")
+        guard let project = await createUIFixture(start: 1) else {
+            try? "FAIL fixture".write(to: report, atomically: true, encoding: .utf8); return
+        }
+        defer { try? ProjectStore.delete(project) }
+        let model = EditorModel(project: project)
+        for _ in 0..<100 {
+            if model.previewReady { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard model.previewReady else {
+            try? "FAIL initial readiness".write(to: report, atomically: true, encoding: .utf8); return
+        }
+        var replaced = 0
+        for index in 0..<8 {
+            let previous = model.player.currentItem
+            model.seek(to: Double(index % 5) + 0.5)
+            model.rebuildPlayer()
+            for _ in 0..<100 {
+                if model.player.currentItem !== previous { replaced += 1; break }
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+        }
+        model.seek(to: 3.25)
+        try? await Task.sleep(for: .seconds(2))
+        let actual = model.player.currentTime().seconds
+        let ok = replaced == 8 && actual.isFinite && abs(actual - 3.25) < 0.05
+        try? "\(ok ? "PASS" : "FAIL") replacements=\(replaced)/8 requests=\(model.debugSeekRequests) submissions=\(model.debugSeekSubmissions) completions=\(model.debugSeekCompletions) stale=\(model.debugStaleSeekCompletions) finalPlayerTime=\(actual)".write(to: report, atomically: true, encoding: .utf8)
+    }
+
+    private static func audioTimingTest(overlap: Bool) async {
+        let report = ProjectStore.root.appendingPathComponent(overlap ? "audio-overlap-test.txt" : "audio-timing-test.txt")
         guard var project = await createUIFixture(start: 1) else {
             try? "FAIL fixture".write(to: report, atomically: true, encoding: .utf8); return
         }
@@ -528,14 +565,20 @@ import CryptoKit
         }
         sound.start = 3; sound.duration = 0.2; sound.sourceOffset = 0
         sound.fadeIn = 0; sound.fadeOut = 0; sound.loop = false; sound.muted = false
-        project.audioLayers = [sound]
+        if overlap, var music = project.audioLayers.first(where: { $0.kind == .music }) {
+            music.start = 2; music.duration = 2; music.sourceOffset = 0
+            music.fadeIn = 0; music.fadeOut = 0; music.loop = false; music.muted = false
+            project.audioLayers = [music, sound]
+        } else if overlap {
+            try? "FAIL music".write(to: report, atomically: true, encoding: .utf8); return
+        } else { project.audioLayers = [sound] }
         for index in project.mainTrack?.indices ?? (0..<0) { project.mainTrack?[index].muted = true }
         let model = EditorModel(project: project)
         await model.export(size: 720, fps: 30)
         guard let output = model.exportURL else {
             try? "FAIL export \(model.errorMessage ?? "unknown")".write(to: report, atomically: true, encoding: .utf8); return
         }
-        try? "EXPORTED expectedStart=3.0 expectedEnd=3.2 path=\(output.path)".write(to: report, atomically: true, encoding: .utf8)
+        try? "EXPORTED music=\(overlap ? "2.0–4.0" : "none") sound=3.0–3.2 path=\(output.path)".write(to: report, atomically: true, encoding: .utf8)
     }
 
     static func reorderedClipExportTest(id: String) async -> String {

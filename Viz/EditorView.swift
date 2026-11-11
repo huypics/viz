@@ -280,6 +280,8 @@ struct EditorView: View {
                     .accessibilityValue("\(model.debugSeekRequests),\(model.debugSeekSubmissions),\(model.debugSeekCompletions),\(model.debugRebuilds),\(model.debugThumbnailPasses),\(model.debugThumbnailFrames),\(Int(model.debugThumbnailMilliseconds.rounded()))")
                 Text("Timeline seek detail").accessibilityIdentifier("timeline.debug.seekdetail")
                     .accessibilityValue(Text(verbatim: "\(model.debugScrollUpdates)|\(model.debugDistinctSeekTicks)|\(model.debugDistinctThirtyHzBins)|\(model.debugOverwrittenPendingSeeks)"))
+                Text("Stale seek completions").accessibilityIdentifier("timeline.debug.staleseeks")
+                    .accessibilityValue(Text(verbatim: "\(model.debugStaleSeekCompletions)"))
             }.font(.system(size: 1)).foregroundStyle(.white.opacity(0.1)).allowsHitTesting(false)
         }
 #endif

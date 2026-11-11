@@ -55,6 +55,12 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
     @ObservationIgnored private(set) var debugOverwrittenPendingSeeks = 0
     @ObservationIgnored private var debugLastSeekTick: CMTime?
     @ObservationIgnored private var debugLastThirtyHzBin: Int64?
+    @ObservationIgnored private var debugItemGeneration: UInt64 = 0
+    @ObservationIgnored private(set) var debugStaleSeekCompletions = 0
+    private func debugItemWillReplace() {
+        debugItemGeneration &+= 1
+        os_signpost(.event, log: vizPerformanceLog, name: "Player item replaced", "generation=%{public}llu", debugItemGeneration)
+    }
     func noteScrollGeometryUpdate() { debugScrollUpdates += 1 }
 #endif
     private var exportSession: AVAssetExportSession?
@@ -324,6 +330,9 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
                 item.audioMix = built.audioMix
                 let resumePlayback = isPlaying
                 player.pause()
+#if DEBUG
+                debugItemWillReplace()
+#endif
                 player.replaceCurrentItem(with: item)
                 sourceAspectRatio = built.canvasSize.width / max(1, built.canvasSize.height)
                 seek(to: playhead)
@@ -356,6 +365,9 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
         let item = AVPlayerItem(asset: source)
         item.videoComposition = composition
         item.audioMix = mix
+#if DEBUG
+        debugItemWillReplace()
+#endif
         player.replaceCurrentItem(with: item)
         seek(to: playhead)
     }
@@ -506,7 +518,8 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
 #if DEBUG
         let log = vizPerformanceLog
         let signpost = OSSignpostID(log: log)
-        os_signpost(.begin, log: log, name: "Player seek completion", signpostID: signpost)
+        let seekGeneration = debugItemGeneration
+        os_signpost(.begin, log: log, name: "Player seek completion", signpostID: signpost, "generation=%{public}llu", seekGeneration)
 #endif
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
 #if DEBUG
@@ -517,6 +530,10 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
                 guard let self else { return }
 #if DEBUG
                 self.debugSeekCompletions += 1
+                if seekGeneration != self.debugItemGeneration {
+                    self.debugStaleSeekCompletions += 1
+                    os_signpost(.event, log: vizPerformanceLog, name: "Seek completed after item replacement", "seek=%{public}llu current=%{public}llu", seekGeneration, self.debugItemGeneration)
+                }
 #endif
                 self.seekInFlight = false
                 self.performPendingSeek()
