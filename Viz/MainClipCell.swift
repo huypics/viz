@@ -11,7 +11,6 @@ struct MainClipCell: View {
     let onPreviewTrim: (Bool, Double) -> Void
     let onCommitTrim: (Bool, Double) -> Void
     let onMove: (String) -> Bool
-    let onDelete: (() -> Void)?
     @State private var trimOffset: CGFloat = 0
     @State private var activeEdge: Bool?
     @State private var dropTarget = false
@@ -60,16 +59,7 @@ struct MainClipCell: View {
                 trace("targeted=\($0)")
 #endif
             }
-            .contextMenu {
-                if let onDelete {
-                    Button(role: .destructive, action: onDelete) {
-                        Label { Text("Delete clip", tableName: "Viz25") } icon: { VizIcon(.delete, size: 20) }
-#if DEBUG
-                            .onAppear { trace("context menu shown") }
-#endif
-                    }
-                }
-            }
+
 
             if selected {
                 if item.kind == .video {

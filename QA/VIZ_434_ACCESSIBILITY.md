@@ -1,0 +1,9 @@
+# Viz 4.3.4 layer accessibility
+
+The existing layer accessibility frame describes the entire timeline row, not the visible segment: for a 2-second synthetic segment at 60 pt/s, XCTest observed a 900 × 40 pt frame where the visible segment was 120 × 40 pt. This can give offscreen activation coordinates. The new `testLayerAccessibilityGeometry` captures this defect and is expected to fail until a correct fix is found.
+
+Moving tap/context-menu modifiers to the visible child produced a 120 × 40 pt segment frame, and long-press text and trim tests passed. However, an actual short-sound test then failed twice: the nested vertical scroll did not reveal the sound segment, whose accessible frame was `(141, 707, 20, 40)` while the layer viewport ended at y=711. No layer drag began. Putting a full-row content shape back restored that drag but also restored the 900 pt accessibility frame. Attempts using a hidden background, a container accessibility element and a UIKit accessibility proxy did not resolve both behaviors. These experiments are recorded in `/tmp/viz434-ax-target5b.log`, `/tmp/viz434-rerun.log`, `/tmp/viz434-sound-retarget*.log` and were **not retained**. The previously working row implementation was restored to avoid a vertical-scroll regression.
+
+**FAIL / release blocker:** segment accessibility geometry remains incorrect. VoiceOver, very short/offscreen segments, and separate trim-handle accessibility need further validation. Do not mistake the experimental 120 pt result for a shipped fix.
+
+On the restored row the original vertical `layers.swipeUp()` exposes the short layer at y=671, and the sound timing moved from 0–0.2 s to 0.539–0.739 s and back to 0–0.2 s in a real UI test (`/tmp/viz434-sound-restored.log`). Its accessible width remained 900 pt. The experimental screen-anchored vertical swipe failed to expose the row and was discarded; it is not evidence of a fixed accessibility target.

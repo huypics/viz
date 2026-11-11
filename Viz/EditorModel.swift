@@ -49,6 +49,13 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
     @ObservationIgnored private(set) var debugThumbnailPasses = 0
     @ObservationIgnored private(set) var debugThumbnailFrames = 0
     @ObservationIgnored private(set) var debugThumbnailMilliseconds = 0.0
+    @ObservationIgnored private(set) var debugScrollUpdates = 0
+    @ObservationIgnored private(set) var debugDistinctSeekTicks = 0
+    @ObservationIgnored private(set) var debugDistinctThirtyHzBins = 0
+    @ObservationIgnored private(set) var debugOverwrittenPendingSeeks = 0
+    @ObservationIgnored private var debugLastSeekTick: CMTime?
+    @ObservationIgnored private var debugLastThirtyHzBin: Int64?
+    func noteScrollGeometryUpdate() { debugScrollUpdates += 1 }
 #endif
     private var exportSession: AVAssetExportSession?
     private var exportWasCancelled = false
@@ -445,6 +452,20 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
         change { $0.textLayers.append(layer) }
         return layer.id
     }
+    // Scroll geometry can report the same player tick repeatedly. Suppress only
+    // identical requests in this direct-scroll session, never nearby frames.
+    @ObservationIgnored private var lastTimelineSeek: CMTime?
+    func resetTimelineSeekDeduplication() { lastTimelineSeek = nil }
+    func seekFromTimeline(to seconds: Double) {
+        let clamped = project.mainTrack != nil
+            ? min(max(seconds, 0), project.playbackDuration)
+            : min(max(seconds, project.trimStart), project.trimEnd)
+        let playerTime = project.mainTrack != nil ? clamped : clamped / max(0.1, project.speed)
+        let tick = CMTime(seconds: playerTime, preferredTimescale: 600)
+        guard lastTimelineSeek.map({ CMTimeCompare($0, tick) != 0 }) ?? true else { return }
+        lastTimelineSeek = tick
+        seek(to: seconds)
+    }
     func seek(to seconds: Double) {
 #if DEBUG
         debugSeekRequests += 1
@@ -462,6 +483,14 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
     }
 
     private func enqueueSeek(_ time: CMTime) {
+#if DEBUG
+        if debugLastSeekTick.map({ CMTimeCompare($0, time) != 0 }) ?? true { debugDistinctSeekTicks += 1 }
+        debugLastSeekTick = time
+        let bin = Int64((time.seconds * 30).rounded())
+        if debugLastThirtyHzBin != bin { debugDistinctThirtyHzBins += 1 }
+        debugLastThirtyHzBin = bin
+        if pendingSeek != nil { debugOverwrittenPendingSeeks += 1 }
+#endif
         pendingSeek = time
         guard !seekInFlight else { return }
         performPendingSeek()

@@ -278,6 +278,8 @@ struct EditorView: View {
                     .accessibilityValue(String(format: "%.3f", timelineOffset))
                 Text("Timeline metrics").accessibilityIdentifier("timeline.debug.metrics")
                     .accessibilityValue("\(model.debugSeekRequests),\(model.debugSeekSubmissions),\(model.debugSeekCompletions),\(model.debugRebuilds),\(model.debugThumbnailPasses),\(model.debugThumbnailFrames),\(Int(model.debugThumbnailMilliseconds.rounded()))")
+                Text("Timeline seek detail").accessibilityIdentifier("timeline.debug.seekdetail")
+                    .accessibilityValue(Text(verbatim: "\(model.debugScrollUpdates)|\(model.debugDistinctSeekTicks)|\(model.debugDistinctThirtyHzBins)|\(model.debugOverwrittenPendingSeeks)"))
             }.font(.system(size: 1)).foregroundStyle(.white.opacity(0.1)).allowsHitTesting(false)
         }
 #endif
@@ -478,7 +480,7 @@ struct EditorView: View {
                                          model.moveMainItem(from: source, to: index)
                                          UISelectionFeedbackGenerator().selectionChanged()
                                          return true
-                                     }, onDelete: items.count > 1 ? { model.deleteMainItem(id: item.id); selectedMainItemID = nil } : nil)
+                                     })
                     }
                     Button { showAddMedia = true } label: {
                         Image(systemName: "plus").font(.system(size: 22, weight: .medium))
@@ -496,20 +498,26 @@ struct EditorView: View {
               }
               .scrollPosition($timelinePosition)
               .onScrollPhaseChange { _, phase in
-                  timelineUserScrolling = phase == .interacting || phase == .decelerating
+                  let scrolling = phase == .interacting || phase == .decelerating
+                  if scrolling != timelineUserScrolling { model.resetTimelineSeekDeduplication() }
+                  timelineUserScrolling = scrolling
                   model.timelineScrubbing = timelineUserScrolling
               }
               .onScrollGeometryChange(for: TimelineScrollGeometry.self) { geometry in
                   TimelineScrollGeometry(offset: geometry.contentOffset.x,
                                          maximum: max(0, geometry.contentSize.width - geometry.containerSize.width + geometry.contentInsets.trailing))
               } action: { _, geometry in
+#if DEBUG
+                  model.noteScrollGeometryUpdate()
+#endif
                   let offset = geometry.offset
                   if layerDragX != nil { layerScrollDelta += offset - timelineOffset }
                   timelineOffset = offset
                   timelineMaxOffset = geometry.maximum
                   guard timelineUserScrolling, layerDragX == nil else { return }
                   let time = max(0, min(model.project.playbackDuration, Double(offset / pixelsPerSecond)))
-                  model.seek(to: model.project.mainTrack == nil ? model.project.trimStart + time * model.project.speed : time)
+                  let desired = model.project.mainTrack == nil ? model.project.trimStart + time * model.project.speed : time
+                  model.seekFromTimeline(to: desired)
               }
               .onChange(of: projectTime) { _, time in
                   if !timelineUserScrolling && !timelineTrimming && layerDragX == nil { timelinePosition.scrollTo(x: CGFloat(time) * pixelsPerSecond) }
@@ -818,6 +826,16 @@ struct EditorView: View {
                     toolButton("Speed", icon: .speed, tool: .speed, disabled: selected.kind != .video)
                     toolButton("Crop", icon: .rotate, tool: .rotate)
                     toolButton("Volume", icon: .volume, tool: .sound, disabled: selected.kind != .video)
+                    Button {
+                        model.deleteMainItem(id: selected.id)
+                        selectedMainItemID = nil
+                    } label: {
+                        VStack(spacing: VizSpacing.s4) {
+                            VizIcon(.delete, size: 20)
+                            Text("Delete clip", tableName: "Viz25").font(.caption2.weight(.medium))
+                        }
+                    }.buttonStyle(VizButtonStyles.Toolbar())
+                        .disabled(model.project.mainTrack == nil || model.project.timelineItems.count <= 1)
                 } else if designConcept != .focus {
                     toolButton("Filters", icon: .filter, tool: .filters)
                     toolButton("Adjust", icon: .adjust, tool: .adjust)

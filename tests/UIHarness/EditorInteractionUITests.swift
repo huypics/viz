@@ -25,7 +25,7 @@ final class EditorInteractionUITests: XCTestCase {
     private func controls(_ app: XCUIApplication) -> (XCUIElement, XCUIElement) {
         let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
         XCTAssertTrue(timeline.waitForExistence(timeout: 20))
-        let layer = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.layer.")).firstMatch
+        let layer = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND NOT identifier CONTAINS %@", "timeline.layer.", ".trim.")).firstMatch
         XCTAssertTrue(layer.waitForExistence(timeout: 20))
         return (timeline, layer)
     }
@@ -41,6 +41,18 @@ final class EditorInteractionUITests: XCTestCase {
         XCTAssertTrue(app.buttons["timeline.layers.toggle"].exists)
     }
 
+    func testLayerAccessibilityGeometry() throws {
+        let (app, _) = try fixture(start: 1, seek: 2)
+        let (timeline, layer) = controls(app)
+        print("VIZ434_AX before timeline=\(timeline.frame) layer=\(layer.frame)")
+        XCTAssertEqual(layer.frame.width, 120, accuracy: 2, "Accessibility frame should describe the two-second segment")
+        XCTAssertEqual(layer.frame.midX, timeline.frame.midX, accuracy: 3)
+        layer.tap()
+        print("VIZ434_AX selected layer=\(layer.frame)")
+        XCTAssertEqual(layer.frame.width, 120, accuracy: 2)
+        XCTAssertTrue(layer.isHittable)
+    }
+
     private func verifyStress(_ preset: String, expected: String) throws {
         let (app, _) = try fixture(start: 1, seek: 1, stress: preset)
         let summary = app.staticTexts["fixture.summary"]
@@ -49,9 +61,12 @@ final class EditorInteractionUITests: XCTestCase {
         let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
         let offset = app.descendants(matching: .any).matching(identifier: "timeline.debug.offset").firstMatch
         let metrics = app.descendants(matching: .any).matching(identifier: "timeline.debug.metrics").firstMatch
+        let seekDetail = app.descendants(matching: .any).matching(identifier: "timeline.debug.seekdetail").firstMatch
         XCTAssertTrue(timeline.waitForExistence(timeout: 30)); XCTAssertTrue(offset.waitForExistence(timeout: 10))
         XCTAssertTrue(metrics.waitForExistence(timeout: 10))
+        XCTAssertTrue(seekDetail.waitForExistence(timeout: 10))
         let countersBefore = metrics.value as? String ?? "unavailable"
+        let detailBefore = seekDetail.value as? String ?? "unavailable"
         let initialMidX = timeline.frame.midX
         let filmstrip = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -28))
         func readOffset() -> Double { Double(offset.value as? String ?? "") ?? .nan }
@@ -75,12 +90,18 @@ final class EditorInteractionUITests: XCTestCase {
         }
         let duration = Double(expected.split(separator: ",").last ?? "0") ?? 0
         XCTAssertGreaterThan(farthest, min(duration * 60 * 0.3, 4000), "Repeated flicks should travel across clip boundaries")
+        for _ in 0..<25 {
+            if farthest >= duration * 60 - 1 { break }
+            filmstrip.press(forDuration: 0.05, thenDragTo: filmstrip.withOffset(CGVector(dx: -100, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0.05)
+            farthest = max(farthest, readOffset())
+        }
         XCTAssertLessThanOrEqual(farthest, duration * 60 + 1, "The playhead must not scroll past the project end")
+        XCTAssertEqual(farthest, duration * 60, accuracy: 1, "Flicks should reach the project end")
         if preset == "A" {
-            XCTAssertEqual(farthest, duration * 60, accuracy: 1)
             XCTAssertTrue(app.buttons["Add video or photo"].isHittable, "Add-media remains accessible at the project end")
         }
         print("VIZ433_STRESS \(preset) summary=\(summary.label) countersBefore=\(countersBefore) countersAfter=\(metrics.value ?? "unavailable") farthest=\(farthest) offsets=\(observations)")
+        print("VIZ434_SEEKDETAIL \(preset) before=\(detailBefore) after=\(seekDetail.value ?? "unavailable")")
         let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = "Viz433 stress \(preset)"; attachment.lifetime = .keepAlways; add(attachment)
     }
     func testStressProjectA() throws { try verifyStress("A", expected: "3,5,15") }
@@ -145,6 +166,24 @@ final class EditorInteractionUITests: XCTestCase {
         app.terminate(); app.launchArguments = ["-VizUIProject", id, "-VizUIScreen", "layers", "-VizUISeek", "5"]; app.launch()
         XCTAssertTrue(timeline.waitForExistence(timeout: 20))
         XCTAssertEqual(orderedIDs(), finalOrder)
+    }
+
+    func testSelectedClipDeleteAndUndo() throws {
+        let (app, _) = try fixture(start: 1, seek: 5, imageFirst: true)
+        let clips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        XCTAssertTrue(clips.firstMatch.waitForExistence(timeout: 20))
+        let before = Set(clips.allElementsBoundByIndex.map(\.identifier))
+        XCTAssertEqual(before.count, 3)
+        clips.firstMatch.tap()
+        let dock = app.scrollViews["editor.toolDock"]
+        for _ in 0..<4 { dock.swipeLeft() }
+        let delete = app.buttons["Delete clip"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 10))
+        XCTAssertTrue(delete.isHittable)
+        delete.tap()
+        XCTAssertEqual(Set(clips.allElementsBoundByIndex.map(\.identifier)).count, 2)
+        app.buttons["Undo"].tap()
+        XCTAssertEqual(Set(clips.allElementsBoundByIndex.map(\.identifier)), before)
     }
 
     func testLongPressMovesLayer() throws {
@@ -283,10 +322,12 @@ final class EditorInteractionUITests: XCTestCase {
         let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
         let layers = app.scrollViews["timeline.layers.scroll"]
         XCTAssertTrue(timeline.waitForExistence(timeout: 20)); XCTAssertTrue(layers.waitForExistence(timeout: 10))
+        print("VIZ434_LAYER_VIEWPORT before=\(layers.frame)")
         layers.swipeUp()
         let layer = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "timeline.layer.", "Pop")).firstMatch
         XCTAssertTrue(layer.waitForExistence(timeout: 10))
         let before = times(layer)
+        print("VIZ434_SOUND_FRAME timeline=\(timeline.frame) layer=\(layer.frame) offset=\(app.descendants(matching: .any).matching(identifier: "timeline.debug.offset").firstMatch.value ?? "unavailable")")
         let source = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: -50, dy: layer.frame.midY - timeline.frame.minY))
         source.press(forDuration: 0.6, thenDragTo: source.withOffset(CGVector(dx: 40, dy: 0)))
         let after = times(layer)
@@ -635,7 +676,7 @@ final class EditorInteractionUITests: XCTestCase {
             let layers = app.buttons["timeline.layers.toggle"]
             XCTAssertTrue(layers.waitForExistence(timeout: 10))
             if concept != "B" { layers.tap() }
-            let layer = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.layer.")).firstMatch
+            let layer = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND NOT identifier CONTAINS %@", "timeline.layer.", ".trim.")).firstMatch
             XCTAssertTrue(layer.waitForExistence(timeout: 10))
             let expanded = XCTAttachment(screenshot: app.screenshot())
             expanded.name = "Viz43 expanded \(concept)"; expanded.lifetime = .keepAlways; add(expanded)
@@ -669,9 +710,11 @@ final class EditorInteractionUITests: XCTestCase {
             let center = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 15, dy: -29))
             center.tap()
             let dock = app.descendants(matching: .any).matching(identifier: "editor.toolDock").firstMatch
-            XCTAssertTrue(dock.waitForExistence(timeout: 10)); dock.swipeLeft()
+            XCTAssertTrue(dock.waitForExistence(timeout: 10))
             let split = app.buttons["Split"]
-            XCTAssertTrue(split.waitForExistence(timeout: 10)); XCTAssertTrue(split.isEnabled); split.tap()
+            XCTAssertTrue(split.waitForExistence(timeout: 10))
+            if !dock.frame.contains(split.frame) { dock.swipeRight() }
+            XCTAssertTrue(split.isEnabled); split.tap()
             let filters = app.buttons["Filters"]
             XCTAssertTrue(filters.waitForExistence(timeout: 10)); filters.tap()
             XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10)); app.buttons["Cancel"].tap()
@@ -743,7 +786,9 @@ final class EditorInteractionUITests: XCTestCase {
         let clip = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 15, dy: -29))
         clip.tap(); capture("Viz431 selected clip")
         let dock = app.descendants(matching: .any).matching(identifier: "editor.toolDock").firstMatch
-        dock.swipeLeft(); let split = app.buttons["Split"]; XCTAssertTrue(split.waitForExistence(timeout: 10)); XCTAssertTrue(split.isEnabled); split.tap()
+        let split = app.buttons["Split"]; XCTAssertTrue(split.waitForExistence(timeout: 10))
+        if !dock.frame.contains(split.frame) { dock.swipeRight() }
+        XCTAssertTrue(split.isEnabled); split.tap()
         let filters = app.buttons["Filters"]; XCTAssertTrue(filters.waitForExistence(timeout: 10)); filters.tap()
         let look = app.buttons["Saigon Chrome"]; XCTAssertTrue(look.waitForExistence(timeout: 15)); look.tap(); capture("Viz431 filters")
         app.buttons["Apply"].tap()
