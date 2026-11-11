@@ -525,4 +525,72 @@ final class EditorInteractionUITests: XCTestCase {
         }
     }
 
+    func testViz431AudioFocus() throws {
+        let (app, _) = try fixture(start: 1, seek: 1, screen: "layers")
+        let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
+        XCTAssertTrue(timeline.waitForExistence(timeout: 20))
+        let audio = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "timeline.layer.", "Ambient")).firstMatch
+        XCTAssertTrue(audio.waitForExistence(timeout: 10)); audio.tap()
+        let sound = app.buttons["Sound"]
+        XCTAssertTrue(sound.waitForExistence(timeout: 10)); sound.tap()
+        XCTAssertTrue(app.buttons["Music and Sound"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Volume"].exists)
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "Viz431 audio focus"; shot.lifetime = .keepAlways; add(shot)
+        app.buttons["Cancel"].tap()
+    }
+
+    func testViz431ContinuousJourney() throws {
+        let (app, id) = try fixture(start: 1, seek: 1, screen: "editor")
+        func capture(_ name: String) { let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a) }
+        let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
+        XCTAssertTrue(timeline.waitForExistence(timeout: 20)); capture("Viz431 editor")
+        let playback = app.buttons["editor.playback"]
+        playback.tap(); XCTAssertEqual(playback.label, "Pause"); playback.tap(); XCTAssertEqual(playback.label, "Play")
+        let swipe = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 1)).withOffset(CGVector(dx: 0, dy: -29))
+        swipe.press(forDuration: 0.05, thenDragTo: swipe.withOffset(CGVector(dx: -30, dy: 0)))
+        let clip = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 15, dy: -29))
+        clip.tap(); capture("Viz431 selected clip")
+        let dock = app.descendants(matching: .any).matching(identifier: "editor.toolDock").firstMatch
+        dock.swipeLeft(); let split = app.buttons["Split"]; XCTAssertTrue(split.waitForExistence(timeout: 10)); XCTAssertTrue(split.isEnabled); split.tap()
+        let filters = app.buttons["Filters"]; XCTAssertTrue(filters.waitForExistence(timeout: 10)); filters.tap()
+        let look = app.buttons["Saigon Chrome"]; XCTAssertTrue(look.waitForExistence(timeout: 15)); look.tap(); capture("Viz431 filters")
+        app.buttons["Apply"].tap()
+        dock.swipeLeft(); let crop = app.buttons["Crop"]; XCTAssertTrue(crop.waitForExistence(timeout: 10)); crop.tap()
+        let ratio = app.buttons["crop.ratio.square"]; XCTAssertTrue(ratio.waitForExistence(timeout: 20)); ratio.tap(); capture("Viz431 crop")
+        let applyCrop = app.buttons["Apply"]; let ready = NSPredicate(format: "isEnabled == true"); expectation(for: ready, evaluatedWith: applyCrop); waitForExpectations(timeout: 30); applyCrop.tap()
+        dock.swipeRight(); dock.swipeRight(); let text = app.buttons["Text"]; XCTAssertTrue(text.waitForExistence(timeout: 10)); text.tap()
+        let addText = app.buttons["Add another"]; XCTAssertTrue(addText.waitForExistence(timeout: 15)); addText.tap(); capture("Viz431 text")
+        app.buttons["Apply"].tap()
+        let sound = app.buttons["Sound"]; XCTAssertTrue(sound.waitForExistence(timeout: 10)); sound.tap()
+        let addAudio = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Add", "Ambient")).firstMatch
+        if !addAudio.isHittable { app.swipeUp() }
+        XCTAssertTrue(addAudio.waitForExistence(timeout: 15)); addAudio.tap(); capture("Viz431 sound")
+        let applyAudio = app.buttons["Apply"]; expectation(for: ready, evaluatedWith: applyAudio); waitForExpectations(timeout: 30); applyAudio.tap()
+        let layers = app.buttons["timeline.layers.toggle"]; XCTAssertTrue(layers.waitForExistence(timeout: 10)); layers.tap(); capture("Viz431 expanded")
+        let first = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "timeline.layer.", "Your text")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10)); let identifier = first.identifier; let before = times(first)
+        first.tap()
+        let source = first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        source.press(forDuration: 0.6, thenDragTo: source.withOffset(CGVector(dx: 45, dy: 0)))
+        let after = times(first); XCTAssertEqual(after.count, 2)
+        if before.count == 2 && after.count == 2 { XCTAssertGreaterThan(after[0], before[0] + 0.3) }
+        let moved = first.value as? String
+        app.buttons["Undo"].tap(); app.buttons["Redo"].tap()
+        app.terminate(); app.launchArguments = ["-VizUIProject", id, "-VizUIScreen", "layers"]; app.launch()
+        let restored = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        XCTAssertTrue(restored.waitForExistence(timeout: 20)); XCTAssertEqual(restored.value as? String, moved)
+        app.buttons["Export"].tap(); XCTAssertTrue(app.buttons["Export video"].waitForExistence(timeout: 15)); capture("Viz431 export")
+    }
+
+    func testViz431LayerExpansionObservation() throws {
+        let (app, _) = try fixture(start: 1, seek: 1, screen: "editor")
+        let control = app.buttons["timeline.layers.toggle"]
+        XCTAssertTrue(control.waitForExistence(timeout: 20))
+        var values: [Double] = []
+        for _ in 0..<6 {
+            let start = Date(); control.tap(); values.append(Date().timeIntervalSince(start) * 1000)
+        }
+        print("VIZ431_XCT_LAYER_TAP_MS \(values)")
+    }
+
 }

@@ -12,6 +12,8 @@ private struct BuiltInAudio: Identifiable {
 struct AudioBrowser: View {
     @Bindable var model: EditorModel
     let clipID: UUID?
+    let selectedLayerID: UUID?
+    @State private var showCatalog = false
     @State private var selection: AudioLayer.Kind = .music
     @State private var preview: AVAudioPlayer?
     @State private var playingName: String?
@@ -23,9 +25,10 @@ struct AudioBrowser: View {
     private let music = ["chill", "travel", "cinematic", "happy", "ambient"]
     private let sounds = ["pop", "click", "whoosh", "swipe", "camera", "notification", "ding", "sparkle", "impact", "transition", "beep", "chime", "bubble", "tick", "rise", "drop", "pulse", "tada", "soft_hit", "twinkle"]
 
-    init(model: EditorModel, clipID: UUID? = nil) {
+    init(model: EditorModel, clipID: UUID? = nil, selectedLayerID: UUID? = nil) {
         self.model = model
         self.clipID = clipID
+        self.selectedLayerID = selectedLayerID
         #if DEBUG
         if ProcessInfo.processInfo.arguments.last == "sound" { _selection = State(initialValue: .sound) }
         #endif
@@ -35,6 +38,18 @@ struct AudioBrowser: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    if let selectedLayerID, model.project.audioLayers.contains(where: { $0.id == selectedLayerID }), !showCatalog {
+                        HStack {
+                            Button { model.togglePlay() } label: {
+                                Image(systemName: model.isPlaying ? "pause.fill" : "play.fill").frame(width: 44, height: 44)
+                            }.accessibilityLabel(model.isPlaying ? "Pause" : "Play")
+                            Text("\(Int(model.playhead / 60)):\(String(format: "%02d", Int(model.playhead) % 60))")
+                                .font(VizTypography.timecode).monospacedDigit()
+                            Spacer()
+                        }
+                        AudioLayerControls(model: model, layerID: selectedLayerID, initiallyExpanded: true)
+                        Button("Music and Sound") { showCatalog = true }.frame(minHeight: 44)
+                    } else {
                     SourceAudioControls(model: model, clipID: clipID)
                     Picker("Type", selection: $selection) {
                         Text("Music").tag(AudioLayer.Kind.music)
@@ -99,6 +114,7 @@ struct AudioBrowser: View {
                         ForEach(model.project.audioLayers) { layer in
                             AudioLayerControls(model: model, layerID: layer.id)
                         }
+                    }
                     }
                 }.padding(VizSpacing.s16)
             }
@@ -187,10 +203,14 @@ private struct SourceAudioControls: View {
 private struct AudioLayerControls: View {
     @Bindable var model: EditorModel
     let layerID: UUID
+    @State private var expanded: Bool
+    init(model: EditorModel, layerID: UUID, initiallyExpanded: Bool = false) {
+        self.model = model; self.layerID = layerID; _expanded = State(initialValue: initiallyExpanded)
+    }
     private var layer: AudioLayer? { model.project.audioLayers.first { $0.id == layerID } }
     var body: some View {
         if let layer {
-            DisclosureGroup {
+            DisclosureGroup(isExpanded: $expanded) {
                 VStack(alignment: .leading, spacing: 12) {
                     control("Start", value: layer.start, range: model.project.trimStart...max(model.project.trimStart, model.project.trimEnd - 0.05)) { value in edit { $0.start = value } }
                     control("Length", value: layer.duration, range: 0.05...max(0.05, model.project.trimEnd - layer.start)) { value in edit { $0.duration = value } }

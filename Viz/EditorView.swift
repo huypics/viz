@@ -83,6 +83,7 @@ struct EditorView: View {
     @State private var selectedOverlayID: UUID?
     @State private var selectedAudioID: UUID?
     @State private var layersExpanded = false
+    @State private var toolDockHasMore = true
     @State private var showAddMedia = false
     @State private var showAppendPhotos = false
     @State private var showAppendFiles = false
@@ -136,13 +137,13 @@ struct EditorView: View {
             VStack(spacing: 0) {
                 ZStack {
                     HStack(spacing: VizSpacing.s4) {
-                        Button { model.undo() } label: { VizIcon(.undo).frame(width: 44, height: 44) }
+                        Button { model.undo() } label: { VizIcon(.undo, size: 20).frame(width: 44, height: 44) }
                             .disabled(!model.canUndo).foregroundStyle(model.canUndo ? VizColors.textPrimary : VizColors.disabled).accessibilityLabel("Undo")
-                        Button { model.redo() } label: { VizIcon(.redo).frame(width: 44, height: 44) }
+                        Button { model.redo() } label: { VizIcon(.redo, size: 20).frame(width: 44, height: 44) }
                             .disabled(!model.canRedo).foregroundStyle(model.canRedo ? VizColors.textPrimary : VizColors.disabled).accessibilityLabel("Redo")
                     }
                     HStack {
-                        Button { dismiss() } label: { VizIcon(.back).frame(width: 44, height: 44).vizFloatingControl() }.accessibilityLabel("Back to projects")
+                        Button { dismiss() } label: { VizIcon(.back, size: 20).frame(width: 44, height: 44) }.accessibilityLabel("Back to projects")
                         #if DEBUG
                         Menu {
                             ForEach(Viz43Concept.allCases, id: \.self) { concept in
@@ -152,12 +153,12 @@ struct EditorView: View {
                                 }
                             }
                         } label: {
-                            Image(systemName: "rectangle.3.group").frame(width: 44, height: 44).vizFloatingControl()
+                            Image(systemName: "rectangle.3.group").font(.system(size: 17)).frame(width: 44, height: 44)
                         }.accessibilityLabel("Editor concept").accessibilityIdentifier("editor.concept")
                         #endif
                         Spacer()
                         Button { showExport = true } label: {
-                            VizIcon(.export).frame(width: 44, height: 44).vizFloatingControl()
+                            VizIcon(.export, size: 20).frame(width: 44, height: 44)
                         }.accessibilityLabel("Export")
                     }
                 }.padding(.horizontal, VizSpacing.s16).padding(.vertical, VizSpacing.s4)
@@ -311,8 +312,8 @@ struct EditorView: View {
         .sheet(item: $activeTool, onDismiss: { model.finishSheetDraft(apply: false) }) { tool in
             if tool == .sticker { StickerProviderBrowser(model: model).presentationDetents([.large]) }
             else if tool == .overlay { OverlayBrowser(model: model).presentationDetents([.medium, .large]) }
-            else if tool == .text { TextBrowser(model: model, selectedID: selectedTextID).presentationDetents([.medium, .large]) }
-            else if tool == .sound { AudioBrowser(model: model, clipID: selectedMainItemID ?? model.mainItem(at: model.playhead)?.id).presentationDetents([.medium, .large]) }
+            else if tool == .text { TextBrowser(model: model, selectedID: selectedTextID).presentationDetents([.height(320), .large]) }
+            else if tool == .sound { AudioBrowser(model: model, clipID: selectedMainItemID ?? model.mainItem(at: model.playhead)?.id, selectedLayerID: selectedAudioID).presentationDetents([.medium, .large]) }
             else if tool == .rotate, let item = activeMainItem {
                 let start = model.project.timelineItems.prefix { $0.id != item.id }.reduce(0.0) { $0 + $1.timelineDuration }
                 let sourceTime = model.project.mainTrack == nil ? model.playhead : item.sourceIn + min(max(0, model.playhead - start), max(0, item.timelineDuration - 0.05)) * item.speed
@@ -363,6 +364,7 @@ struct EditorView: View {
                 }
                 .foregroundStyle(VizColors.textPrimary)
                 .preferredColorScheme(.dark)
+                .tint(VizColors.accent)
                 .presentationDetents([.height(tool == .adjust ? 360 : 280), .large])
             }
         }
@@ -399,18 +401,21 @@ struct EditorView: View {
     }
 
     private var timeline: some View {
-        HStack(alignment: .top, spacing: VizSpacing.s4) {
+        multiClipTimeline
+            .padding(.horizontal, VizSpacing.s12).padding(.vertical, VizSpacing.s4)
+            .background(VizColors.backgroundSecondary, in: RoundedRectangle(cornerRadius: designConcept == .focus ? VizCorners.medium : VizCorners.card))
+            .overlay(alignment: .topLeading) {
                 if layerCount > 0 {
                     Button {
-                        withAnimation(.easeInOut(duration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.22)) { layersExpanded.toggle() }
+                        withAnimation(.easeInOut(duration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.18)) { layersExpanded.toggle() }
                     } label: {
                         HStack(spacing: VizSpacing.s4) {
-                            VizIcon(.layers, size: 16)
+                            VizIcon(.layers, size: 15)
                             Text("\(layerCount)").font(VizTypography.caption)
                             Image(systemName: layersExpanded ? "chevron.down" : "chevron.up").font(.caption2)
                         }
                         .foregroundStyle(VizColors.textSecondary)
-                        .padding(.horizontal, VizSpacing.s4).frame(height: 32)
+                        .padding(.horizontal, VizSpacing.s8).frame(height: 28)
                         .background(VizColors.surfaceElevated, in: Capsule())
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
@@ -418,10 +423,9 @@ struct EditorView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(layersExpanded ? String(localized: "Hide layers", table: "Viz22") : String(localized: "Show layers", table: "Viz22"))
                     .accessibilityIdentifier("timeline.layers.toggle")
+                    .padding(.leading, VizSpacing.s4)
                 }
-            multiClipTimeline
-        }.padding(.horizontal, VizSpacing.s12).padding(.vertical, VizSpacing.s4)
-            .background(VizColors.backgroundSecondary, in: RoundedRectangle(cornerRadius: designConcept == .focus ? VizCorners.medium : VizCorners.card))
+            }
     }
 
     private var multiClipTimeline: some View {
@@ -789,7 +793,7 @@ struct EditorView: View {
                         if !model.splitMainVideo(id: selected.id, at: model.playhead) { model.errorMessage = String(localized: "Move the playhead inside this clip to split it.", table: "Viz25") }
                     } label: {
                         VStack(spacing: VizSpacing.s4) {
-                            VizIcon(.trim)
+                            VizIcon(.trim, size: 20)
                             Text("Split", tableName: "Viz25").font(.caption2.weight(.medium))
                         }
                     }.buttonStyle(VizButtonStyles.Toolbar()).disabled(!canSplit(selected))
@@ -806,8 +810,22 @@ struct EditorView: View {
                 }
             }.padding(.horizontal, VizSpacing.s12)
         }
-        .frame(height: 70)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.x + geometry.containerSize.width <
+                geometry.contentSize.width + geometry.contentInsets.trailing - 1
+        } action: { _, hasMore in
+            toolDockHasMore = hasMore
+        }
+        .frame(height: 62)
         .background(designConcept == .focus ? VizColors.backgroundPrimary : VizColors.surfaceElevated)
+        .overlay(alignment: .trailing) {
+            if toolDockHasMore {
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(VizColors.textSecondary).padding(.horizontal, 4).padding(.vertical, 6)
+                    .background(VizColors.backgroundSecondary.opacity(0.95), in: Capsule())
+                    .padding(.trailing, 3).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
         .accessibilityIdentifier("editor.toolDock")
     }
     private func toolButton(_ title: String, icon: VizIcon.Symbol, tool: EditorTool, disabled: Bool = false) -> some View {
@@ -816,7 +834,7 @@ struct EditorView: View {
             activeTool = tool
         } label: {
             VStack(spacing: VizSpacing.s4) {
-                VizIcon(icon)
+                VizIcon(icon, size: 20)
                 if tool == .speed || tool == .rotate || title == "Volume" { Text(LocalizedStringKey(title), tableName: "Viz21").font(.caption2.weight(.medium)) }
                 else { Text(LocalizedStringKey(title)).font(.caption2.weight(.medium)) }
             }

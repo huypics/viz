@@ -141,7 +141,7 @@ enum VizButtonStyles {
         @Environment(\.isEnabled) private var isEnabled
         func makeBody(configuration: Configuration) -> some View {
             configuration.label.foregroundStyle(isEnabled ? VizColors.textPrimary : VizColors.disabled)
-                .frame(minWidth: 68, minHeight: 60)
+                .frame(minWidth: 60, minHeight: 52)
                 .opacity(configuration.isPressed ? 0.55 : 1)
         }
     }
