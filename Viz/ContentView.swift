@@ -256,6 +256,7 @@ struct ContentView: View {
         projects = ProjectStore.load()
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-VizUIFixtureCreate") { return }
         if arguments.contains("-VizHomeOdd"), projects.count >= 3 { projects = Array(projects.prefix(3)) }
         if arguments.contains("-VizUIScreen"),
            let screen = arguments.last,

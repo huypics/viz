@@ -30,3 +30,9 @@ XCTest recordings and attachments live in `/tmp/VizUITestDerived/Logs/Test/*.xcr
 The new 16ms task adjusts scroll offset based on edge proximity and adds accumulated scroll displacement to the local drag. It stops on completion, view disappearance or gesture-state cancellation. The right case was exercised, not the left case or an interruption. There is no verified displayed-frame latency, long-form audio, or comprehensive gesture-cancellation test. Context-menu, trim-handle priority and accessibility behavior require focused regression. Do not declare acceptance until the failing left case is diagnosed and fixed.
 
 Final-build DEBUG `-VizSplitTest` also passed a synthetic split/reorder/persistence and trim undo/redo check; decoded exported samples were blue then red. This is a model/export test, not touch-driven trimming or reordering.
+
+## 4.1.2 update
+
+The previously failing left-edge interaction was reproduced and then passed after correcting the offset segment's hit shape; test fixtures are now created and cleaned independently. Real text, GIF, image, music and short-sound interactions and known remaining gaps are detailed in `QA/VIZ_412_ACCEPTANCE.md`. This update does not retroactively change the 4.1.1 test results above.
+
+Final 4.1.2 target pass: both text edges, a touch-driven text move followed by decoded text export, and right-edge undo/redo/reopening passed on the final build. See `QA/VIZ_412_ACCEPTANCE.md` for the full matrix and unverified cases.

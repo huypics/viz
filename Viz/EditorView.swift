@@ -6,6 +6,40 @@ import UniformTypeIdentifiers
 #if DEBUG
 import os
 private let vizInteractionLog = OSLog(subsystem: "studio.viz.videoeditor", category: "Interaction")
+private func vizTrace(_ message: String) {
+    guard ProcessInfo.processInfo.arguments.contains("-VizGestureTrace") else { return }
+    let url = ProjectStore.root.appendingPathComponent("gesture-trace.txt")
+    let data = Data((message + "\n").utf8)
+    if let handle = try? FileHandle(forWritingTo: url) {
+        defer { try? handle.close() }; _ = try? handle.seekToEnd(); try? handle.write(contentsOf: data)
+    } else { try? data.write(to: url) }
+}
+
+@MainActor private final class VizDisplayLinkProbe: NSObject {
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval?
+    private var intervals: [Double] = []
+    func start() {
+        guard ProcessInfo.processInfo.arguments.contains("-VizGestureTrace") else { return }
+        stop(); intervals.removeAll(); last = nil
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        self.link = link; link.add(to: .main, forMode: .common)
+    }
+    @objc private func tick(_ link: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        if let last { intervals.append((now - last) * 1000) }
+        last = now
+    }
+    func stop() {
+        link?.invalidate(); link = nil; last = nil
+        guard !intervals.isEmpty else { return }
+        let sorted = intervals.sorted()
+        let p50 = sorted[(sorted.count - 1) / 2]
+        let p95 = sorted[min(sorted.count - 1, Int(ceil(Double(sorted.count) * 0.95)) - 1)]
+        vizTrace("display-link callbacks=\(sorted.count) p50_ms=\(p50) p95_ms=\(p95) max_ms=\(sorted.last ?? 0)")
+        intervals.removeAll()
+    }
+}
 #endif
 
 struct PlayerCanvas: UIViewRepresentable {
@@ -23,6 +57,11 @@ final class PlayerView: UIView {
 private enum EditorTool: String, Identifiable {
     case filters, adjust, text, sticker, overlay, sound, speed, rotate
     var id: String { rawValue }
+}
+
+private struct TimelineScrollGeometry: Equatable {
+    let offset: CGFloat
+    let maximum: CGFloat
 }
 
 struct EditorView: View {
@@ -53,6 +92,9 @@ struct EditorView: View {
     @State private var layerScrollTask: Task<Void, Never>?
     @State private var timelineViewport: CGRect = .zero
     @State private var timelineMaxOffset: CGFloat = 0
+#if DEBUG
+    @State private var displayLinkProbe = VizDisplayLinkProbe()
+#endif
     @Environment(\.dismiss) private var dismiss
     init(project: VideoProject) {
         _model = State(initialValue: EditorModel(project: project))
@@ -391,8 +433,14 @@ struct EditorView: View {
               .onScrollPhaseChange { _, phase in
                   timelineUserScrolling = phase == .interacting || phase == .decelerating
               }
-              .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, offset in
+              .onScrollGeometryChange(for: TimelineScrollGeometry.self) { geometry in
+                  TimelineScrollGeometry(offset: geometry.contentOffset.x,
+                                         maximum: max(0, geometry.contentSize.width - geometry.containerSize.width + geometry.contentInsets.trailing))
+              } action: { _, geometry in
+                  let offset = geometry.offset
+                  if layerDragX != nil { layerScrollDelta += offset - timelineOffset }
                   timelineOffset = offset
+                  timelineMaxOffset = geometry.maximum
                   guard timelineUserScrolling, layerDragX == nil else { return }
                   let time = max(0, min(model.project.playbackDuration, Double(offset / pixelsPerSecond)))
                   model.seek(to: model.project.mainTrack == nil ? model.project.trimStart + time * model.project.speed : time)
@@ -402,11 +450,9 @@ struct EditorView: View {
               }
               .onAppear {
                   timelineViewport = geometry.frame(in: .global)
-                  timelineMaxOffset = trackWidth
                   timelinePosition.scrollTo(x: CGFloat(projectTime) * pixelsPerSecond)
               }
               .onChange(of: geometry.frame(in: .global)) { _, frame in timelineViewport = frame }
-              .onChange(of: trackWidth) { _, width in timelineMaxOffset = width }
               .onDisappear { stopLayerScroll() }
               .overlay {
                   Rectangle().fill(.white).frame(width: 2).allowsHitTesting(false)
@@ -425,8 +471,16 @@ struct EditorView: View {
     }
 
     private func updateLayerScroll(_ x: CGFloat?) {
+#if DEBUG
+        if layerDragX == nil || x == nil { vizTrace("scroll finger=\(String(describing: x)) viewport=\(timelineViewport) offset=\(timelineOffset) max=\(timelineMaxOffset) delta=\(layerScrollDelta)") }
+#endif
         guard let x else { stopLayerScroll(); return }
-        if layerDragX == nil { layerScrollDelta = 0 }
+        if layerDragX == nil {
+            layerScrollDelta = 0
+#if DEBUG
+            displayLinkProbe.start()
+#endif
+        }
         layerDragX = x
         guard layerScrollTask == nil else { return }
         layerScrollTask = Task { @MainActor in
@@ -438,10 +492,7 @@ struct EditorView: View {
                 let right = max(0, min(1, (finger - timelineViewport.maxX + edge) / edge))
                 let step = (right - left) * 6
                 let next = min(timelineMaxOffset, max(0, timelineOffset + step))
-                let delta = next - timelineOffset
-                if delta != 0 {
-                    timelineOffset = next
-                    layerScrollDelta += delta
+                if next != timelineOffset {
                     timelinePosition.scrollTo(x: next)
                 }
             }
@@ -449,7 +500,15 @@ struct EditorView: View {
     }
 
     private func stopLayerScroll() {
+        let didDrag = layerDragX != nil
         layerScrollTask?.cancel(); layerScrollTask = nil; layerDragX = nil; layerScrollDelta = 0
+#if DEBUG
+        displayLinkProbe.stop()
+#endif
+        if didDrag {
+            let time = min(model.project.playbackDuration, max(0, Double(timelineOffset / VizTimelineLayout.pointsPerSecond)))
+            model.seek(to: model.project.mainTrack == nil ? model.project.trimStart + time * model.project.speed : time)
+        }
     }
 
     private func canSplit(_ item: MainTrackItem) -> Bool {
@@ -629,6 +688,7 @@ struct EditorView: View {
                 }
             }
         }.frame(maxHeight: VizTimelineLayout.maxLayerHeight)
+            .accessibilityIdentifier("timeline.layers.scroll")
     }
 
     private func layerRow(id: UUID, icon: VizIcon.Symbol, label: String, start: Double, end: Double,
@@ -1040,10 +1100,10 @@ private struct LayerTimelineRow: View {
                             }
                         }
                         .frame(width: width, height: VizTimelineLayout.layerHeight)
+                        .contentShape(Rectangle())
                         .offset(x: geometry.size.width * left + moveTranslation)
                         .opacity(dragOrigin == nil ? 1 : 0.8)
-                        .contentShape(Rectangle())
-                        .onTapGesture(perform: onSelect)
+                        .simultaneousGesture(TapGesture().onEnded { onSelect() })
                         .accessibilityIdentifier("timeline.layer.\(id.uuidString)")
                         .accessibilityValue(String(format: "%.3f,%.3f", start, end))
                         .highPriorityGesture(LongPressGesture(minimumDuration: 0.35).sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
@@ -1055,6 +1115,7 @@ private struct LayerTimelineRow: View {
                                 if dragOrigin == nil {
 #if DEBUG
                                     os_signpost(.event, log: vizInteractionLog, name: "Layer drag began")
+                                    vizTrace("began id=\(id) start=\(start) end=\(end) location=\(drag.location) row=\(geometry.frame(in: .global)) width=\(width) left=\(left)")
 #endif
                                     onSelect(); dragOrigin = start; onBeginEdit(); UISelectionFeedbackGenerator().selectionChanged()
                                 }
@@ -1072,17 +1133,21 @@ private struct LayerTimelineRow: View {
                                     let length = max(0.05, end - start)
                                     let proposed = VizTimelineLayout.movedStart(origin: origin, translation: drag.translation.width + autoScrollDelta, width: geometry.size.width, range: range, length: length)
                                     let target = VizTimelineLayout.snappedStart(proposed, length: length, boundaries: snapPoints, tolerance: 5 * duration / max(1, geometry.size.width), range: range)
+#if DEBUG
+                                    vizTrace("commit origin=\(origin) translation=\(drag.translation.width) auto=\(autoScrollDelta) proposed=\(proposed) target=\(target)")
+#endif
                                     onMove(target)
                                 }
                                 dragOrigin = nil; moveTranslation = 0; fingerTranslation = 0; onDragPosition(nil); onEndEdit(); UISelectionFeedbackGenerator().selectionChanged()
                             })
                     if selected && dragOrigin == nil {
-                        edgeHandle(isStart: true, timelineWidth: geometry.size.width, duration: duration)
+                        edgeHandle(isStart: true, short: width < 44, timelineWidth: geometry.size.width, duration: duration)
                             .offset(x: max(0, geometry.size.width * left - 18))
-                        edgeHandle(isStart: false, timelineWidth: geometry.size.width, duration: duration)
+                        edgeHandle(isStart: false, short: width < 44, timelineWidth: geometry.size.width, duration: duration)
                             .offset(x: min(max(0, geometry.size.width - 44), geometry.size.width * left + width - 26))
                     }
                 }
+                .frame(width: geometry.size.width, alignment: .leading)
                 .onChange(of: autoScrollDelta) { _, delta in
                     guard let origin = dragOrigin else { return }
                     let length = max(0.05, end - start)
@@ -1092,6 +1157,9 @@ private struct LayerTimelineRow: View {
                 }
                 .onChange(of: moveGestureActive) { wasActive, active in
                     guard wasActive, !active, dragOrigin != nil else { return }
+#if DEBUG
+                    vizTrace("gesture cancelled id=\(id)")
+#endif
                     dragOrigin = nil; moveTranslation = 0; fingerTranslation = 0
                     onDragPosition(nil); onEndEdit()
                 }
@@ -1109,12 +1177,12 @@ private struct LayerTimelineRow: View {
         }
     }
 
-    private func edgeHandle(isStart: Bool, timelineWidth: CGFloat, duration: Double) -> some View {
+    private func edgeHandle(isStart: Bool, short: Bool, timelineWidth: CGFloat, duration: Double) -> some View {
         ZStack {
             Color.clear.frame(width: 44, height: 44)
             RoundedRectangle(cornerRadius: 2).fill(tint).frame(width: 6, height: 29)
         }
-        .contentShape(Rectangle())
+        .contentShape(LayerHandleHitShape(isStart: isStart, short: short))
         .highPriorityGesture(DragGesture(minimumDistance: 2)
             .onChanged { value in
                 if edgeOrigin == nil { edgeOrigin = isStart ? start : end; onBeginEdit() }
@@ -1125,6 +1193,17 @@ private struct LayerTimelineRow: View {
             .onEnded { _ in edgeOrigin = nil; onEndEdit(); UISelectionFeedbackGenerator().selectionChanged() })
         .accessibilityLabel(isStart ? String(localized: "Trim layer start", table: "Viz25") : String(localized: "Trim layer end", table: "Viz25"))
         .accessibilityIdentifier("timeline.layer.\(id.uuidString).trim.\(isStart ? "start" : "end")")
+    }
+}
+
+nonisolated private struct LayerHandleHitShape: Shape {
+    let isStart: Bool
+    let short: Bool
+    func path(in rect: CGRect) -> Path {
+        guard short else { return Path(rect) }
+        let width = min(20, rect.width / 2)
+        return Path(CGRect(x: isStart ? rect.minX : rect.maxX - width,
+                           y: rect.minY, width: width, height: rect.height))
     }
 }
 

@@ -39,3 +39,7 @@ See `QA/VIZ_41_PERFORMANCE.md` and `QA/VIZ_41_REGRESSION.md`. Main-track rebuild
 ## Viz 4.1.1 interaction work
 
 A standalone XCUITest harness and DEBUG synthetic 15-second fixture are available; see `QA/VIZ_411_INTERACTION.md`. Real right-edge long-press movement, undo/redo and reopen passed; an independently saved moved-text project also passed decoded export timing comparison. The left-edge gesture test still fails and the harness tests are stateful. Visible latency and performance improvement remain unmeasured. New edits cancel an in-flight player rebuild immediately; stale-preview behavior still needs visual regression.
+
+## Viz 4.1.2 timeline work
+
+See `QA/VIZ_412_ACCEPTANCE.md`: offset layer hit shapes, actual scroll geometry, selection/trim precedence, and short-layer hit regions were revised. Independent XCUITest fixtures and cleanup are in `tests/UIHarness`. Real edge/text/export checks now run; cancellation, non-text exported timing, visible latency and physical-device validation remain open.

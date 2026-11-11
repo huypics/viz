@@ -12,7 +12,7 @@ import CryptoKit
             await textTimingExportTest(id: ProcessInfo.processInfo.arguments[index + 1]); return
         }
         if ProcessInfo.processInfo.arguments.contains("-VizCreateUIFixture") {
-            await createUIFixture(); return
+            _ = await createUIFixture(); return
         }
         if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-VizRebuildPlaybackTest"),
            ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
@@ -192,7 +192,7 @@ import CryptoKit
         try? "\(ok ? "PASS" : "FAIL") requests=120 target=\(target) actual=\(actual) submission=\(queued)s convergence=\(elapsed)s".write(to: report, atomically: true, encoding: .utf8)
     }
 
-    private static func createUIFixture() async {
+    static func createUIFixture(start: Double = 1) async -> VideoProject? {
         let report = ProjectStore.root.appendingPathComponent("ui-fixture-test.txt")
         let input = FileManager.default.temporaryDirectory.appendingPathComponent("viz-ui-\(UUID()).mov")
         defer { try? FileManager.default.removeItem(at: input) }
@@ -201,7 +201,8 @@ import CryptoKit
             var project = try await ProjectStore.importVideo(input, duration: 2)
             project.title = "Synthetic interaction fixture"
             project.mainTrack = (0..<3).map { _ in MainTrackItem(kind: .video, filename: project.mediaFilename, sourceOut: 2, sourceDuration: 2, speed: 0.4) }
-            var text = TextLayer(start: 1, end: 3); text.text = "Fixture text"
+            let initial = min(13, max(0, start))
+            var text = TextLayer(start: initial, end: initial + 2); text.text = "Fixture text"
             project.textLayers = [text]
             try ProjectStore.save(project)
             let model = EditorModel(project: project)
@@ -215,19 +216,30 @@ import CryptoKit
             }
             guard CGImageDestinationFinalize(destination), let music = Bundle.main.url(forResource: "music_ambient", withExtension: "wav"), let effect = Bundle.main.url(forResource: "sfx_pop", withExtension: "wav") else { throw CocoaError(.fileWriteUnknown) }
             await model.addOwnedGIF(data: gif as Data, name: "Synthetic GIF")
+            let overlay = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
+                UIColor.green.setFill(); context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+            }
+            guard let overlayData = overlay.pngData() else { throw CocoaError(.fileWriteUnknown) }
+            await model.addImageOverlay(data: overlayData)
             await model.addAudio(url: music, name: "Ambient", kind: .music)
             await model.addAudio(url: effect, name: "Pop", kind: .sound)
-            guard model.errorMessage == nil, model.project.stickerLayers.count == 1, model.project.audioLayers.count == 2 else { throw CocoaError(.fileWriteUnknown) }
+            guard model.errorMessage == nil, model.project.stickerLayers.count == 1,
+                  model.project.imageOverlays.count == 1, model.project.audioLayers.count == 2 else { throw CocoaError(.fileWriteUnknown) }
             try "PASS project=\(project.id) text=\(text.id) duration=\(model.project.playbackDuration)".write(to: report, atomically: true, encoding: .utf8)
-        } catch { try? "FAIL \(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8) }
+            return model.project
+        } catch {
+            try? "FAIL \(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8)
+            return nil
+        }
     }
 
-    private static func textTimingExportTest(id: String) async {
+    static func textTimingExportTest(id: String) async {
         let report = ProjectStore.root.appendingPathComponent("text-timing-export-test.txt")
         do {
             guard let source = ProjectStore.load().first(where: { $0.id.uuidString == id }),
                   let text = source.textLayers.first, text.start > 0.25, text.end + 0.25 < source.playbackDuration else { throw CocoaError(.fileReadCorruptFile) }
             let copy = try ProjectStore.duplicate(source)
+            defer { try? ProjectStore.delete(copy) }
             let model = EditorModel(project: copy)
             let times = [text.start - 0.2, (text.start + text.end) / 2, text.end + 0.2]
             func samples(_ url: URL) async throws -> [[UInt8]] {
