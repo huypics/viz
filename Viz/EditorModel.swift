@@ -481,6 +481,7 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
     func seek(to seconds: Double) {
 #if DEBUG
         debugSeekRequests += 1
+        VizTrimDiagnostics.record("seek_request seconds=\(seconds) generation=\(debugItemGeneration)")
         os_signpost(.event, log: vizPerformanceLog, name: "Seek requested")
 #endif
         if project.mainTrack != nil {
@@ -519,6 +520,7 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
         let log = vizPerformanceLog
         let signpost = OSSignpostID(log: log)
         let seekGeneration = debugItemGeneration
+        VizTrimDiagnostics.record("seek_submit seconds=\(time.seconds) generation=\(seekGeneration)")
         os_signpost(.begin, log: log, name: "Player seek completion", signpostID: signpost, "generation=%{public}llu", seekGeneration)
 #endif
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
@@ -536,6 +538,8 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
                 guard let self else { return }
 #if DEBUG
                 self.debugSeekCompletions += 1
+                VizTrimDiagnostics.record("seek_completion generation=\(seekGeneration) current=\(self.debugItemGeneration)")
+                VizTrimDiagnostics.flush()
                 if seekGeneration != self.debugItemGeneration {
                     self.debugStaleSeekCompletions += 1
                     os_signpost(.event, log: vizPerformanceLog, name: "Seek completed after item replacement", "seek=%{public}llu current=%{public}llu", seekGeneration, self.debugItemGeneration)

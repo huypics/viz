@@ -465,7 +465,8 @@ struct EditorView: View {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                         MainClipCell(item: item,
                                      frames: model.project.mainTrack == nil ? model.timelineFrames : model.clipStripFrames[item.id] ?? [],
-                                     width: widths[index], selected: selectedMainItemID == item.id,
+                                     width: widths[index], timelineOffset: timelineOffset,
+                                     timelineUserScrolling: timelineUserScrolling, selected: selectedMainItemID == item.id,
                                      onSelect: { if selectedMainItemID != item.id { clearTimelineSelection(); selectedMainItemID = item.id } },
                                      onPreviewTrim: { isStart, sourceTime in
                                          timelineTrimming = true
@@ -483,6 +484,7 @@ struct EditorView: View {
                                          timelinePosition.scrollTo(x: offset)
                                          model.seek(to: model.project.mainTrack == nil ? model.project.trimStart + projectTime * model.project.speed : projectTime)
                                          timelineTrimming = false
+                                         return offset
                                      },
                                      onCancelTrim: { timelineTrimming = false },
                                      onMove: { identifier in
@@ -519,6 +521,7 @@ struct EditorView: View {
               } action: { _, geometry in
 #if DEBUG
                   model.noteScrollGeometryUpdate()
+                  VizTrimDiagnostics.record("scroll offset=\(geometry.offset) maximum=\(geometry.maximum)")
 #endif
                   let offset = geometry.offset
                   if layerDragX != nil { layerScrollDelta += offset - timelineOffset }
@@ -1340,6 +1343,15 @@ private struct LayerTimelineRow: View {
 #if DEBUG
         .overlay {
             GeometryReader { proxy in
+                let duration = max(0.01, range.upperBound - range.lowerBound)
+                let visibleStart = trimDraft?.lowerBound ?? start
+                let visibleEnd = trimDraft?.upperBound ?? end
+                let left = proxy.frame(in: .global).minX + proxy.size.width * CGFloat((visibleStart - range.lowerBound) / duration)
+                let segmentWidth = max(20, proxy.size.width * CGFloat((visibleEnd - visibleStart) / duration))
+                Color.clear.frame(width: 1, height: 1)
+                    .onChange(of: trimDraft) { _, _ in
+                        VizTrimDiagnostics.record("layer_layout id=\(id) left=\(left) right=\(left + segmentWidth) start=\(visibleStart) end=\(visibleEnd)")
+                    }
                 if let touch = debugTrimTouch, ProcessInfo.processInfo.arguments.contains("-VizTrimEvidence") {
                     Circle().fill(.white.opacity(0.55)).overlay(Circle().stroke(.black, lineWidth: 2))
                         .frame(width: 24, height: 24)
@@ -1426,6 +1438,7 @@ private struct LayerTimelineRow: View {
             .onChanged { value in
 #if DEBUG
                 debugTrimTouch = value.location
+                VizTrimDiagnostics.record("layer_touch id=\(id) edge=\(isStart ? "start" : "end") x=\(value.location.x) y=\(value.location.y) translation=\(value.translation.width) scrollDelta=\(autoScrollDelta)")
 #endif
                 if edgeOrigin == nil {
                     edgeOrigin = isStart ? start : end; trimmingStartEdge = isStart
@@ -1435,6 +1448,9 @@ private struct LayerTimelineRow: View {
                 trimFingerTranslation = value.translation.width
                 let draft = proposedTrim(isStart: isStart, origin: edgeOrigin ?? (isStart ? start : end), translation: value.translation.width + autoScrollDelta, timelineWidth: timelineWidth, duration: duration)
                 trimDraft = draft
+#if DEBUG
+                VizTrimDiagnostics.record("layer_draft id=\(id) start=\(draft.lowerBound) end=\(draft.upperBound)")
+#endif
                 onTrimProgress(draft.lowerBound, draft.upperBound)
             }
             .onEnded { value in
@@ -1444,8 +1460,12 @@ private struct LayerTimelineRow: View {
                     edgeOrigin = nil; trimmingStartEdge = nil; trimDraft = nil
 #if DEBUG
                     debugTrimTouch = nil
+                    VizTrimDiagnostics.record("layer_release id=\(id) x=\(value.location.x) start=\(result.lowerBound) end=\(result.upperBound)")
 #endif
                     onDragPosition(nil); onEndEdit(); onTrimActivity(false, result.lowerBound, result.upperBound)
+#if DEBUG
+                    VizTrimDiagnostics.flush()
+#endif
                     UISelectionFeedbackGenerator().selectionChanged()
                 }
             })

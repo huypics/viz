@@ -6,14 +6,20 @@ struct MainClipCell: View {
     let item: MainTrackItem
     let frames: [UIImage]
     let width: CGFloat
+    let timelineOffset: CGFloat
+    let timelineUserScrolling: Bool
     let selected: Bool
     let onSelect: () -> Void
     let onPreviewTrim: (Bool, Double) -> Void
-    let onCommitTrim: (Bool, Double, CGFloat) -> Void
+    let onCommitTrim: (Bool, Double, CGFloat) -> CGFloat
     let onCancelTrim: () -> Void
     let onMove: (String) -> Bool
     @State private var trimOffset: CGFloat = 0
     @State private var activeEdge: Bool?
+    @State private var releaseScrollTarget: CGFloat?
+    @State private var releaseEdgeAnchor: CGFloat?
+    @State private var startHandleFrame: CGRect = .zero
+    @State private var trimStartEdge: CGFloat?
     @GestureState private var trimGestureActive = false
     @State private var dropTarget = false
 #if DEBUG
@@ -32,7 +38,6 @@ struct MainClipCell: View {
 #endif
 
     private var sourceSpan: Double { max(0.1, item.sourceOut - item.sourceIn) }
-
     var body: some View {
         let draftLeft = activeEdge == true ? trimOffset : 0
         let draftRight = activeEdge == false ? trimOffset : 0
@@ -104,6 +109,17 @@ struct MainClipCell: View {
         .overlay(alignment: .leading) {
             if dropTarget { Capsule().fill(VizColors.accent).frame(width: 3, height: 64).offset(x: -3) }
         }
+        .visualEffect { content, proxy in
+            content.offset(x: releaseEdgeAnchor.map { $0 - proxy.frame(in: .global).minX } ?? 0)
+        }
+        .onChange(of: timelineOffset) { _, offset in
+            if let target = releaseScrollTarget, abs(offset - target) < 0.5 {
+                releaseScrollTarget = nil; releaseEdgeAnchor = nil
+            }
+        }
+        .onChange(of: timelineUserScrolling) { _, scrolling in
+            if scrolling { releaseScrollTarget = nil; releaseEdgeAnchor = nil }
+        }
         .onChange(of: trimGestureActive) { wasActive, active in
             if wasActive && !active && activeEdge != nil {
                 activeEdge = nil; trimOffset = 0; onCancelTrim()
@@ -124,6 +140,15 @@ struct MainClipCell: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityIdentifier("timeline.debug.clip.\(item.id.uuidString)")
                     .accessibilityValue(String(format: "%.3f,%.3f", proxy.frame(in: .global).minX + draftLeft, draftWidth))
+                    .onChange(of: draftLeft) { _, _ in
+                        VizTrimDiagnostics.record("clip_layout id=\(item.id) left=\(proxy.frame(in: .global).minX + draftLeft) right=\(proxy.frame(in: .global).minX + draftLeft + draftWidth) width=\(draftWidth)")
+                    }
+                    .onChange(of: draftRight) { _, _ in
+                        VizTrimDiagnostics.record("clip_layout id=\(item.id) left=\(proxy.frame(in: .global).minX + draftLeft) right=\(proxy.frame(in: .global).minX + draftLeft + draftWidth) width=\(draftWidth)")
+                    }
+                    .onChange(of: proxy.frame(in: .global)) { _, frame in
+                        VizTrimDiagnostics.record("clip_frame id=\(item.id) left=\(frame.minX + draftLeft) right=\(frame.minX + draftLeft + draftWidth) width=\(draftWidth) anchor=\(String(describing: releaseEdgeAnchor))")
+                    }
             }.allowsHitTesting(false)
         }
 #endif
@@ -138,13 +163,29 @@ struct MainClipCell: View {
                 .overlay { Capsule().fill(VizColors.accentForeground.opacity(0.75)).frame(width: 2, height: 19) }
         }
         .contentShape(Rectangle())
+        .background {
+            if isStart {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { startHandleFrame = proxy.frame(in: .global) }
+                        .onChange(of: proxy.frame(in: .global)) { _, frame in
+                            if activeEdge == nil && releaseScrollTarget == nil { startHandleFrame = frame }
+                        }
+                }.allowsHitTesting(false)
+            }
+        }
         .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
             .updating($trimGestureActive) { _, active, _ in active = true }
             .onChanged { value in
 #if DEBUG
                 debugTouch = value.location
+                VizTrimDiagnostics.record("clip_touch id=\(item.id) edge=\(isStart ? "start" : "end") x=\(value.location.x) y=\(value.location.y) translation=\(value.translation.width)")
 #endif
-                if activeEdge == nil { activeEdge = isStart; onSelect() }
+                if activeEdge == nil {
+                    releaseScrollTarget = nil; releaseEdgeAnchor = nil
+                    if isStart { trimStartEdge = startHandleFrame.isEmpty ? nil : startHandleFrame.minX + 15 }
+                    activeEdge = isStart; onSelect()
+                }
                 trimOffset = boundedTranslation(value.translation.width, isStart: isStart)
                 let source = sourceTime(isStart: isStart, translation: trimOffset)
                 onPreviewTrim(isStart, source)
@@ -154,11 +195,21 @@ struct MainClipCell: View {
                 let source = sourceTime(isStart: isStart, translation: translation)
 #if DEBUG
                 trace("trim edge=\(isStart ? "start" : "end") fingerStart=\(value.startLocation.x) fingerEnd=\(value.location.x) translation=\(translation) source=\(source) width=\(width)")
+                VizTrimDiagnostics.record("clip_release id=\(item.id) edge=\(isStart ? "start" : "end") x=\(value.location.x) translation=\(translation) source=\(source)")
 #endif
-                onCommitTrim(isStart, source, translation)
                 activeEdge = nil; trimOffset = 0
+                let target = onCommitTrim(isStart, source, translation)
+                if isStart, let startEdge = trimStartEdge, abs(timelineOffset - target) >= 0.5 {
+                    releaseScrollTarget = target
+                    releaseEdgeAnchor = startEdge + timelineOffset - target
+                }
+                trimStartEdge = nil
+#if DEBUG
+                VizTrimDiagnostics.record("clip_release_compensation offset=\(timelineOffset) target=\(target) anchor=\(String(describing: releaseEdgeAnchor))")
+#endif
 #if DEBUG
                 debugTouch = nil
+                VizTrimDiagnostics.flush()
 #endif
                 UISelectionFeedbackGenerator().selectionChanged()
             })
