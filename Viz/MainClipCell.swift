@@ -64,6 +64,7 @@ struct MainClipCell: View {
             if dropTarget { Capsule().fill(VizColors.accent).frame(width: 3, height: 64).offset(x: -3) }
         }
         .accessibilityLabel(item.kind == .image ? String(localized: "Photo clip", table: "Viz25") : String(localized: "Video clip", table: "Viz25"))
+        .accessibilityIdentifier("timeline.clip.\(item.id.uuidString)")
     }
 
     private func trimHandle(isStart: Bool) -> some View {

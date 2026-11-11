@@ -13,6 +13,8 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
     var player = AVPlayer()
     var playhead = 0.0
     var isPlaying = false
+    // A direct timeline gesture owns the playhead until scrolling/deceleration ends.
+    var timelineScrubbing = false
     var previewReady = false
     var isExporting = false
     var exportProgress: Float = 0
@@ -272,6 +274,7 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
             observer = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main) { [weak self] time in
                 guard let self else { return }
                 Task { @MainActor in
+                    guard !self.timelineScrubbing, !self.seekInFlight, self.pendingSeek == nil else { return }
                     let seconds = time.seconds
                     if seconds.isFinite { self.playhead = seconds * self.project.speed }
                     if seconds >= self.project.trimEnd / self.project.speed, self.isPlaying {
@@ -319,6 +322,7 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
             observer = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main) { [weak self] time in
                 guard let self else { return }
                 Task { @MainActor in
+                    guard !self.timelineScrubbing, !self.seekInFlight, self.pendingSeek == nil else { return }
                     let seconds = time.seconds
                     if seconds.isFinite { self.playhead = seconds }
                     if seconds >= self.project.playbackDuration - 0.02, self.isPlaying {

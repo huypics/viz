@@ -59,6 +59,8 @@ struct VizApp: App {
                         try? FileManager.default.removeItem(at: report)
                         await SelfTest.textTimingExportTest(id: args[index + 1])
                         uiFixtureStatus = (try? String(contentsOf: report, encoding: .utf8)) ?? "export-check-failed"
+                    } else if let index = args.firstIndex(of: "-VizUIOrderExportCheck"), args.indices.contains(index + 1) {
+                        uiFixtureStatus = await SelfTest.reorderedClipExportTest(id: args[index + 1])
                     } else { await SelfTest.run() }
                 }
                 #endif

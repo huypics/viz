@@ -201,13 +201,97 @@ final class EditorInteractionUITests: XCTestCase {
     func testMoveFromThirteenTowardOne() throws {
         let (app, _) = try fixture(start: 13, seek: 14)
         let (timeline, layer) = controls(app)
+        let offset = app.descendants(matching: .any).matching(identifier: "timeline.debug.offset").firstMatch
+        XCTAssertTrue(offset.waitForExistence(timeout: 10))
+        let beforeOffset = Double(offset.value as? String ?? "")
+        XCTAssertNotNil(beforeOffset)
         let source = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 20))
         let destination = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: 4, dy: 20))
         source.press(forDuration: 0.6, thenDragTo: destination, withVelocity: .slow, thenHoldForDuration: 1.7)
         let actual = times(layer)
-        print("VIZ_THIRTEEN_TO_ONE \(actual)")
+        let afterOffset = Double(offset.value as? String ?? "")
+        print("VIZ_THIRTEEN_TO_ONE \(actual) offsets=\(String(describing: beforeOffset)),\(String(describing: afterOffset))")
         XCTAssertEqual(actual.count, 2)
-        if actual.count == 2 { XCTAssertEqual(actual[0], 1, accuracy: 0.6); XCTAssertEqual(actual[1] - actual[0], 2, accuracy: 0.01) }
+        XCTAssertNotNil(afterOffset)
+        if actual.count == 2, let beforeOffset, let afterOffset {
+            XCTAssertLessThan(afterOffset, beforeOffset - 60, "Holding at the left edge should scroll by more than one second")
+            let fingerDelta = 4 - timeline.frame.width / 2
+            let expected = max(0, min(13, 13 + (Double(fingerDelta) + afterOffset - beforeOffset) / 60))
+            XCTAssertEqual(actual[0], expected, accuracy: 0.12, "Layer must preserve its grab offset after scrolling")
+            XCTAssertEqual(actual[1] - actual[0], 2, accuracy: 0.01)
+        }
+    }
+
+    func testUnselectedTextLayerLongPress() throws {
+        let (app, _) = try fixture(start: 1, seek: 1)
+        let (timeline, layer) = controls(app)
+        let before = times(layer)
+        let start = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 30, dy: 20))
+        start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: 48, dy: 0)))
+        let after = times(layer)
+        XCTAssertEqual(after.count, 2)
+        if before.count == 2, after.count == 2 {
+            XCTAssertGreaterThan(after[0] - before[0], 0.5)
+            XCTAssertLessThan(after[0] - before[0], 1.0)
+            XCTAssertEqual(after[1] - after[0], before[1] - before[0], accuracy: 0.01)
+        }
+    }
+
+    func testClipReorderGesture() throws {
+        let (app, id) = try fixture(start: 1, seek: 5, imageFirst: true)
+        let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
+        XCTAssertTrue(timeline.waitForExistence(timeout: 20))
+        let clips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        XCTAssertGreaterThanOrEqual(clips.count, 2)
+        func orderedIDs() -> [String] {
+            clips.allElementsBoundByIndex.sorted { $0.frame.minX < $1.frame.minX }.map(\.identifier)
+        }
+        let before = orderedIDs()
+        let source = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: -65, dy: -25))
+        let target = source.withOffset(CGVector(dx: 130, dy: 0))
+        source.press(forDuration: 1, thenDragTo: target)
+        let after = orderedIDs()
+        print("VIZ432_REORDER before=\(before) after=\(after)")
+        XCTAssertNotEqual(before, after, "A long press and drop on another clip should change clip order")
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Viz432 reordered clips"; attachment.lifetime = .keepAlways; add(attachment)
+        app.terminate(); app.launchArguments = ["-VizUIProject", id, "-VizUIScreen", "layers", "-VizUISeek", "5"]; app.launch()
+        XCTAssertTrue(timeline.waitForExistence(timeout: 20))
+        XCTAssertEqual(orderedIDs(), after, "Reopened project should preserve clip order")
+        app.terminate(); app.launchArguments = ["-VizUIOrderExportCheck", id]; app.launch()
+        let report = app.staticTexts["fixture.status"]
+        XCTAssertTrue(report.waitForExistence(timeout: 120))
+        print("VIZ432_ORDER_EXPORT \(report.label)")
+        XCTAssertTrue(report.label.hasPrefix("PASS"), report.label)
+    }
+
+    func testScrubAndReverse() throws {
+        let (app, _) = try fixture(start: 1, seek: 7)
+        let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
+        let offset = app.descendants(matching: .any).matching(identifier: "timeline.debug.offset").firstMatch
+        XCTAssertTrue(timeline.waitForExistence(timeout: 20))
+        XCTAssertTrue(offset.waitForExistence(timeout: 10))
+        func readOffset() -> Double { Double(offset.value as? String ?? "") ?? .nan }
+        let center = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -28))
+        let before = readOffset()
+        center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: -80, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        let forward = readOffset()
+        center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 80, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        let backward = readOffset()
+        print("VIZ432_SCRUB offsets=\(before),\(forward),\(backward)")
+        XCTAssertGreaterThan(forward, before + 20)
+        XCTAssertLessThan(backward, forward - 20)
+    }
+
+    func testLayersControlDoesNotObstructTimeline() throws {
+        let (app, _) = try fixture(start: 1, seek: 1)
+        let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
+        let toggle = app.buttons["timeline.layers.toggle"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 20))
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertFalse(toggle.frame.intersects(timeline.frame), "Layers control must not cover the timeline's drag area")
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Viz432 unobstructed timeline"; attachment.lifetime = .keepAlways; add(attachment)
     }
 
     func testTrimBothTextEdges() throws {

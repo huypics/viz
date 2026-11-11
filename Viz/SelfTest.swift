@@ -485,6 +485,38 @@ import CryptoKit
         }
     }
 
+    static func reorderedClipExportTest(id: String) async -> String {
+        do {
+            guard let source = ProjectStore.load().first(where: { $0.id.uuidString == id }),
+                  source.timelineItems.count >= 2,
+                  source.timelineItems[0].kind == .video,
+                  source.timelineItems[1].kind == .image else { return "FAIL expected reordered video/image" }
+            let copy = try ProjectStore.duplicate(source)
+            defer { try? ProjectStore.delete(copy) }
+            let model = EditorModel(project: copy)
+            await model.export(size: 720, fps: 30)
+            guard let output = model.exportURL else { return "FAIL export \(model.errorMessage ?? "unknown")" }
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: output))
+            generator.appliesPreferredTrackTransform = true
+            generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+            let times = [0.5, source.timelineItems[0].timelineDuration + 0.5]
+            var samples: [[[UInt8]]] = []
+            for seconds in times {
+                let frame = try await VideoFrameGenerator.image(generator, at: CMTime(seconds: seconds, preferredTimescale: 600))
+                var bytes = [UInt8](repeating: 0, count: 64 * 64 * 4)
+                guard let context = CGContext(data: &bytes, width: 64, height: 64, bitsPerComponent: 8,
+                                              bytesPerRow: 64 * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return "FAIL pixel buffer" }
+                context.draw(frame, in: CGRect(x: 0, y: 0, width: 64, height: 64))
+                samples.append([8, 56].map { x in Array(bytes[((32 * 64 + x) * 4)..<((32 * 64 + x) * 4 + 3)]) })
+            }
+            let video = samples[0], image = samples[1]
+            let pass = video.allSatisfy { Int($0[0]) > Int($0[2]) + 80 } &&
+                Int(image[0][0]) > Int(image[0][2]) + 80 && Int(image[1][2]) > Int(image[1][0]) + 80
+            return "\(pass ? "PASS" : "FAIL") reordered export times=\(times) RGB=\(samples)"
+        } catch { return "FAIL \(error.localizedDescription)" }
+    }
+
     static func textTimingExportTest(id: String) async {
         let report = ProjectStore.root.appendingPathComponent("text-timing-export-test.txt")
         do {

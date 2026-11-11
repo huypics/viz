@@ -271,6 +271,14 @@ struct EditorView: View {
             }
         }
         #endif
+#if DEBUG
+        .overlay(alignment: .topLeading) {
+            Text("Timeline offset").font(.system(size: 1)).foregroundStyle(.white.opacity(0.1))
+                .accessibilityIdentifier("timeline.debug.offset")
+                .accessibilityValue(String(format: "%.3f", timelineOffset))
+                .allowsHitTesting(false)
+        }
+#endif
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showExport) { exportSheet }
         .photosPicker(isPresented: $showAppendPhotos, selection: $appendPhotosItems, maxSelectionCount: 20,
@@ -401,10 +409,7 @@ struct EditorView: View {
     }
 
     private var timeline: some View {
-        multiClipTimeline
-            .padding(.horizontal, VizSpacing.s12).padding(.vertical, VizSpacing.s4)
-            .background(VizColors.backgroundSecondary, in: RoundedRectangle(cornerRadius: designConcept == .focus ? VizCorners.medium : VizCorners.card))
-            .overlay(alignment: .topLeading) {
+        VStack(alignment: .leading, spacing: 0) {
                 if layerCount > 0 {
                     Button {
                         withAnimation(.easeInOut(duration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.18)) { layersExpanded.toggle() }
@@ -425,7 +430,10 @@ struct EditorView: View {
                     .accessibilityIdentifier("timeline.layers.toggle")
                     .padding(.leading, VizSpacing.s4)
                 }
-            }
+            multiClipTimeline
+                .padding(.horizontal, VizSpacing.s12).padding(.vertical, VizSpacing.s4)
+        }
+        .background(VizColors.backgroundSecondary, in: RoundedRectangle(cornerRadius: designConcept == .focus ? VizCorners.medium : VizCorners.card))
     }
 
     private var multiClipTimeline: some View {
@@ -485,6 +493,7 @@ struct EditorView: View {
               .scrollPosition($timelinePosition)
               .onScrollPhaseChange { _, phase in
                   timelineUserScrolling = phase == .interacting || phase == .decelerating
+                  model.timelineScrubbing = timelineUserScrolling
               }
               .onScrollGeometryChange(for: TimelineScrollGeometry.self) { geometry in
                   TimelineScrollGeometry(offset: geometry.contentOffset.x,
@@ -506,7 +515,7 @@ struct EditorView: View {
                   timelinePosition.scrollTo(x: CGFloat(projectTime) * pixelsPerSecond)
               }
               .onChange(of: geometry.frame(in: .global)) { _, frame in timelineViewport = frame }
-              .onDisappear { stopLayerScroll() }
+              .onDisappear { model.timelineScrubbing = false; stopLayerScroll() }
               .overlay {
                   Rectangle().fill(.white).frame(width: 2).allowsHitTesting(false)
               }
@@ -544,7 +553,10 @@ struct EditorView: View {
                 let left = max(0, min(1, (timelineViewport.minX + edge - finger) / edge))
                 let right = max(0, min(1, (finger - timelineViewport.maxX + edge) / edge))
                 let step = (right - left) * 6
-                let next = min(timelineMaxOffset, max(0, timelineOffset + step))
+                // The add-media button makes the content wider than the project's
+                // time range. It must not pull the playhead past the last frame.
+                let timeEnd = CGFloat(model.project.playbackDuration) * VizTimelineLayout.pointsPerSecond
+                let next = min(timelineMaxOffset, timeEnd, max(0, timelineOffset + step))
                 if next != timelineOffset {
                     timelinePosition.scrollTo(x: next)
                 }
@@ -1149,7 +1161,7 @@ private struct LayerTimelineRow: View {
                 let width = max(20, geometry.size.width * min(1, max(0.01, (end - start) / duration)))
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: VizCorners.extraSmall)
-                        .fill(tint.opacity(selected ? 0.58 : 0.35))
+                        .fill(tint.opacity(selected || dragOrigin != nil ? 0.58 : 0.35))
                         .overlay(RoundedRectangle(cornerRadius: VizCorners.extraSmall)
                             .stroke(selected ? tint : tint.opacity(0.45), lineWidth: selected ? 2 : 1))
                         .overlay(alignment: .leading) {
@@ -1186,7 +1198,7 @@ private struct LayerTimelineRow: View {
                                     os_signpost(.event, log: vizInteractionLog, name: "Layer drag began")
                                     vizTrace("began id=\(id) start=\(start) end=\(end) location=\(drag.location) row=\(geometry.frame(in: .global)) width=\(width) left=\(left)")
 #endif
-                                    onSelect(); dragOrigin = start; onBeginEdit(); UISelectionFeedbackGenerator().selectionChanged()
+                                    dragOrigin = start; onBeginEdit(); UISelectionFeedbackGenerator().selectionChanged()
                                 }
                                 onDragPosition(drag.location.x)
                                 fingerTranslation = drag.translation.width
@@ -1206,6 +1218,7 @@ private struct LayerTimelineRow: View {
                                     vizTrace("commit origin=\(origin) translation=\(drag.translation.width) auto=\(autoScrollDelta) proposed=\(proposed) target=\(target)")
 #endif
                                     onMove(target)
+                                    onSelect()
                                 }
                                 dragOrigin = nil; moveTranslation = 0; fingerTranslation = 0; onDragPosition(nil); onEndEdit(); UISelectionFeedbackGenerator().selectionChanged()
                             })
