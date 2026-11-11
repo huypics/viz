@@ -16,6 +16,17 @@ struct MainClipCell: View {
     @State private var activeEdge: Bool?
     @State private var dropTarget = false
 
+#if DEBUG
+    private func trace(_ event: String) {
+        guard ProcessInfo.processInfo.arguments.contains("-VizGestureTrace") else { return }
+        let url = ProjectStore.root.appendingPathComponent("clip-drag-trace.txt")
+        let data = Data(("\(item.id.uuidString) \(event)\n").utf8)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }; _ = try? handle.seekToEnd(); try? handle.write(contentsOf: data)
+        } else { try? data.write(to: url) }
+    }
+#endif
+
     private var sourceSpan: Double { max(0.1, item.sourceOut - item.sourceIn) }
 
     var body: some View {
@@ -38,13 +49,24 @@ struct MainClipCell: View {
             .onTapGesture(perform: onSelect)
             .draggable(item.id.uuidString)
             .dropDestination(for: String.self) { values, _ in
+#if DEBUG
+                trace("drop values=\(values)")
+#endif
                 guard let value = values.first else { return false }
                 return onMove(value)
-            } isTargeted: { dropTarget = $0 }
+            } isTargeted: {
+                dropTarget = $0
+#if DEBUG
+                trace("targeted=\($0)")
+#endif
+            }
             .contextMenu {
                 if let onDelete {
                     Button(role: .destructive, action: onDelete) {
                         Label { Text("Delete clip", tableName: "Viz25") } icon: { VizIcon(.delete, size: 20) }
+#if DEBUG
+                            .onAppear { trace("context menu shown") }
+#endif
                     }
                 }
             }

@@ -41,6 +41,15 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
     private var observer: Any?
     private var seekInFlight = false
     private var pendingSeek: CMTime?
+#if DEBUG
+    @ObservationIgnored private(set) var debugSeekRequests = 0
+    @ObservationIgnored private(set) var debugSeekSubmissions = 0
+    @ObservationIgnored private(set) var debugSeekCompletions = 0
+    @ObservationIgnored private(set) var debugRebuilds = 0
+    @ObservationIgnored private(set) var debugThumbnailPasses = 0
+    @ObservationIgnored private(set) var debugThumbnailFrames = 0
+    @ObservationIgnored private(set) var debugThumbnailMilliseconds = 0.0
+#endif
     private var exportSession: AVAssetExportSession?
     private var exportWasCancelled = false
     private var thumbnailTask: Task<Void, Never>?
@@ -250,6 +259,7 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
 
     func rebuildPlayer() {
 #if DEBUG
+        debugRebuilds += 1
         os_signpost(.event, log: vizPerformanceLog, name: "Player rebuild requested")
 #endif
         guard FileManager.default.fileExists(atPath: ProjectStore.mediaURL(for: project).path) else { return }
@@ -437,6 +447,7 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
     }
     func seek(to seconds: Double) {
 #if DEBUG
+        debugSeekRequests += 1
         os_signpost(.event, log: vizPerformanceLog, name: "Seek requested")
 #endif
         if project.mainTrack != nil {
@@ -458,6 +469,9 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
 
     private func performPendingSeek() {
         guard let time = pendingSeek else { return }
+#if DEBUG
+        debugSeekSubmissions += 1
+#endif
         pendingSeek = nil
         seekInFlight = true
 #if DEBUG
@@ -472,6 +486,9 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
 #endif
             Task { @MainActor [weak self] in
                 guard let self else { return }
+#if DEBUG
+                self.debugSeekCompletions += 1
+#endif
                 self.seekInFlight = false
                 self.performPendingSeek()
             }
@@ -527,6 +544,8 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
         let snapshot = project
         thumbnailTask = Task {
 #if DEBUG
+            let thumbnailStart = Date()
+            debugThumbnailPasses += 1
             let signpost = OSSignpostID(log: vizPerformanceLog)
             os_signpost(.begin, log: vizPerformanceLog, name: "Main track thumbnails", signpostID: signpost)
             defer { os_signpost(.end, log: vizPerformanceLog, name: "Main track thumbnails", signpostID: signpost) }
@@ -573,6 +592,10 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
                 images[item.id] = strips[item.id]?.first
             }
             guard !Task.isCancelled else { return }
+#if DEBUG
+            debugThumbnailFrames = strips.values.reduce(0) { $0 + $1.count }
+            debugThumbnailMilliseconds = Date().timeIntervalSince(thumbnailStart) * 1000
+#endif
             clipFrames = images
             clipStripFrames = strips
             thumbnail = snapshot.timelineItems.first.flatMap { images[$0.id] }

@@ -273,10 +273,12 @@ struct EditorView: View {
         #endif
 #if DEBUG
         .overlay(alignment: .topLeading) {
-            Text("Timeline offset").font(.system(size: 1)).foregroundStyle(.white.opacity(0.1))
-                .accessibilityIdentifier("timeline.debug.offset")
-                .accessibilityValue(String(format: "%.3f", timelineOffset))
-                .allowsHitTesting(false)
+            VStack {
+                Text("Timeline offset").accessibilityIdentifier("timeline.debug.offset")
+                    .accessibilityValue(String(format: "%.3f", timelineOffset))
+                Text("Timeline metrics").accessibilityIdentifier("timeline.debug.metrics")
+                    .accessibilityValue("\(model.debugSeekRequests),\(model.debugSeekSubmissions),\(model.debugSeekCompletions),\(model.debugRebuilds),\(model.debugThumbnailPasses),\(model.debugThumbnailFrames),\(Int(model.debugThumbnailMilliseconds.rounded()))")
+            }.font(.system(size: 1)).foregroundStyle(.white.opacity(0.1)).allowsHitTesting(false)
         }
 #endif
         .toolbar(.hidden, for: .navigationBar)
@@ -486,7 +488,9 @@ struct EditorView: View {
                         .accessibilityLabel(String(localized: "Add video or photo", table: "Viz24"))
                   }
                   }
-                  Color.clear.frame(width: geometry.size.width / 2, height: VizTimelineLayout.mainHeight + layerHeight)
+                  // Account for the add-media button so the content's end corresponds
+                  // to the last project frame under the fixed playhead.
+                  Color.clear.frame(width: max(0, geometry.size.width / 2 - 54), height: VizTimelineLayout.mainHeight + layerHeight)
                       .contentShape(Rectangle()).onTapGesture { clearTimelineSelection() }
                 }
               }
@@ -1215,7 +1219,7 @@ private struct LayerTimelineRow: View {
                                     let proposed = VizTimelineLayout.movedStart(origin: origin, translation: drag.translation.width + autoScrollDelta, width: geometry.size.width, range: range, length: length)
                                     let target = VizTimelineLayout.snappedStart(proposed, length: length, boundaries: snapPoints, tolerance: 5 * duration / max(1, geometry.size.width), range: range)
 #if DEBUG
-                                    vizTrace("commit origin=\(origin) translation=\(drag.translation.width) auto=\(autoScrollDelta) proposed=\(proposed) target=\(target)")
+                                    vizTrace("commit origin=\(origin) fingerStart=\(drag.startLocation) fingerEnd=\(drag.location) translation=\(drag.translation.width) auto=\(autoScrollDelta) proposed=\(proposed) target=\(target)")
 #endif
                                     onMove(target)
                                     onSelect()

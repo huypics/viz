@@ -435,7 +435,7 @@ import CryptoKit
         } catch { try? "FAIL \(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8) }
     }
 
-    static func createUIFixture(start: Double = 1, imageFirst: Bool = false, patterned: Bool = false) async -> VideoProject? {
+    static func createUIFixture(start: Double = 1, imageFirst: Bool = false, patterned: Bool = false, stress: String? = nil) async -> VideoProject? {
         let report = ProjectStore.root.appendingPathComponent("ui-fixture-test.txt")
         let input = FileManager.default.temporaryDirectory.appendingPathComponent("viz-ui-\(UUID()).mov")
         defer { try? FileManager.default.removeItem(at: input) }
@@ -444,14 +444,14 @@ import CryptoKit
             var project = try await ProjectStore.importVideo(input, duration: 2)
             project.title = "Synthetic interaction fixture"
             project.mainTrack = (0..<3).map { _ in MainTrackItem(kind: .video, filename: project.mediaFilename, sourceOut: 2, sourceDuration: 2, speed: 0.4) }
-            if imageFirst {
+            if imageFirst || stress != nil {
                 let image = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180)).image { context in
                     UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 160, height: 180))
                     UIColor.blue.setFill(); context.fill(CGRect(x: 160, y: 0, width: 160, height: 180))
                 }
                 guard let data = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
                 try data.write(to: ProjectStore.audioURL(for: project, filename: "fixture-image.png"))
-                project.mainTrack?[0] = MainTrackItem(kind: .image, filename: "fixture-image.png", sourceOut: 5)
+                if imageFirst { project.mainTrack?[0] = MainTrackItem(kind: .image, filename: "fixture-image.png", sourceOut: 5) }
             }
             let initial = min(13, max(0, start))
             var text = TextLayer(start: initial, end: initial + 2); text.text = "Fixture text"
@@ -477,8 +477,33 @@ import CryptoKit
             await model.addAudio(url: effect, name: "Pop", kind: .sound)
             guard model.errorMessage == nil, model.project.stickerLayers.count == 1,
                   model.project.imageOverlays.count == 1, model.project.audioLayers.count == 2 else { throw CocoaError(.fileWriteUnknown) }
-            try "PASS project=\(project.id) text=\(text.id) duration=\(model.project.playbackDuration)".write(to: report, atomically: true, encoding: .utf8)
-            return model.project
+            var result = model.project
+            if let stress, ["A", "B", "C"].contains(stress) {
+                let count = stress == "A" ? 3 : stress == "B" ? 12 : 30
+                let clipDuration = stress == "C" ? 6.0 : 5.0
+                let videoFilename = result.mediaFilename
+                result.mainTrack = (0..<count).map { index in
+                    if index % 4 == 1 {
+                        return MainTrackItem(kind: .image, filename: "fixture-image.png", sourceOut: clipDuration)
+                    }
+                    return MainTrackItem(kind: .video, filename: videoFilename, sourceOut: 2, sourceDuration: 2, speed: 2 / clipDuration)
+                }
+                let copies = stress == "A" ? 1 : stress == "B" ? 2 : 4
+                let originalText = result.textLayers[0], originalGIF = result.stickerLayers[0]
+                let originalImage = result.imageOverlays[0], originalMusic = result.audioLayers[0], originalSound = result.audioLayers[1]
+                result.textLayers = []; result.stickerLayers = []; result.imageOverlays = []; result.audioLayers = []
+                for index in 0..<copies {
+                    let offset = Double(index) * max(0, Double(count) * clipDuration - 10) / Double(max(1, copies - 1))
+                    var textCopy = originalText; textCopy.id = UUID(); textCopy.start = offset + 1; textCopy.end = offset + 3; result.textLayers.append(textCopy)
+                    var gif = originalGIF; gif.id = UUID(); gif.start = offset; gif.end = offset + 3; result.stickerLayers.append(gif)
+                    var image = originalImage; image.id = UUID(); image.start = offset; image.end = offset + 3; result.imageOverlays.append(image)
+                    var music = originalMusic; music.id = UUID(); music.start = offset; result.audioLayers.append(music)
+                    var sound = originalSound; sound.id = UUID(); sound.start = offset; result.audioLayers.append(sound)
+                }
+                try ProjectStore.save(result)
+            }
+            try "PASS project=\(project.id) text=\(text.id) duration=\(result.playbackDuration)".write(to: report, atomically: true, encoding: .utf8)
+            return result
         } catch {
             try? "FAIL \(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8)
             return nil

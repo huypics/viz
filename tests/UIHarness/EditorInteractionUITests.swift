@@ -2,9 +2,9 @@ import XCTest
 import UIKit
 
 final class EditorInteractionUITests: XCTestCase {
-    private func fixture(start: Double, seek: Double, screen: String = "layers", imageFirst: Bool = false, patterned: Bool = false, concept: String? = nil) throws -> (XCUIApplication, String) {
+    private func fixture(start: Double, seek: Double, screen: String = "layers", imageFirst: Bool = false, patterned: Bool = false, concept: String? = nil, stress: String? = nil) throws -> (XCUIApplication, String) {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor")
-        app.launchArguments = ["-VizGestureTrace", "-VizUIFixtureCreate"] + (imageFirst ? ["-VizFixtureImage"] : []) + (patterned ? ["-VizFixturePattern"] : []) + (concept.map { ["-Viz43Concept", $0] } ?? []) + ["-VizFixtureStart", "\(start)", "-VizUISeek", "\(seek)", "-VizUIScreen", screen]
+        app.launchArguments = ["-VizGestureTrace", "-VizUIFixtureCreate"] + (imageFirst ? ["-VizFixtureImage"] : []) + (patterned ? ["-VizFixturePattern"] : []) + (concept.map { ["-Viz43Concept", $0] } ?? []) + (stress.map { ["-VizStressPreset", $0] } ?? []) + ["-VizFixtureStart", "\(start)", "-VizUISeek", "\(seek)", "-VizUIScreen", screen]
         app.launch()
         let status = app.staticTexts["fixture.status"]
         XCTAssertTrue(status.waitForExistence(timeout: 35), "Synthetic fixture creation did not finish")
@@ -41,6 +41,112 @@ final class EditorInteractionUITests: XCTestCase {
         XCTAssertTrue(app.buttons["timeline.layers.toggle"].exists)
     }
 
+    private func verifyStress(_ preset: String, expected: String) throws {
+        let (app, _) = try fixture(start: 1, seek: 1, stress: preset)
+        let summary = app.staticTexts["fixture.summary"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 40))
+        XCTAssertEqual(summary.label, expected)
+        let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
+        let offset = app.descendants(matching: .any).matching(identifier: "timeline.debug.offset").firstMatch
+        let metrics = app.descendants(matching: .any).matching(identifier: "timeline.debug.metrics").firstMatch
+        XCTAssertTrue(timeline.waitForExistence(timeout: 30)); XCTAssertTrue(offset.waitForExistence(timeout: 10))
+        XCTAssertTrue(metrics.waitForExistence(timeout: 10))
+        let countersBefore = metrics.value as? String ?? "unavailable"
+        let initialMidX = timeline.frame.midX
+        let filmstrip = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -28))
+        func readOffset() -> Double { Double(offset.value as? String ?? "") ?? .nan }
+        var observations: [[Double]] = []
+        for _ in 0..<10 {
+            let before = readOffset()
+            filmstrip.press(forDuration: 0.05, thenDragTo: filmstrip.withOffset(CGVector(dx: -100, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0.05)
+            let later = readOffset()
+            filmstrip.press(forDuration: 0.05, thenDragTo: filmstrip.withOffset(CGVector(dx: 100, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0.05)
+            let earlier = readOffset()
+            observations.append([before, later, earlier])
+            XCTAssertEqual(timeline.frame.midX, initialMidX, accuracy: 0.5)
+            XCTAssertTrue(before.isFinite && later.isFinite && earlier.isFinite)
+            XCTAssertGreaterThan(later, before + 10, "Forward flick should move the timeline")
+            XCTAssertLessThan(earlier, later - 10, "Reverse flick should move the timeline back")
+        }
+        var farthest = readOffset()
+        for _ in 0..<10 {
+            filmstrip.press(forDuration: 0.05, thenDragTo: filmstrip.withOffset(CGVector(dx: -100, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0.05)
+            farthest = max(farthest, readOffset())
+        }
+        let duration = Double(expected.split(separator: ",").last ?? "0") ?? 0
+        XCTAssertGreaterThan(farthest, min(duration * 60 * 0.3, 4000), "Repeated flicks should travel across clip boundaries")
+        XCTAssertLessThanOrEqual(farthest, duration * 60 + 1, "The playhead must not scroll past the project end")
+        if preset == "A" {
+            XCTAssertEqual(farthest, duration * 60, accuracy: 1)
+            XCTAssertTrue(app.buttons["Add video or photo"].isHittable, "Add-media remains accessible at the project end")
+        }
+        print("VIZ433_STRESS \(preset) summary=\(summary.label) countersBefore=\(countersBefore) countersAfter=\(metrics.value ?? "unavailable") farthest=\(farthest) offsets=\(observations)")
+        let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = "Viz433 stress \(preset)"; attachment.lifetime = .keepAlways; add(attachment)
+    }
+    func testStressProjectA() throws { try verifyStress("A", expected: "3,5,15") }
+    func testStressProjectB() throws { try verifyStress("B", expected: "12,10,60") }
+    func testStressProjectC() throws { try verifyStress("C", expected: "30,20,180") }
+
+    func testSelectedLayerRepeatedMovement() throws {
+        let (app, _) = try fixture(start: 1, seek: 2)
+        let (timeline, layer) = controls(app)
+        let center = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 20))
+        center.tap()
+        let original = times(layer)
+        XCTAssertEqual(original.count, 2)
+        for iteration in 0..<10 {
+            let before = times(layer)
+            center.press(forDuration: 0.6, thenDragTo: center.withOffset(CGVector(dx: 30, dy: 0)))
+            let forward = times(layer)
+            XCTAssertEqual(forward.count, 2)
+            if before.count == 2, forward.count == 2 {
+                XCTAssertGreaterThan(forward[0], before[0] + 0.2, "Forward drag \(iteration)")
+                XCTAssertEqual(forward[1] - forward[0], before[1] - before[0], accuracy: 0.01)
+            }
+            center.withOffset(CGVector(dx: 30, dy: 0)).press(forDuration: 0.6, thenDragTo: center)
+            let back = times(layer)
+            XCTAssertEqual(back.count, 2)
+            if before.count == 2, back.count == 2 { XCTAssertEqual(back[0], before[0], accuracy: 0.15, "Reverse drag \(iteration)") }
+        }
+    }
+
+    func testScreenshotRepeatObservation() throws {
+        let (app, _) = try fixture(start: 1, seek: 1)
+        _ = controls(app)
+        for index in 0..<10 {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = "Viz433 screenshot \(index)"; attachment.lifetime = .keepAlways; add(attachment)
+            let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            screen.name = "Viz433 screen \(index)"; screen.lifetime = .keepAlways; add(screen)
+        }
+    }
+
+    func testRepeatedAdjacentReorder() throws {
+        continueAfterFailure = false
+        let (app, id) = try fixture(start: 1, seek: 5, imageFirst: true)
+        let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
+        XCTAssertTrue(timeline.waitForExistence(timeout: 20))
+        let clips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        func orderedIDs() -> [String] {
+            var result: [String] = []
+            for element in clips.allElementsBoundByIndex.sorted(by: { $0.frame.minX < $1.frame.minX }) where !result.contains(element.identifier) { result.append(element.identifier) }
+            return result
+        }
+        for iteration in 0..<10 {
+            let before = orderedIDs()
+            XCTAssertEqual(before.count, 3)
+            let source = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: -65, dy: -25))
+            source.press(forDuration: 1, thenDragTo: source.withOffset(CGVector(dx: 130, dy: 0)))
+            let after = orderedIDs()
+            print("VIZ433_REORDER iteration=\(iteration) before=\(before) after=\(after)")
+            if before.count == 3 { XCTAssertEqual(after, [before[1], before[0], before[2]]) }
+        }
+        let finalOrder = orderedIDs()
+        app.terminate(); app.launchArguments = ["-VizUIProject", id, "-VizUIScreen", "layers", "-VizUISeek", "5"]; app.launch()
+        XCTAssertTrue(timeline.waitForExistence(timeout: 20))
+        XCTAssertEqual(orderedIDs(), finalOrder)
+    }
+
     func testLongPressMovesLayer() throws {
         let (app, id) = try fixture(start: 1, seek: 0)
         let (timeline, layer) = controls(app)
@@ -63,8 +169,10 @@ final class EditorInteractionUITests: XCTestCase {
     func testRightEdgeAutoScroll() throws {
         let (app, id) = try fixture(start: 1, seek: 0)
         let (timeline, layer) = controls(app)
-        let start = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: timeline.frame.width / 2 + 80, dy: 20))
-        let edge = timeline.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0)).withOffset(CGVector(dx: -4, dy: 20))
+        let frame = timeline.frame
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: frame.midX + 80, dy: frame.minY + 20))
+        let edge = origin.withOffset(CGVector(dx: frame.maxX - 4, dy: frame.minY + 20))
         start.press(forDuration: 0.6, thenDragTo: edge, withVelocity: .slow, thenHoldForDuration: 3)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Synthetic right-edge drag"
@@ -654,10 +762,21 @@ final class EditorInteractionUITests: XCTestCase {
         let first = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "timeline.layer.", "Your text")).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 10)); let identifier = first.identifier; let before = times(first)
         first.tap()
-        let source = first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        source.press(forDuration: 0.6, thenDragTo: source.withOffset(CGVector(dx: 45, dy: 0)))
+        print("VIZ433_JOURNEY_DRAG layerFrame=\(first.frame) timelineFrame=\(timeline.frame) before=\(before)")
+        capture("Viz433 journey selected layer")
+        let offsetElement = app.descendants(matching: .any).matching(identifier: "timeline.debug.offset").firstMatch
+        let offset = Double(offsetElement.value as? String ?? "") ?? .nan
+        XCTAssertTrue(offset.isFinite); XCTAssertEqual(before.count, 2)
+        guard offset.isFinite, before.count == 2 else { return }
+        let left = timeline.frame.midX + CGFloat(before[0] * 60 - offset)
+        let right = timeline.frame.midX + CGFloat(before[1] * 60 - offset)
+        let visibleLeft = max(timeline.frame.minX, left)
+        let visibleRight = min(timeline.frame.maxX, right)
+        XCTAssertGreaterThan(visibleRight - visibleLeft, 24, "The selected segment must have a visible drag target")
+        let source = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: (visibleLeft + visibleRight) / 2, dy: first.frame.midY))
+        source.press(forDuration: 0.6, thenDragTo: source.withOffset(CGVector(dx: -45, dy: 0)))
         let after = times(first); XCTAssertEqual(after.count, 2)
-        if before.count == 2 && after.count == 2 { XCTAssertGreaterThan(after[0], before[0] + 0.3) }
+        if before.count == 2 && after.count == 2 { XCTAssertLessThan(after[0], before[0] - 0.3) }
         let moved = first.value as? String
         app.buttons["Undo"].tap(); app.buttons["Redo"].tap()
         app.terminate(); app.launchArguments = ["-VizUIProject", id, "-VizUIScreen", "layers"]; app.launch()

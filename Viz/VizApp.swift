@@ -42,13 +42,20 @@ struct VizApp: App {
                             .accessibilityIdentifier("fixture.status")
                     }
                 }
+                .overlay(alignment: .topTrailing) {
+                    if ProcessInfo.processInfo.arguments.contains("-VizStressPreset"), let project = uiFixture {
+                        Text("\(project.timelineItems.count),\(project.textLayers.count + project.stickerLayers.count + project.imageOverlays.count + project.audioLayers.count),\(Int(project.playbackDuration.rounded()))")
+                            .font(.system(size: 1)).accessibilityIdentifier("fixture.summary")
+                    }
+                }
                 .task {
                     let args = ProcessInfo.processInfo.arguments
                     if args.contains("-VizUIFixtureCreate") {
                         let start = args.firstIndex(of: "-VizFixtureStart").flatMap { index in
                             args.indices.contains(index + 1) ? Double(args[index + 1]) : nil
                         } ?? 1
-                        uiFixture = await SelfTest.createUIFixture(start: start, imageFirst: args.contains("-VizFixtureImage"), patterned: args.contains("-VizFixturePattern"))
+                        let stress = args.firstIndex(of: "-VizStressPreset").flatMap { index in args.indices.contains(index + 1) ? args[index + 1] : nil }
+                        uiFixture = await SelfTest.createUIFixture(start: start, imageFirst: args.contains("-VizFixtureImage"), patterned: args.contains("-VizFixturePattern"), stress: stress)
                         uiFixtureStatus = uiFixture?.id.uuidString ?? "fixture-failed"
                     } else if let index = args.firstIndex(of: "-VizUIFixtureDelete"), args.indices.contains(index + 1),
                               let project = ProjectStore.load().first(where: { $0.id.uuidString == args[index + 1] && $0.title == "Synthetic interaction fixture" }) {
