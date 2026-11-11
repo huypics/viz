@@ -291,7 +291,9 @@ struct EditorView: View {
             else if tool == .rotate, let item = activeMainItem {
                 let start = model.project.timelineItems.prefix { $0.id != item.id }.reduce(0.0) { $0 + $1.timelineDuration }
                 let sourceTime = model.project.mainTrack == nil ? model.playhead : item.sourceIn + min(max(0, model.playhead - start), max(0, item.timelineDuration - 0.05)) * item.speed
-                CropEditor(item: item, sourceURL: ProjectStore.mediaURL(for: model.project, item: item), sourceTime: sourceTime,
+                let previewTime = model.project.mainTrack == nil ? sourceTime : start + max(0, (sourceTime - item.sourceIn) / max(0.1, item.speed))
+                CropEditor(item: item, project: model.project, canvasAspect: model.sourceAspectRatio,
+                           sourceURL: ProjectStore.mediaURL(for: model.project, item: item), sourceTime: sourceTime, projectTime: previewTime,
                            cancel: { model.finishSheetDraft(apply: false); activeTool = nil },
                            apply: { crop, angle in
                                if item.crop == nil && crop == ClipCrop() && abs((angle - item.rotationDegrees).truncatingRemainder(dividingBy: 360)) < 0.0001 {

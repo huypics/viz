@@ -177,25 +177,9 @@ enum MainTrackError: LocalizedError {
             // source display transform maps the decoded pixels to our upright canvas.
             if !info.isProxy { frame = frame.transformed(by: info.transform.inverted()) }
             frame = frame.transformed(by: CGAffineTransform(translationX: -frame.extent.minX, y: -frame.extent.minY))
-            if let crop = items[index].crop {
-                frame = ClipCropRenderer.apply(frame, crop: crop, degrees: items[index].rotationDegrees)
-            }
-            let angle = items[index].crop == nil ? CGFloat(items[index].rotationDegrees * .pi / 180) : 0
-            if angle != 0 {
-                let center = CGPoint(x: frame.extent.midX, y: frame.extent.midY)
-                frame = frame.transformed(by: CGAffineTransform(translationX: -center.x, y: -center.y))
-                    .transformed(by: CGAffineTransform(rotationAngle: angle))
-                    .transformed(by: CGAffineTransform(translationX: center.x, y: center.y))
-            }
-            let factor = min(baseCanvas.width / max(1, frame.extent.width), baseCanvas.height / max(1, frame.extent.height))
-            let fitted = frame.transformed(by: CGAffineTransform(scaleX: factor, y: factor))
-                .transformed(by: CGAffineTransform(translationX: (baseCanvas.width - frame.extent.width * factor) / 2,
-                                                   y: (baseCanvas.height - frame.extent.height * factor) / 2))
-            let black = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: baseCanvas))
-            let graded = FilterEngine.apply(fitted, project: grades[index], before: before).composited(over: black)
-            let withImages = overlays?.draw(over: graded, at: time) ?? graded
-            let withStickers = stickers?.draw(over: withImages, at: time) ?? withImages
-            var output = texts?.draw(over: withStickers, at: time) ?? withStickers
+            var output = ClipFrameCompositor.render(frame, item: items[index], canvas: baseCanvas,
+                                                    grade: grades[index], before: before, time: time,
+                                                    images: overlays, stickers: stickers, texts: texts)
             if let outputShortSide {
                 let scale = CGFloat(outputShortSide) / min(baseCanvas.width, baseCanvas.height)
                 output = output.transformed(by: CGAffineTransform(scaleX: scale, y: scale))

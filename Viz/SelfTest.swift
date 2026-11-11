@@ -22,6 +22,9 @@ import CryptoKit
         if ProcessInfo.processInfo.arguments.contains("-VizCropRenderBenchmark") {
             await cropRenderBenchmark(); return
         }
+        if ProcessInfo.processInfo.arguments.contains("-VizCropStageBenchmark") {
+            await cropStageBenchmark(); return
+        }
         if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-VizTextTimingExportTest"),
            ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
             await textTimingExportTest(id: ProcessInfo.processInfo.arguments[index + 1]); return
@@ -252,16 +255,37 @@ import CryptoKit
             UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 160, height: 180))
             UIColor.blue.setFill(); context.fill(CGRect(x: 160, y: 0, width: 160, height: 180))
         }
-        guard let data = image.pngData() else { try? "FAIL fixture".write(to: report, atomically: true, encoding: .utf8); return }
+        guard let pixels = image.cgImage else { try? "FAIL fixture".write(to: report, atomically: true, encoding: .utf8); return }
         var crop = ClipCrop(); crop.aspect = .square
         var durations: [Double] = []
         for index in 0..<30 {
             let start = CFAbsoluteTimeGetCurrent()
-            guard await CropRenderActor.shared.render(source: data, crop: crop, angle: Double(index * 6 - 90)) != nil else { try? "FAIL render".write(to: report, atomically: true, encoding: .utf8); return }
+            guard await CropRenderActor.shared.render(source: pixels, crop: crop, angle: Double(index * 6 - 90)) != nil else { try? "FAIL render".write(to: report, atomically: true, encoding: .utf8); return }
             durations.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
         }
         let sorted = durations.sorted()
-        try? "PASS samples=30 source=320x180 serialCIAndPNG_ms p50=\(sorted[14]) p95=\(sorted[28]) max=\(sorted[29])".write(to: report, atomically: true, encoding: .utf8)
+        try? "PASS samples=30 source=320x180 serialCIAndCGImage_ms p50=\(sorted[14]) p95=\(sorted[28]) max=\(sorted[29])".write(to: report, atomically: true, encoding: .utf8)
+    }
+
+    private static func cropStageBenchmark() async {
+        let report = ProjectStore.root.appendingPathComponent("crop-stage-benchmark.txt")
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180), format: format).image { context in
+            UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 160, height: 180))
+            UIColor.blue.setFill(); context.fill(CGRect(x: 160, y: 0, width: 160, height: 180))
+        }
+        guard let data = image.pngData() else { return }
+        var crop = ClipCrop(); crop.aspect = .square
+        var runs: [[Double]] = []
+        for index in 0..<30 {
+            guard let timing = await CropRenderActor.shared.profile(source: data, crop: crop, angle: Double(index * 6 - 90)) else { return }
+            runs.append(timing)
+        }
+        let warm = (0..<4).map { stage -> String in
+            let samples = runs.dropFirst().map { $0[stage] }.sorted()
+            return String(format: "%.3f/%.3f", samples[14], samples[27])
+        }
+        try? "PASS stages=CIImageSetup,cropGraph,rasterize,PNGEncode cold_ms=\(runs[0]) warm_p50_p95_ms=\(warm) nWarm=29; decode may be deferred to rasterize".write(to: report, atomically: true, encoding: .utf8)
     }
 
     private static func cropMatrixTest() async {

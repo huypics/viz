@@ -7,19 +7,23 @@ import UIKit
 /// Draft-only crop editor. The player composition is not rebuilt during gestures.
 struct CropEditor: View {
     let item: MainTrackItem
+    let project: VideoProject
+    let canvasAspect: Double
     let sourceURL: URL
     let sourceTime: Double
+    let projectTime: Double
     let cancel: () -> Void
     let apply: (ClipCrop, Double) -> Void
     @State private var crop: ClipCrop
     @State private var angle: Double
-    @State private var source: Data?
+    @State private var source: CGImage?
     @State private var preview: UIImage?
     @State private var failed = false
 
-    init(item: MainTrackItem, sourceURL: URL, sourceTime: Double,
+    init(item: MainTrackItem, project: VideoProject, canvasAspect: Double, sourceURL: URL, sourceTime: Double, projectTime: Double,
          cancel: @escaping () -> Void, apply: @escaping (ClipCrop, Double) -> Void) {
-        self.item = item; self.sourceURL = sourceURL; self.sourceTime = sourceTime
+        self.item = item; self.project = project; self.canvasAspect = canvasAspect
+        self.sourceURL = sourceURL; self.sourceTime = sourceTime; self.projectTime = projectTime
         self.cancel = cancel; self.apply = apply
         _crop = State(initialValue: item.crop ?? ClipCrop())
         let remainder = item.rotationDegrees.truncatingRemainder(dividingBy: 360)
@@ -37,9 +41,15 @@ struct CropEditor: View {
                             let ratio = preview.size.width / max(1, preview.size.height)
                             let width = min(geometry.size.width, geometry.size.height * ratio)
                             let height = width / max(0.01, ratio)
+                            let cropRatio = CGFloat(crop.aspect == .custom ? crop.customRatio : (crop.aspect.ratio ?? source.map { Double($0.width) / Double(max(1, $0.height)) } ?? canvasAspect))
                             Image(uiImage: preview).resizable().scaledToFit()
                                 .frame(width: width, height: height)
-                                .overlay { CropGrid().stroke(.white.opacity(0.55), lineWidth: 0.7).allowsHitTesting(false) }
+                                .overlay {
+                                    let gridWidth = min(width, height * cropRatio)
+                                    let gridHeight = gridWidth / max(0.01, cropRatio)
+                                    CropGrid().stroke(.white.opacity(0.55), lineWidth: 0.7)
+                                        .frame(width: gridWidth, height: gridHeight).allowsHitTesting(false)
+                                }
                                 .clipShape(RoundedRectangle(cornerRadius: 5))
                                 .overlay { CropGestureSurface(crop: $crop) }
                                 .accessibilityIdentifier("crop.preview")
@@ -69,18 +79,20 @@ struct CropEditor: View {
                     Slider(value: $angle, in: -180...180).accessibilityIdentifier("crop.rotation")
                     Button("Reset") { crop = ClipCrop(); angle = 0 }.frame(minWidth: 52, minHeight: 44).accessibilityIdentifier("crop.reset")
                 }.padding(.horizontal, 16)
-                Text("Source preview; the project canvas stays the same size.").font(VizTypography.caption).foregroundStyle(VizColors.textSecondary)
+                Text("Frame preview; the project canvas stays the same size.").font(VizTypography.caption).foregroundStyle(VizColors.textSecondary)
             }
             .padding(.vertical, 8).background(VizColors.backgroundPrimary)
             .navigationTitle("Crop").navigationBarTitleDisplayMode(.inline)
             .toolbar { EditingSheetActions(cancel: cancel, apply: { apply(crop, angle) }, canApply: source != nil) }
             .task { source = await CropPreviewRenderer.load(url: sourceURL, kind: item.kind, time: sourceTime); failed = source == nil }
-            .task(id: PreviewKey(crop: crop, angle: angle, sourceHash: source?.hashValue)) {
+            .task(id: PreviewKey(crop: crop, angle: angle, hasSource: source != nil)) {
                 guard let source else { return }
                 let snapshot = crop, degrees = angle
-                let result = await CropRenderActor.shared.render(source: source, crop: snapshot, angle: degrees)
+                let result = await CropRenderActor.shared.renderComposited(source: source, crop: snapshot, angle: degrees,
+                                                                           item: item, project: project, time: projectTime,
+                                                                           canvasAspect: canvasAspect)
                 guard !Task.isCancelled, let result else { return }
-                preview = UIImage(data: result)
+                preview = UIImage(cgImage: result)
             }
         }.tint(VizColors.accent).preferredColorScheme(.dark)
     }
@@ -95,7 +107,7 @@ struct CropEditor: View {
         case .custom: String(localized: "Custom")
         }
     }
-    private struct PreviewKey: Hashable { let crop: ClipCrop; let angle: Double; let sourceHash: Int? }
+    private struct PreviewKey: Hashable { let crop: ClipCrop; let angle: Double; let hasSource: Bool }
 }
 
 private struct CropGrid: Shape {
@@ -144,8 +156,8 @@ private struct CropGestureSurface: UIViewRepresentable {
 }
 
 nonisolated private enum CropPreviewRenderer {
-    static func load(url: URL, kind: MainTrackItem.Kind, time: Double) async -> Data? {
-        let worker = Task.detached(priority: .userInitiated) { () async -> Data? in
+    static func load(url: URL, kind: MainTrackItem.Kind, time: Double) async -> CGImage? {
+        let worker = Task.detached(priority: .userInitiated) { () async -> CGImage? in
             let image: CGImage?
             if kind == .image {
                 guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
@@ -155,11 +167,8 @@ nonisolated private enum CropPreviewRenderer {
                 generator.maximumSize = CGSize(width: 640, height: 640)
                 image = try? await VideoFrameGenerator.image(generator, at: CMTime(seconds: max(0, time), preferredTimescale: 600))
             }
-            guard !Task.isCancelled, let image else { return nil }
-            let bytes = NSMutableData()
-            guard let dest = CGImageDestinationCreateWithData(bytes, "public.png" as CFString, 1, nil) else { return nil }
-            CGImageDestinationAddImage(dest, image, nil)
-            return CGImageDestinationFinalize(dest) ? bytes as Data : nil
+            guard !Task.isCancelled else { return nil }
+            return image
         }
         return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
     }
@@ -170,10 +179,56 @@ nonisolated private enum CropPreviewRenderer {
 actor CropRenderActor {
     static let shared = CropRenderActor()
     private let context = CIContext(options: [.cacheIntermediates: false])
-    func render(source: Data, crop: ClipCrop, angle: Double) -> Data? {
-        guard !Task.isCancelled, let input = CIImage(data: source) else { return nil }
+    private var cachedProject: VideoProject?
+    private var images: ImageOverlayRenderer?
+    private var stickers: StickerRenderer?
+    private var texts: TextRenderer?
+    func render(source: CGImage, crop: ClipCrop, angle: Double) -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        let input = CIImage(cgImage: source)
         let output = ClipCropRenderer.apply(input, crop: crop, degrees: angle)
         guard !Task.isCancelled else { return nil }
-        return context.pngRepresentation(of: output, format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        return context.createCGImage(output, from: output.extent)
     }
+    func renderComposited(source: CGImage, crop: ClipCrop, angle: Double,
+                          item: MainTrackItem, project: VideoProject, time: Double,
+                          canvasAspect: Double) -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        if cachedProject != project {
+            cachedProject = project
+            images = project.imageOverlays.isEmpty ? nil : ImageOverlayRenderer(project: project)
+            stickers = project.stickerLayers.isEmpty ? nil : StickerRenderer(project: project)
+            texts = project.textLayers.isEmpty ? nil : TextRenderer(layers: project.textLayers)
+        }
+        guard !Task.isCancelled else { return nil }
+        var draft = item; draft.crop = crop; draft.rotationDegrees = angle
+        var grade = project
+        grade.filter = item.filterOverride ?? project.filter
+        grade.intensity = item.intensityOverride ?? project.intensity
+        grade.adjustments = item.adjustmentsOverride ?? project.adjustments
+        let ratio = CGFloat(canvasAspect.isFinite ? min(10, max(0.1, canvasAspect)) : 1)
+        let canvas = ratio >= 1 ? CGSize(width: 960, height: 960 / ratio) : CGSize(width: 960 * ratio, height: 960)
+        let output = ClipFrameCompositor.render(CIImage(cgImage: source), item: draft, canvas: canvas,
+                                                grade: grade, before: false, time: time,
+                                                images: images, stickers: stickers, texts: texts)
+        guard !Task.isCancelled else { return nil }
+        return context.createCGImage(output, from: CGRect(origin: .zero, size: canvas))
+    }
+#if DEBUG
+    func profile(source: Data, crop: ClipCrop, angle: Double) -> [Double]? {
+        let start = CFAbsoluteTimeGetCurrent()
+        guard let input = CIImage(data: source) else { return nil }
+        let decoded = CFAbsoluteTimeGetCurrent()
+        let output = ClipCropRenderer.apply(input, crop: crop, degrees: angle)
+        let setup = CFAbsoluteTimeGetCurrent()
+        guard let pixels = context.createCGImage(output, from: output.extent) else { return nil }
+        let rendered = CFAbsoluteTimeGetCurrent()
+        let bytes = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(bytes, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, pixels, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        let encoded = CFAbsoluteTimeGetCurrent()
+        return [decoded - start, setup - decoded, rendered - setup, encoded - rendered].map { $0 * 1000 }
+    }
+#endif
 }

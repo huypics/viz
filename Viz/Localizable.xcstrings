@@ -1,6 +1,35 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Frame preview; the project canvas stays the same size." : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xem trước khung hình; khung dự án giữ nguyên kích thước."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フレームのプレビューです。プロジェクトの画面サイズは変わりません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프레임 미리보기입니다. 프로젝트 캔버스 크기는 유지됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面预览；项目画布尺寸保持不变。"
+          }
+        }
+      }
+    },
+
     "Crop" : {
       "localizations" : {
         "vi" : {
