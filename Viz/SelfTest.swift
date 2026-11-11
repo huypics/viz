@@ -406,6 +406,7 @@ import CryptoKit
             await model.export(size: 720, fps: 30)
             guard let output = model.exportURL else { throw NSError(domain: "CropMixed", code: 2, userInfo: [NSLocalizedDescriptionKey: model.errorMessage ?? "export failed"]) }
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: output))
+            generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
             var samples: [[UInt8]] = []
             for time in [0.5, 2.5] {
                 let frame = try await VideoFrameGenerator.image(generator, at: CMTime(seconds: time, preferredTimescale: 600))
@@ -414,8 +415,23 @@ import CryptoKit
                 context.draw(center, in: CGRect(x: 0, y: 0, width: 1, height: 1))
                 let bytes = context.data!.assumingMemoryBound(to: UInt8.self); samples.append([bytes[0], bytes[1], bytes[2]])
             }
-            let pass = samples.count == 2 && Int(samples[0][0]) > Int(samples[0][2]) + 80 && Int(samples[1][2]) > Int(samples[1][0]) + 80
-            try "\(pass ? "PASS" : "FAIL") mixed video/image independentCrop=true centers=\(samples)".write(to: report, atomically: true, encoding: .utf8)
+            var dimensions: [String] = []
+            var geometryPass = true
+            for time in [2.0, 2.5] {
+                let frame = try await VideoFrameGenerator.image(generator, at: CMTime(seconds: time, preferredTimescale: 600))
+                var pixels = [UInt8](repeating: 0, count: 72 * 128 * 4)
+                guard let bitmap = CGContext(data: &pixels, width: 72, height: 128, bitsPerComponent: 8, bytesPerRow: 72 * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw CocoaError(.fileReadCorruptFile) }
+                bitmap.interpolationQuality = .none; bitmap.draw(frame, in: CGRect(x: 0, y: 0, width: 72, height: 128))
+                var minX = 72, minY = 128, maxX = -1, maxY = -1
+                for y in 0..<128 { for x in 0..<72 { let i = (y * 72 + x) * 4
+                    if max(pixels[i], pixels[i + 1], pixels[i + 2]) > 50 { minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y) }
+                } }
+                let width = maxX - minX + 1, height = maxY - minY + 1
+                dimensions.append("\(time)s=\(width)x\(height)@\(minX),\(minY)")
+                geometryPass = geometryPass && abs(width - height) <= 2 && width >= 70
+            }
+            let pass = samples.count == 2 && Int(samples[0][0]) > Int(samples[0][2]) + 80 && Int(samples[1][2]) > Int(samples[1][0]) + 80 && geometryPass
+            try "\(pass ? "PASS" : "FAIL") mixed video/image square bounds=\(dimensions) centers=\(samples)".write(to: report, atomically: true, encoding: .utf8)
         } catch { try? "FAIL \(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8) }
     }
 

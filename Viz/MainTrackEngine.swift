@@ -167,7 +167,7 @@ enum MainTrackError: LocalizedError {
         }
         let handler: @Sendable (AVAsynchronousCIImageFilteringRequest) -> Void = { request in
             let time = request.compositionTime.seconds
-            guard let index = segments.firstIndex(where: { time < $0.end + 0.0001 }) else {
+            guard let index = segments.firstIndex(where: { CMTimeCompare(request.compositionTime, CMTime(seconds: $0.end, preferredTimescale: 600)) < 0 }) else {
                 request.finish(with: NSError(domain: AVFoundationErrorDomain, code: -1)); return
             }
             let info = segments[index]
