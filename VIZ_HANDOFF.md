@@ -43,3 +43,7 @@ A standalone XCUITest harness and DEBUG synthetic 15-second fixture are availabl
 ## Viz 4.1.2 timeline work
 
 See `QA/VIZ_412_ACCEPTANCE.md`: offset layer hit shapes, actual scroll geometry, selection/trim precedence, and short-layer hit regions were revised. Independent XCUITest fixtures and cleanup are in `tests/UIHarness`. Real edge/text/export checks now run; cancellation, non-text exported timing, visible latency and physical-device validation remain open.
+
+## Viz 4.2 crop work
+
+`ClipCropRenderer`, `CropEditor`, and optional per-clip/legacy crop state are implemented. Synthetic crop exports and partial UI interaction checks are documented in `QA/VIZ_42_CROP_ROTATE.md` and `QA/VIZ_42_EXPORT_PARITY.md`. Custom aspect currently uses a slider rather than freeform handles; the crop preview is a sampled ungraded source frame. Mirrored media, two-finger pan, full preview/export parity, non-text layer export timing and crop responsiveness remain release blockers.

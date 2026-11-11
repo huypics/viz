@@ -55,9 +55,21 @@ enum MainTrackError: LocalizedError {
             guard FileManager.default.fileExists(atPath: url.path) else { throw MainTrackError.missingMedia(item.filename) }
             let asset: AVURLAsset
             if item.kind == .image {
-                if index == 0 { canvas = try imageSize(url: url) }
-                let proxy = ProjectStore.audioURL(for: project, filename: "still-\(item.id.uuidString).mov")
-                try await ensureStillProxy(imageURL: url, destination: proxy, canvas: canvas)
+                let originalSize: CGSize?
+                if index == 0 || item.crop != nil {
+                    originalSize = try await Task.detached(priority: .utility) { try imageSize(url: url) }.value
+                } else { originalSize = nil }
+                if index == 0, let originalSize { canvas = originalSize }
+                var proxySize = canvas
+                if let originalSize, item.crop != nil {
+                    // Keep the image's own aspect before cropping, rather than cropping
+                    // a proxy already letterboxed into another clip's project canvas.
+                    let scale = min(1, 4096 / max(originalSize.width, originalSize.height))
+                    proxySize = evenSize(CGSize(width: originalSize.width * scale, height: originalSize.height * scale))
+                }
+                let prefix = item.crop == nil ? "still" : "still-crop"
+                let proxy = ProjectStore.audioURL(for: project, filename: "\(prefix)-\(item.id.uuidString).mov")
+                try await ensureStillProxy(imageURL: url, destination: proxy, canvas: proxySize)
                 asset = AVURLAsset(url: proxy)
             } else { asset = AVURLAsset(url: url) }
             guard let sourceTrack = try await asset.loadTracks(withMediaType: .video).first else { throw MainTrackError.invalidMedia(item.filename) }
@@ -165,7 +177,10 @@ enum MainTrackError: LocalizedError {
             // source display transform maps the decoded pixels to our upright canvas.
             if !info.isProxy { frame = frame.transformed(by: info.transform.inverted()) }
             frame = frame.transformed(by: CGAffineTransform(translationX: -frame.extent.minX, y: -frame.extent.minY))
-            let angle = CGFloat(items[index].rotationDegrees * .pi / 180)
+            if let crop = items[index].crop {
+                frame = ClipCropRenderer.apply(frame, crop: crop, degrees: items[index].rotationDegrees)
+            }
+            let angle = items[index].crop == nil ? CGFloat(items[index].rotationDegrees * .pi / 180) : 0
             if angle != 0 {
                 let center = CGPoint(x: frame.extent.midX, y: frame.extent.midY)
                 frame = frame.transformed(by: CGAffineTransform(translationX: -center.x, y: -center.y))
@@ -204,11 +219,11 @@ enum MainTrackError: LocalizedError {
                               videoComposition: videoComposition, canvasSize: canvas)
     }
 
-    private static func evenSize(_ size: CGSize) -> CGSize {
+    nonisolated private static func evenSize(_ size: CGSize) -> CGSize {
         CGSize(width: CGFloat(max(2, Int(size.width / 2) * 2)), height: CGFloat(max(2, Int(size.height / 2) * 2)))
     }
 
-    private static func imageSize(url: URL) throws -> CGSize {
+    nonisolated private static func imageSize(url: URL) throws -> CGSize {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,

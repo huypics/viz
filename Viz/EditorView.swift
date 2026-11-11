@@ -113,7 +113,7 @@ struct EditorView: View {
             if ["text", "fonts", "textAnimation", "textStyle", "textTiming"].contains(screen) { _activeTool = State(initialValue: .text) }
             if screen == "music" || screen == "sound" { _activeTool = State(initialValue: .sound) }
             if screen == "speed" { _activeTool = State(initialValue: .speed) }
-            if screen == "rotate" { _activeTool = State(initialValue: .rotate) }
+            if screen == "rotate" || screen == "crop" { _activeTool = State(initialValue: .rotate) }
             if screen == "export" { _showExport = State(initialValue: true) }
         }
         #endif
@@ -288,6 +288,28 @@ struct EditorView: View {
             else if tool == .overlay { OverlayBrowser(model: model).presentationDetents([.medium, .large]) }
             else if tool == .text { TextBrowser(model: model, selectedID: selectedTextID).presentationDetents([.medium, .large]) }
             else if tool == .sound { AudioBrowser(model: model, clipID: selectedMainItemID ?? model.mainItem(at: model.playhead)?.id).presentationDetents([.medium, .large]) }
+            else if tool == .rotate, let item = activeMainItem {
+                let start = model.project.timelineItems.prefix { $0.id != item.id }.reduce(0.0) { $0 + $1.timelineDuration }
+                let sourceTime = model.project.mainTrack == nil ? model.playhead : item.sourceIn + min(max(0, model.playhead - start), max(0, item.timelineDuration - 0.05)) * item.speed
+                CropEditor(item: item, sourceURL: ProjectStore.mediaURL(for: model.project, item: item), sourceTime: sourceTime,
+                           cancel: { model.finishSheetDraft(apply: false); activeTool = nil },
+                           apply: { crop, angle in
+                               if item.crop == nil && crop == ClipCrop() && abs((angle - item.rotationDegrees).truncatingRemainder(dividingBy: 360)) < 0.0001 {
+                                   model.finishSheetDraft(apply: false); activeTool = nil; return
+                               }
+                               model.change { project in
+                                   if project.mainTrack == nil {
+                                       project.crop = crop; project.rotationQuarterTurns = 0; project.rotationDegrees = angle
+                                   } else if let index = project.mainTrack?.firstIndex(where: { $0.id == item.id }) {
+                                       project.mainTrack?[index].crop = crop
+                                       project.mainTrack?[index].rotationDegrees = angle
+                                   }
+                               }
+                               model.finishSheetDraft(apply: true); activeTool = nil
+                           })
+                    .onAppear { model.beginSheetDraft() }
+                    .presentationDetents([.large])
+            }
             else {
                 NavigationStack {
                     Group {
@@ -747,13 +769,13 @@ struct EditorView: View {
                     toolButton("Filters", icon: .filter, tool: .filters)
                     toolButton("Adjust", icon: .adjust, tool: .adjust)
                     toolButton("Speed", icon: .speed, tool: .speed, disabled: selected.kind != .video)
-                    toolButton("Rotate", icon: .rotate, tool: .rotate)
+                    toolButton("Crop", icon: .rotate, tool: .rotate)
                     toolButton("Volume", icon: .volume, tool: .sound, disabled: selected.kind != .video)
                 } else {
                     toolButton("Filters", icon: .filter, tool: .filters)
                     toolButton("Adjust", icon: .adjust, tool: .adjust)
                     toolButton("Speed", icon: .speed, tool: .speed)
-                    toolButton("Rotate", icon: .rotate, tool: .rotate)
+                    toolButton("Crop", icon: .rotate, tool: .rotate)
                 }
             }.padding(.horizontal, VizSpacing.s12)
         }

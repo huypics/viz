@@ -1,9 +1,9 @@
 import XCTest
 
 final class EditorInteractionUITests: XCTestCase {
-    private func fixture(start: Double, seek: Double) throws -> (XCUIApplication, String) {
+    private func fixture(start: Double, seek: Double, screen: String = "layers", imageFirst: Bool = false) throws -> (XCUIApplication, String) {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor")
-        app.launchArguments = ["-VizGestureTrace", "-VizUIFixtureCreate", "-VizFixtureStart", "\(start)", "-VizUISeek", "\(seek)", "-VizUIScreen", "layers"]
+        app.launchArguments = ["-VizGestureTrace", "-VizUIFixtureCreate"] + (imageFirst ? ["-VizFixtureImage"] : []) + ["-VizFixtureStart", "\(start)", "-VizUISeek", "\(seek)", "-VizUIScreen", screen]
         app.launch()
         let status = app.staticTexts["fixture.status"]
         XCTAssertTrue(status.waitForExistence(timeout: 35), "Synthetic fixture creation did not finish")
@@ -223,6 +223,70 @@ final class EditorInteractionUITests: XCTestCase {
         print("VIZ_TRIM_RESULT \(actual)")
         XCTAssertEqual(actual.count, 2)
         if actual.count == 2 { XCTAssertGreaterThan(actual[0], 1.1); XCTAssertLessThan(actual[1], 2.9); XCTAssertGreaterThan(actual[1], actual[0]) }
+    }
+
+    func testCropDraftAndPinch() throws {
+        let (app, id) = try fixture(start: 1, seek: 1, screen: "crop")
+        let square = app.buttons["crop.ratio.square"]
+        XCTAssertTrue(square.waitForExistence(timeout: 25))
+        square.tap()
+        XCTAssertEqual(square.value as? String, "Selected")
+        let slider = app.sliders["crop.rotation"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 10))
+        slider.adjust(toNormalizedSliderPosition: 0.625)
+        let preview = app.descendants(matching: .any).matching(identifier: "crop.preview").firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 20))
+        let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = "Crop preview"; attachment.lifetime = .keepAlways; add(attachment)
+        preview.pinch(withScale: 1.5, velocity: 1)
+        print("VIZ_CROP_PINCH \(preview.value ?? "none")")
+        let pinchValue = preview.value as? String ?? ""
+        let zoom = pinchValue.split(separator: " ").dropFirst().first.flatMap { Double($0) } ?? 0
+        XCTAssertGreaterThan(zoom, 1.1)
+        app.buttons["Cancel"].tap()
+        app.terminate(); app.launchArguments = ["-VizUIProject", id, "-VizUIScreen", "crop"]; app.launch()
+        let original = app.buttons["crop.ratio.original"]
+        XCTAssertTrue(original.waitForExistence(timeout: 20)); XCTAssertEqual(original.value as? String, "Selected")
+        let again = app.buttons["crop.ratio.square"]; again.tap()
+        let secondPreview = app.descendants(matching: .any).matching(identifier: "crop.preview").firstMatch
+        XCTAssertTrue(secondPreview.waitForExistence(timeout: 20))
+        secondPreview.pinch(withScale: 1.5, velocity: 1)
+        app.sliders["crop.rotation"].adjust(toNormalizedSliderPosition: 0.625)
+        app.buttons["Apply"].tap()
+        app.buttons["Undo"].tap()
+        app.buttons["Redo"].tap()
+        app.terminate(); app.launch()
+        let persisted = app.buttons["crop.ratio.square"]
+        XCTAssertTrue(persisted.waitForExistence(timeout: 20)); XCTAssertEqual(persisted.value as? String, "Selected")
+        let restoredPreview = app.descendants(matching: .any).matching(identifier: "crop.preview").firstMatch
+        XCTAssertTrue(restoredPreview.waitForExistence(timeout: 20))
+        let restored = (restoredPreview.value as? String ?? "").split(separator: " ")
+        let restoredZoom = restored.count > 1 ? Double(restored[1]) ?? 0 : 0
+        let restoredAngle = restored.count > 7 ? Double(restored[7]) ?? 0 : 0
+        print("VIZ_CROP_REOPEN zoom=\(restoredZoom) angle=\(restoredAngle)")
+        XCTAssertGreaterThan(restoredZoom, 1.1); XCTAssertGreaterThan(abs(restoredAngle), 30)
+    }
+
+    func testCropRatiosAndReset() throws {
+        let (app, _) = try fixture(start: 1, seek: 1, screen: "crop")
+        for ratio in ["landscape", "portrait", "square", "twoThree", "threeTwo", "custom"] {
+            let button = app.buttons["crop.ratio.\(ratio)"]
+            XCTAssertTrue(button.waitForExistence(timeout: 20)); button.tap()
+            XCTAssertEqual(button.value as? String, "Selected")
+        }
+        app.buttons["crop.reset"].tap()
+        XCTAssertEqual(app.buttons["crop.ratio.original"].value as? String, "Selected")
+    }
+
+    func testImageCropApplyReopen() throws {
+        let (app, id) = try fixture(start: 1, seek: 1, screen: "crop", imageFirst: true)
+        let square = app.buttons["crop.ratio.square"]
+        XCTAssertTrue(square.waitForExistence(timeout: 25)); square.tap()
+        let preview = app.descendants(matching: .any).matching(identifier: "crop.preview").firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 20))
+        app.buttons["Apply"].tap()
+        app.terminate(); app.launchArguments = ["-VizUIProject", id, "-VizUIScreen", "crop"]; app.launch()
+        let restored = app.buttons["crop.ratio.square"]
+        XCTAssertTrue(restored.waitForExistence(timeout: 20)); XCTAssertEqual(restored.value as? String, "Selected")
     }
 
 }

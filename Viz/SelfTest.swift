@@ -7,6 +7,21 @@ import CryptoKit
 
 @MainActor enum SelfTest {
     static func run() async {
+        if ProcessInfo.processInfo.arguments.contains("-VizCropExportTest") {
+            await cropExportTest(); return
+        }
+        if ProcessInfo.processInfo.arguments.contains("-VizCropMatrixTest") {
+            await cropMatrixTest(); return
+        }
+        if ProcessInfo.processInfo.arguments.contains("-VizCropVideoTest") {
+            await cropVideoTest(); return
+        }
+        if ProcessInfo.processInfo.arguments.contains("-VizCropMixedTest") {
+            await cropMixedTest(); return
+        }
+        if ProcessInfo.processInfo.arguments.contains("-VizCropRenderBenchmark") {
+            await cropRenderBenchmark(); return
+        }
         if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-VizTextTimingExportTest"),
            ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
             await textTimingExportTest(id: ProcessInfo.processInfo.arguments[index + 1]); return
@@ -192,7 +207,195 @@ import CryptoKit
         try? "\(ok ? "PASS" : "FAIL") requests=120 target=\(target) actual=\(actual) submission=\(queued)s convergence=\(elapsed)s".write(to: report, atomically: true, encoding: .utf8)
     }
 
-    static func createUIFixture(start: Double = 1) async -> VideoProject? {
+    private static func cropExportTest() async {
+        let report = ProjectStore.root.appendingPathComponent("crop-export-test.txt")
+        let input = FileManager.default.temporaryDirectory.appendingPathComponent("viz-crop-\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: input) }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180)).image { context in
+                UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 160, height: 180))
+                UIColor.blue.setFill(); context.fill(CGRect(x: 160, y: 0, width: 160, height: 180))
+            }
+            guard let data = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
+            try data.write(to: input)
+            let project = try await ProjectStore.importImage(input)
+            defer { try? ProjectStore.delete(project) }
+            let model = EditorModel(project: project)
+            var crop = ClipCrop(); crop.aspect = .square; crop.offsetX = 1
+            model.change { $0.mainTrack?[0].crop = crop }
+            guard ProjectStore.load().first(where: { $0.id == project.id })?.mainTrack?.first?.crop == crop else { throw CocoaError(.fileReadCorruptFile) }
+            model.undo(); guard model.project.mainTrack?.first?.crop == nil else { throw CocoaError(.fileReadCorruptFile) }
+            model.redo(); guard model.project.mainTrack?.first?.crop == crop else { throw CocoaError(.fileReadCorruptFile) }
+            await model.export(size: 720, fps: 30)
+            guard let output = model.exportURL else { throw NSError(domain: "VizCropExport", code: 1, userInfo: [NSLocalizedDescriptionKey: model.errorMessage ?? "export failed"]) }
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: output))
+            let frame = try await VideoFrameGenerator.image(generator, at: CMTime(seconds: 0.5, preferredTimescale: 600))
+            func pixel(_ x: Int, _ y: Int) throws -> [UInt8] {
+                guard let image = frame.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)),
+                      let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw CocoaError(.fileReadCorruptFile) }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+                return [bytes[0], bytes[1], bytes[2]]
+            }
+            let center = try pixel(frame.width / 2, frame.height / 2)
+            let edge = try pixel(frame.width / 16, frame.height / 2)
+            let pass = Int(center[2]) > Int(center[0]) + 80 && edge.allSatisfy { $0 < 35 }
+            try "\(pass ? "PASS" : "FAIL") crop=square-right dimensions=\(frame.width)x\(frame.height) center=\(center) edge=\(edge) persistence=true undoRedo=true".write(to: report, atomically: true, encoding: .utf8)
+        } catch { try? "FAIL \(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8) }
+    }
+
+    private static func cropRenderBenchmark() async {
+        let report = ProjectStore.root.appendingPathComponent("crop-render-benchmark.txt")
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180), format: {
+            let format = UIGraphicsImageRendererFormat(); format.scale = 1; return format
+        }()).image { context in
+            UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 160, height: 180))
+            UIColor.blue.setFill(); context.fill(CGRect(x: 160, y: 0, width: 160, height: 180))
+        }
+        guard let data = image.pngData() else { try? "FAIL fixture".write(to: report, atomically: true, encoding: .utf8); return }
+        var crop = ClipCrop(); crop.aspect = .square
+        var durations: [Double] = []
+        for index in 0..<30 {
+            let start = CFAbsoluteTimeGetCurrent()
+            guard await CropRenderActor.shared.render(source: data, crop: crop, angle: Double(index * 6 - 90)) != nil else { try? "FAIL render".write(to: report, atomically: true, encoding: .utf8); return }
+            durations.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
+        }
+        let sorted = durations.sorted()
+        try? "PASS samples=30 source=320x180 serialCIAndPNG_ms p50=\(sorted[14]) p95=\(sorted[28]) max=\(sorted[29])".write(to: report, atomically: true, encoding: .utf8)
+    }
+
+    private static func cropMatrixTest() async {
+        let report = ProjectStore.root.appendingPathComponent("crop-matrix-test.txt")
+        let input = FileManager.default.temporaryDirectory.appendingPathComponent("viz-crop-matrix-\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: input) }
+        do {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180)).image { context in
+                UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 160, height: 90))
+                UIColor.green.setFill(); context.fill(CGRect(x: 160, y: 0, width: 160, height: 90))
+                UIColor.blue.setFill(); context.fill(CGRect(x: 0, y: 90, width: 160, height: 90))
+                UIColor.yellow.setFill(); context.fill(CGRect(x: 160, y: 90, width: 160, height: 90))
+                UIColor.white.setFill(); context.fill(CGRect(x: 150, y: 80, width: 20, height: 20))
+            }
+            guard let data = image.pngData(), let source = CIImage(data: data) else { throw CocoaError(.fileWriteUnknown) }
+            try data.write(to: input)
+            let project = try await ProjectStore.importImage(input)
+            defer { try? ProjectStore.delete(project) }
+            let model = EditorModel(project: project)
+            let context = CIContext(options: [.cacheIntermediates: false])
+            func sample(_ image: CGImage) throws -> [UInt8] {
+                var pixels = [UInt8](repeating: 0, count: 64 * 36 * 4)
+                guard let c = CGContext(data: &pixels, width: 64, height: 36, bitsPerComponent: 8, bytesPerRow: 64 * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw CocoaError(.fileReadCorruptFile) }
+                c.interpolationQuality = .none; c.draw(image, in: CGRect(x: 0, y: 0, width: 64, height: 36))
+                return pixels
+            }
+            let cases: [(ClipCrop.Aspect, Double)] = ClipCrop.Aspect.allCases.map { ($0, 0) } + [.square, .square, .square, .square].enumerated().map { ($0.element, [45.0, -45, 90, 180][$0.offset]) }
+            var results: [String] = []
+            for (aspect, angle) in cases {
+                var crop = ClipCrop(); crop.aspect = aspect; crop.customRatio = 1.2; crop.zoom = 1.3; crop.offsetX = 0.5
+                model.change { $0.mainTrack?[0].crop = crop; $0.mainTrack?[0].rotationDegrees = angle }
+                await model.export(size: 720, fps: 30)
+                guard let url = model.exportURL else { throw NSError(domain: "CropMatrix", code: 1, userInfo: [NSLocalizedDescriptionKey: model.errorMessage ?? "export failed"]) }
+                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+                let actual = try sample(await VideoFrameGenerator.image(generator, at: CMTime(seconds: 0.5, preferredTimescale: 600)))
+                let clipped = ClipCropRenderer.apply(source, crop: crop, degrees: angle)
+                let bounds = source.extent
+                let factor = min(bounds.width / clipped.extent.width, bounds.height / clipped.extent.height)
+                let fitted = clipped.transformed(by: CGAffineTransform(scaleX: factor, y: factor))
+                    .transformed(by: CGAffineTransform(translationX: (bounds.width - clipped.extent.width * factor) / 2,
+                                                       y: (bounds.height - clipped.extent.height * factor) / 2))
+                    .composited(over: CIImage(color: .black).cropped(to: bounds))
+                guard let reference = context.createCGImage(fitted, from: bounds) else { throw CocoaError(.fileReadCorruptFile) }
+                let expected = try sample(reference)
+                let difference = zip(actual, expected).reduce(0.0) { $0 + Double(abs(Int($1.0) - Int($1.1))) } / Double(actual.count)
+                results.append("\(aspect.rawValue)@\(angle)=\(String(format: "%.3f", difference))")
+                guard difference < 12 else { throw NSError(domain: "CropMatrix", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(results.joined(separator: ", "))"]) }
+            }
+            try "PASS image ratios+angles meanChannelError<12/255 \(results.joined(separator: ", "))".write(to: report, atomically: true, encoding: .utf8)
+        } catch { try? "FAIL \(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8) }
+    }
+
+    private static func cropVideoTest() async {
+        let report = ProjectStore.root.appendingPathComponent("crop-video-test.txt")
+        let input = FileManager.default.temporaryDirectory.appendingPathComponent("viz-crop-video-\(UUID()).mov")
+        defer { try? FileManager.default.removeItem(at: input) }
+        do {
+            try await makeTwoColorVideo(at: input)
+            var project = try await ProjectStore.importVideo(input, duration: 2)
+            defer { try? ProjectStore.delete(project) }
+            project.mainTrack = [MainTrackItem(kind: .video, filename: project.mediaFilename, sourceOut: 2, sourceDuration: 2)]
+            try ProjectStore.save(project)
+            let model = EditorModel(project: project)
+            var crop = ClipCrop(); crop.aspect = .square
+            model.change { $0.mainTrack?[0].crop = crop; $0.mainTrack?[0].rotationDegrees = 45 }
+            await model.export(size: 720, fps: 30)
+            guard let output = model.exportURL else { throw NSError(domain: "CropVideo", code: 1, userInfo: [NSLocalizedDescriptionKey: model.errorMessage ?? "export failed"]) }
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: output))
+            var centers: [[UInt8]] = []
+            var size = CGSize.zero
+            for time in [0.5, 1.5] {
+                let frame = try await VideoFrameGenerator.image(generator, at: CMTime(seconds: time, preferredTimescale: 600))
+                size = CGSize(width: frame.width, height: frame.height)
+                guard let center = frame.cropping(to: CGRect(x: frame.width / 2, y: frame.height / 2, width: 1, height: 1)),
+                      let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw CocoaError(.fileReadCorruptFile) }
+                context.draw(center, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                let bytes = context.data!.assumingMemoryBound(to: UInt8.self); centers.append([bytes[0], bytes[1], bytes[2]])
+            }
+            var legacy = project; legacy.mainTrack = nil; legacy.crop = crop; legacy.rotationDegrees = 45
+            try ProjectStore.save(legacy)
+            let oldModel = EditorModel(project: legacy)
+            await oldModel.export(size: 720, fps: 30)
+            guard let legacyOutput = oldModel.exportURL else { throw NSError(domain: "CropVideo", code: 2, userInfo: [NSLocalizedDescriptionKey: oldModel.errorMessage ?? "legacy export failed"]) }
+            let legacyFrame = try await VideoFrameGenerator.image(AVAssetImageGenerator(asset: AVURLAsset(url: legacyOutput)), at: CMTime(seconds: 0.5, preferredTimescale: 600))
+            guard let center = legacyFrame.cropping(to: CGRect(x: legacyFrame.width / 2, y: legacyFrame.height / 2, width: 1, height: 1)),
+                  let legacyContext = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw CocoaError(.fileReadCorruptFile) }
+            legacyContext.draw(center, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let legacyBytes = legacyContext.data!.assumingMemoryBound(to: UInt8.self)
+            let legacyColor = [legacyBytes[0], legacyBytes[1], legacyBytes[2]]
+            let pass = centers.count == 2 && Int(centers[0][0]) > Int(centers[0][2]) + 80 && Int(centers[1][2]) > Int(centers[1][0]) + 80 && Int(legacyColor[0]) > Int(legacyColor[2]) + 80
+            try "\(pass ? "PASS" : "FAIL") video square +45 dimensions=\(size) centers=\(centers) legacyCenter=\(legacyColor)".write(to: report, atomically: true, encoding: .utf8)
+        } catch { try? "FAIL \(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8) }
+    }
+
+    private static func cropMixedTest() async {
+        let report = ProjectStore.root.appendingPathComponent("crop-mixed-test.txt")
+        let video = FileManager.default.temporaryDirectory.appendingPathComponent("viz-mixed-\(UUID()).mov")
+        let imageURL = FileManager.default.temporaryDirectory.appendingPathComponent("viz-mixed-\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: video); try? FileManager.default.removeItem(at: imageURL) }
+        do {
+            try await makeTwoColorVideo(at: video)
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180)).image { context in
+                UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 160, height: 180))
+                UIColor.blue.setFill(); context.fill(CGRect(x: 160, y: 0, width: 160, height: 180))
+            }
+            guard let data = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
+            try data.write(to: imageURL)
+            let project = try await ProjectStore.importVideo(video, duration: 2)
+            defer { try? ProjectStore.delete(project) }
+            let model = EditorModel(project: project)
+            await model.appendMedia([imageURL])
+            guard model.project.mainTrack?.count == 2 else { throw NSError(domain: "CropMixed", code: 1, userInfo: [NSLocalizedDescriptionKey: model.errorMessage ?? "append failed"]) }
+            var crop = ClipCrop(); crop.aspect = .square; crop.offsetX = 1
+            model.change { $0.mainTrack?[1].crop = crop }
+            guard model.project.mainTrack?[0].crop == nil else { throw CocoaError(.fileReadCorruptFile) }
+            model.undo(); guard model.project.mainTrack?[1].crop == nil else { throw CocoaError(.fileReadCorruptFile) }
+            model.redo(); guard model.project.mainTrack?[1].crop == crop, model.project.mainTrack?[0].crop == nil else { throw CocoaError(.fileReadCorruptFile) }
+            await model.export(size: 720, fps: 30)
+            guard let output = model.exportURL else { throw NSError(domain: "CropMixed", code: 2, userInfo: [NSLocalizedDescriptionKey: model.errorMessage ?? "export failed"]) }
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: output))
+            var samples: [[UInt8]] = []
+            for time in [0.5, 2.5] {
+                let frame = try await VideoFrameGenerator.image(generator, at: CMTime(seconds: time, preferredTimescale: 600))
+                guard let center = frame.cropping(to: CGRect(x: frame.width / 2, y: frame.height / 2, width: 1, height: 1)),
+                      let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw CocoaError(.fileReadCorruptFile) }
+                context.draw(center, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                let bytes = context.data!.assumingMemoryBound(to: UInt8.self); samples.append([bytes[0], bytes[1], bytes[2]])
+            }
+            let pass = samples.count == 2 && Int(samples[0][0]) > Int(samples[0][2]) + 80 && Int(samples[1][2]) > Int(samples[1][0]) + 80
+            try "\(pass ? "PASS" : "FAIL") mixed video/image independentCrop=true centers=\(samples)".write(to: report, atomically: true, encoding: .utf8)
+        } catch { try? "FAIL \(error.localizedDescription)".write(to: report, atomically: true, encoding: .utf8) }
+    }
+
+    static func createUIFixture(start: Double = 1, imageFirst: Bool = false) async -> VideoProject? {
         let report = ProjectStore.root.appendingPathComponent("ui-fixture-test.txt")
         let input = FileManager.default.temporaryDirectory.appendingPathComponent("viz-ui-\(UUID()).mov")
         defer { try? FileManager.default.removeItem(at: input) }
@@ -201,6 +404,15 @@ import CryptoKit
             var project = try await ProjectStore.importVideo(input, duration: 2)
             project.title = "Synthetic interaction fixture"
             project.mainTrack = (0..<3).map { _ in MainTrackItem(kind: .video, filename: project.mediaFilename, sourceOut: 2, sourceDuration: 2, speed: 0.4) }
+            if imageFirst {
+                let image = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180)).image { context in
+                    UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 160, height: 180))
+                    UIColor.blue.setFill(); context.fill(CGRect(x: 160, y: 0, width: 160, height: 180))
+                }
+                guard let data = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
+                try data.write(to: ProjectStore.audioURL(for: project, filename: "fixture-image.png"))
+                project.mainTrack?[0] = MainTrackItem(kind: .image, filename: "fixture-image.png", sourceOut: 5)
+            }
             let initial = min(13, max(0, start))
             var text = TextLayer(start: initial, end: initial + 2); text.text = "Fixture text"
             project.textLayers = [text]

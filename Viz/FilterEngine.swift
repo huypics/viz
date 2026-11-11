@@ -97,7 +97,15 @@ nonisolated enum FilterEngine {
             let quarter = (degrees / 90).rounded()
             let exactQuarter = abs(degrees / 90 - quarter) < 0.0001
             let canvas: CIImage
-            if abs(degrees.truncatingRemainder(dividingBy: 360)) < 0.0001 { canvas = image }
+            if let crop = project.crop {
+                let clipped = ClipCropRenderer.apply(image, crop: crop, degrees: degrees)
+                let factor = min(image.extent.width / max(1, clipped.extent.width), image.extent.height / max(1, clipped.extent.height))
+                let fitted = clipped.transformed(by: CGAffineTransform(scaleX: factor, y: factor))
+                    .transformed(by: CGAffineTransform(translationX: image.extent.minX + (image.extent.width - clipped.extent.width * factor) / 2,
+                                                       y: image.extent.minY + (image.extent.height - clipped.extent.height * factor) / 2))
+                canvas = fitted.composited(over: CIImage(color: .black).cropped(to: image.extent)).cropped(to: image.extent)
+            }
+            else if abs(degrees.truncatingRemainder(dividingBy: 360)) < 0.0001 { canvas = image }
             else if exactQuarter {
                 let rotated = image.transformed(by: CGAffineTransform(rotationAngle: CGFloat(degrees) * .pi / 180))
                 canvas = rotated.transformed(by: CGAffineTransform(translationX: -rotated.extent.minX, y: -rotated.extent.minY))
@@ -127,7 +135,7 @@ nonisolated enum FilterEngine {
             }
         }
         let quarter = (project.effectiveRotationDegrees / 90).rounded()
-        if abs(project.effectiveRotationDegrees / 90 - quarter) < 0.0001 && abs(Int(quarter)) % 2 == 1 {
+        if project.crop == nil && abs(project.effectiveRotationDegrees / 90 - quarter) < 0.0001 && abs(Int(quarter)) % 2 == 1 {
             composition.renderSize = CGSize(width: composition.renderSize.height, height: composition.renderSize.width)
         }
         if let outputShortSide {

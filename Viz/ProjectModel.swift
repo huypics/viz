@@ -82,6 +82,30 @@ nonisolated struct TextLayer: Codable, Hashable, Identifiable, Sendable {
     var rotation = 0.0
 }
 
+/// Non-destructive framing in the source's upright coordinate space.
+nonisolated struct ClipCrop: Codable, Hashable, Sendable {
+    enum Aspect: String, Codable, CaseIterable, Sendable {
+        case original, landscape, portrait, square, twoThree, threeTwo, custom
+        var ratio: Double? {
+            switch self {
+            case .original: nil
+            case .landscape: 16.0 / 9
+            case .portrait: 9.0 / 16
+            case .square: 1
+            case .twoThree: 2.0 / 3
+            case .threeTwo: 3.0 / 2
+            case .custom: nil
+            }
+        }
+    }
+    var aspect: Aspect = .original
+    var customRatio = 1.0
+    var zoom = 1.0
+    /// -1...1 displacement within the remaining safe source bounds.
+    var offsetX = 0.0
+    var offsetY = 0.0
+}
+
 /// Ordered, non-destructive main-track media. Starts are derived from order so reordering
 /// cannot leave stale absolute timestamps in a saved project.
 nonisolated struct MainTrackItem: Codable, Hashable, Identifiable, Sendable {
@@ -94,6 +118,7 @@ nonisolated struct MainTrackItem: Codable, Hashable, Identifiable, Sendable {
     var sourceDuration: Double?
     var speed = 1.0
     var rotationDegrees = 0.0
+    var crop: ClipCrop?
     // Nil inherits the legacy project grade, preserving old projects on load.
     var filterOverride: String?
     var intensityOverride: Double?
@@ -104,7 +129,7 @@ nonisolated struct MainTrackItem: Codable, Hashable, Identifiable, Sendable {
     var fadeOut = 0.0
     var timelineDuration: Double { kind == .image ? max(0.1, sourceOut) : max(0.1, sourceOut - sourceIn) / max(0.1, speed) }
     enum CodingKeys: String, CodingKey {
-        case id, kind, filename, sourceIn, sourceOut, sourceDuration, speed, rotationDegrees, sourceVolume, muted, fadeIn, fadeOut, filterOverride, intensityOverride, adjustmentsOverride
+        case id, kind, filename, sourceIn, sourceOut, sourceDuration, speed, rotationDegrees, crop, sourceVolume, muted, fadeIn, fadeOut, filterOverride, intensityOverride, adjustmentsOverride
     }
     init(id: UUID = UUID(), kind: Kind, filename: String, sourceIn: Double = 0, sourceOut: Double,
          sourceDuration: Double? = nil, speed: Double = 1, rotationDegrees: Double = 0,
@@ -124,6 +149,7 @@ nonisolated struct MainTrackItem: Codable, Hashable, Identifiable, Sendable {
         sourceDuration = try c.decodeIfPresent(Double.self, forKey: .sourceDuration)
         speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
         rotationDegrees = try c.decodeIfPresent(Double.self, forKey: .rotationDegrees) ?? 0
+        crop = try c.decodeIfPresent(ClipCrop.self, forKey: .crop)
         filterOverride = try c.decodeIfPresent(String.self, forKey: .filterOverride)
         intensityOverride = try c.decodeIfPresent(Double.self, forKey: .intensityOverride)
         adjustmentsOverride = try c.decodeIfPresent(Adjustments.self, forKey: .adjustmentsOverride)
@@ -149,6 +175,7 @@ nonisolated struct VideoProject: Codable, Identifiable, Hashable, Sendable {
     var speed = 1.0
     var rotationQuarterTurns = 0
     var rotationDegrees = 0.0
+    var crop: ClipCrop?
     var effectiveRotationDegrees: Double { Double(rotationQuarterTurns) * 90 + rotationDegrees }
     var sourceVolume = 0.8
     var sourceMuted = false
@@ -164,9 +191,12 @@ nonisolated struct VideoProject: Codable, Identifiable, Hashable, Sendable {
     var duration: Double { mainTrack?.reduce(0) { $0 + $1.timelineDuration } ?? max(0, trimEnd - trimStart) }
     var playbackDuration: Double { mainTrack == nil ? duration / max(0.1, speed) : duration }
     var timelineItems: [MainTrackItem] {
-        mainTrack ?? [MainTrackItem(id: id, kind: .video, filename: mediaFilename, sourceIn: trimStart,
-                                   sourceOut: trimEnd, sourceDuration: sourceDuration, speed: speed, rotationDegrees: effectiveRotationDegrees,
-                                   sourceVolume: sourceVolume, muted: sourceMuted, fadeIn: sourceFadeIn, fadeOut: sourceFadeOut)]
+        if let mainTrack { return mainTrack }
+        var item = MainTrackItem(id: id, kind: .video, filename: mediaFilename, sourceIn: trimStart,
+                                 sourceOut: trimEnd, sourceDuration: sourceDuration, speed: speed, rotationDegrees: effectiveRotationDegrees,
+                                 sourceVolume: sourceVolume, muted: sourceMuted, fadeIn: sourceFadeIn, fadeOut: sourceFadeOut)
+        item.crop = crop
+        return [item]
     }
     mutating func remapLayerTimes(after boundary: Double, by delta: Double) {
         guard abs(delta) > 0.000_001 else { return }
@@ -192,7 +222,7 @@ nonisolated struct VideoProject: Codable, Identifiable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, mediaFilename, createdAt, lastEditedAt, trimStart, trimEnd, sourceDuration, filter, intensity, adjustments, speed, rotationQuarterTurns, rotationDegrees, sourceVolume, sourceMuted, sourceFadeIn, sourceFadeOut, audioLayers, stickerLayers, textLayers, imageOverlays, mainTrack
+        case id, title, mediaFilename, createdAt, lastEditedAt, trimStart, trimEnd, sourceDuration, filter, intensity, adjustments, speed, rotationQuarterTurns, rotationDegrees, crop, sourceVolume, sourceMuted, sourceFadeIn, sourceFadeOut, audioLayers, stickerLayers, textLayers, imageOverlays, mainTrack
     }
     init(id: UUID = UUID(), title: String, mediaFilename: String, createdAt: Date = Date(), lastEditedAt: Date? = nil,
          trimStart: Double = 0, trimEnd: Double, sourceDuration: Double, filter: String = "Original", intensity: Double = 1,
@@ -218,6 +248,7 @@ nonisolated struct VideoProject: Codable, Identifiable, Hashable, Sendable {
         speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
         rotationQuarterTurns = try c.decodeIfPresent(Int.self, forKey: .rotationQuarterTurns) ?? 0
         rotationDegrees = try c.decodeIfPresent(Double.self, forKey: .rotationDegrees) ?? 0
+        crop = try c.decodeIfPresent(ClipCrop.self, forKey: .crop)
         sourceVolume = try c.decodeIfPresent(Double.self, forKey: .sourceVolume) ?? 0.8
         sourceMuted = try c.decodeIfPresent(Bool.self, forKey: .sourceMuted) ?? false
         sourceFadeIn = try c.decodeIfPresent(Double.self, forKey: .sourceFadeIn) ?? 0

@@ -25,6 +25,7 @@ private let vizPerformanceLog = OSLog(subsystem: "studio.viz.videoeditor", categ
     var sourceAspectRatio = 9.0 / 16.0
     var sourceShortSide = 0.0
     var displayAspectRatio: Double {
+        if project.mainTrack == nil && project.crop != nil { return sourceAspectRatio }
         let quarter = (project.effectiveRotationDegrees / 90).rounded()
         let swapsAxes = abs(project.effectiveRotationDegrees / 90 - quarter) < 0.0001 && abs(Int(quarter)) % 2 == 1
         return swapsAxes ? 1 / max(0.01, sourceAspectRatio) : sourceAspectRatio
