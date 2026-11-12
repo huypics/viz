@@ -14,6 +14,7 @@ import CoreMedia
     private let exportLifecycle = ExportLifecycle()
     private var exportCancelled = false
     @Published private(set) var playhead = 0.0
+    @Published private(set) var seekInProgress = false
 #if DEBUG
     @Published var seekStressStatus = "idle"
 #endif
@@ -21,6 +22,12 @@ import CoreMedia
     private var builtTimeline: TimelineResult?
     private var draftGeneration = 0
     private var draftTask: Task<Void, Never>?
+    private lazy var seekCoordinator = TimelineSeekCoordinator(seek: { [weak self] time, completion in
+        guard let self, self.player.currentItem != nil else { completion(false); return }
+        self.player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { finished in
+            Task { @MainActor in completion(finished) }
+        }
+    }, activeChanged: { [weak self] active in self?.seekInProgress = active })
     var isScrubbing = false
     func setScrubbing(_ active: Bool) {
         isScrubbing = active
@@ -57,7 +64,7 @@ import CoreMedia
     }()
     init() {
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 20), queue: .main) { [weak self] time in
-            Task { @MainActor [weak self] in if time.seconds.isFinite, let self, !self.isScrubbing { self.playhead = time.seconds } }
+            Task { @MainActor [weak self] in if time.seconds.isFinite, let self, !self.isScrubbing, !self.seekInProgress { self.playhead = time.seconds } }
         }
         busy = true; Task { await reopen(); busy = false }
     }
@@ -73,7 +80,7 @@ import CoreMedia
 #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-Viz60SeekTrace") { NSLog("VIZ60_SEEK requested %.4f duration %.4f", clamped, timelineDuration) }
 #endif
-        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero)
+        seekCoordinator.request(CMTime(seconds: clamped, preferredTimescale: 60000))
     }
     func focusSelectedClip() {
         guard let selected, let index = project.clips.firstIndex(where: { $0.id == selected }) else { return }
@@ -101,7 +108,10 @@ import CoreMedia
         let previousTime = playhead
         let item = AVPlayerItem(asset: built.asset)
         item.videoComposition = videoComposition
-        player.pause(); player.replaceCurrentItem(with: item); builtTimeline = built; project = saved; output = nil
+        player.pause()
+        seekCoordinator.invalidate()
+        player.currentItem?.cancelPendingSeeks()
+        player.replaceCurrentItem(with: item); builtTimeline = built; project = saved; output = nil
         seek(previousTime)
     }
     private func filteredComposition(for project: TimelineProject, built: TimelineResult) async throws -> AVVideoComposition? {
@@ -130,8 +140,9 @@ import CoreMedia
                 guard !Task.isCancelled, generation == draftGeneration, player.currentItem === item else { return }
                 item.videoComposition = composition
                 if player.rate == 0 {
-                    let current = player.currentTime()
-                    _ = await player.seek(to: current, toleranceBefore: .zero, toleranceAfter: .zero)
+                    // A draft refresh must not replace a newer requested time
+                    // with the player's potentially older observed time.
+                    seek(playhead)
                 }
             } catch {
                 if !Task.isCancelled, generation == draftGeneration { self.error = error.localizedDescription }
