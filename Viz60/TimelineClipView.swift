@@ -49,7 +49,7 @@ struct TimelineClipView: View {
     private func handle(start: Bool) -> some View {
         RoundedRectangle(cornerRadius: 3).fill(Color.mint).frame(width: 5, height: 42)
             .frame(width: 44, height: 70).contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 1)
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { value in if start { leftDelta = value.translation.width } else { rightDelta = value.translation.width } }
                 .onEnded { value in
                     let delta = Double(value.translation.width) * secondsPerPoint

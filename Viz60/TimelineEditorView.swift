@@ -36,7 +36,7 @@ struct TimelineEditorView: View {
                         ForEach(model.project.audio) { audio in
                             HStack(spacing: 0) {
                                 Color.clear.frame(width: max(0, audio.timelineStart.time.seconds * pointsPerSecond))
-                                TimelineAudioView(audio: audio, pointsPerSecond: pointsPerSecond) { delta in await model.moveAudio(audio.id, delta: delta) }
+                                TimelineAudioView(audio: audio, pointsPerSecond: pointsPerSecond, move: { delta in await model.moveAudio(audio.id, delta: delta) }, trim: { start, delta in await model.trimAudio(audio.id, startEdge: start, delta: delta) })
                             }
                         }
                     }

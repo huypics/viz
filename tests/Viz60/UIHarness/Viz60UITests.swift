@@ -180,14 +180,40 @@ extension Viz60UITests {
         let audioEndPoint = audioEnd.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         audioEndPoint.press(forDuration: 0.1, thenDragTo: audioEndPoint.withOffset(CGVector(dx: -15, dy: 0)))
         expectation(for: NSPredicate { _, _ in audio.label != movedAudio }, evaluatedWith: nil); waitForExpectations(timeout: 20)
-        let finalAudio = audio.label
+        let beforeStartValue = audio.value as? String ?? ""
+        let audioStart = app.descendants(matching: .any)["timeline.audio.trim.start"]
+        XCTAssertTrue(audioStart.waitForExistence(timeout: 10))
+        let audioStartPoint = audioStart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        audioStartPoint.press(forDuration: 0.1, thenDragTo: audioStartPoint.withOffset(CGVector(dx: 10, dy: 0)))
+        expectation(for: NSPredicate { _, _ in (audio.value as? String ?? "") != beforeStartValue }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        let afterStartValue = audio.value as? String ?? ""
+        func numericValues(_ input: String) -> [Double] {
+            let regex = try! NSRegularExpression(pattern: "[0-9]+(?:[.,][0-9]+)?")
+            let range = NSRange(input.startIndex..., in: input)
+            return regex.matches(in: input, range: range).compactMap { match in
+                guard let range = Range(match.range, in: input) else { return nil }
+                return Double(input[range].replacingOccurrences(of: ",", with: "."))
+            }
+        }
+        let oldValues = numericValues(beforeStartValue), newValues = numericValues(afterStartValue)
+        XCTAssertEqual(oldValues.count, 3); XCTAssertEqual(newValues.count, 3)
+        if oldValues.count == 3 && newValues.count == 3 {
+            XCTAssertEqual(newValues[0] - oldValues[0], 0.25, accuracy: 0.08, "Audio start must follow the 10-point drag at 40 points/s")
+            XCTAssertEqual(newValues[1] - oldValues[1], 0.25, accuracy: 0.08)
+            XCTAssertEqual(newValues[2] - oldValues[2], -0.25, accuracy: 0.08)
+        }
+        app.buttons["Undo"].tap()
+        expectation(for: NSPredicate { _, _ in (audio.value as? String ?? "") == beforeStartValue }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        app.buttons["Redo"].tap()
+        expectation(for: NSPredicate { _, _ in (audio.value as? String ?? "") == afterStartValue }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        let finalAudio = audio.value as? String
         let finalClips = clips.allElementsBoundByIndex.map(\.identifier)
         app.buttons["Export timeline"].tap()
         XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 30))
         app.terminate(); app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testID]; app.launch()
         XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
         expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == finalClips }, evaluatedWith: nil); waitForExpectations(timeout: 20)
-        XCTAssertEqual(audio.label, finalAudio)
+        XCTAssertEqual(audio.value as? String, finalAudio)
     }
 }
 
