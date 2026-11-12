@@ -32,11 +32,9 @@ struct SliceView: View {
                                 .accessibilityIdentifier("trim.end")
                         }
                     }.padding().background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16)).disabled(editor.exporting || editor.importing)
-                    #if DEBUG
-                    if ProcessInfo.processInfo.arguments.contains("-Viz60EnableExperimentalEffects") {
-                        Toggle("Experimental color treatment", isOn: $editor.effectEnabled).disabled(editor.exporting || editor.importing)
-                    }
-                    #endif
+                    Toggle("Color treatment", isOn: $editor.effectEnabled)
+                        .disabled(editor.exporting || editor.importing)
+                        .accessibilityIdentifier("video.effect")
                     Button("Export video") { Task { await editor.export() } }
                         .buttonStyle(.borderedProminent).tint(.mint)
                         .disabled(editor.exporting || editor.importing)

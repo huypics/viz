@@ -2,52 +2,102 @@ import Foundation
 import AVFoundation
 import Metal
 import MetalPetal
-import CoreImage
 
-/// One immutable definition is used for both player and export compositions.
+/// Shared, immutable preview and export parameters.
 struct VideoEffectSettings: Equatable {
     var brightness: Float = 0.06
     var contrast: Float = 1.08
     var saturation: Float = 1.12
 }
+
+private final class EffectInstruction: NSObject, AVVideoCompositionInstructionProtocol {
+    let timeRange: CMTimeRange
+    let trackID: CMPersistentTrackID
+    let settings: VideoEffectSettings
+    let enablePostProcessing = false
+    let containsTweening = false
+    let passthroughTrackID = kCMPersistentTrackID_Invalid
+    var requiredSourceTrackIDs: [NSValue]? { [NSNumber(value: trackID)] }
+    init(trackID: CMPersistentTrackID, duration: CMTime, settings: VideoEffectSettings) {
+        self.trackID = trackID; self.settings = settings
+        timeRange = CMTimeRange(start: .zero, duration: duration)
+    }
+}
+
+/// AVFoundation owns input/output buffers until the request is finished. All GPU work
+/// is serialized; renderContext.newPixelBuffer() obtains the correctly sized output.
+final class EffectCompositor: NSObject, AVVideoCompositing {
+    private let queue = DispatchQueue(label: "studio.viz60.effect-compositor", qos: .userInitiated)
+    private let cancellationLock = NSLock()
+    private var generation = 0
+    private var context: MTIContext?
+    let sourcePixelBufferAttributes: [String: any Sendable]? = [
+        kCVPixelBufferPixelFormatTypeKey as String: [kCVPixelFormatType_32BGRA],
+        kCVPixelBufferMetalCompatibilityKey as String: true,
+        kCVPixelBufferIOSurfacePropertiesKey as String: [String: String]()
+    ]
+    let requiredPixelBufferAttributesForRenderContext: [String: any Sendable] = [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferMetalCompatibilityKey as String: true,
+        kCVPixelBufferIOSurfacePropertiesKey as String: [String: String]()
+    ]
+    func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
+    func cancelAllPendingVideoCompositionRequests() {
+        cancellationLock.lock(); generation += 1; cancellationLock.unlock()
+    }
+    func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
+        cancellationLock.lock(); let requestGeneration = generation; cancellationLock.unlock()
+        queue.async {
+            self.cancellationLock.lock(); let cancelled = requestGeneration != self.generation; self.cancellationLock.unlock()
+            guard !cancelled else { request.finishCancelledRequest(); return }
+            do {
+                guard let instruction = request.videoCompositionInstruction as? EffectInstruction,
+                      let input = request.sourceFrame(byTrackID: instruction.trackID),
+                      let output = request.renderContext.newPixelBuffer() else { throw VideoEffects.EffectError.noSource }
+                if self.context == nil {
+                    guard let device = MTLCreateSystemDefaultDevice() else { throw VideoEffects.EffectError.noDevice }
+                    self.context = try MTIContext(device: device)
+                }
+                guard let context = self.context else { throw VideoEffects.EffectError.noDevice }
+                let settings = instruction.settings
+                let image = MTIImage(cvPixelBuffer: input, alphaType: .alphaIsOne)
+                    .adjusting(brightness: settings.brightness)
+                    .adjusting(contrast: settings.contrast)
+                    .adjusting(saturation: settings.saturation)
+                try context.render(image, to: output)
+                self.cancellationLock.lock(); let cancelled = requestGeneration != self.generation; self.cancellationLock.unlock()
+                if cancelled { request.finishCancelledRequest() } else { request.finish(withComposedVideoFrame: output) }
+            } catch { request.finish(with: error) }
+        }
+    }
+}
+
 final class VideoEffects {
     enum EffectError: LocalizedError {
-        case noDevice, noSource
+        case noDevice, noSource, unsupportedOrientation
         var errorDescription: String? {
-            switch self { case .noDevice: return "Metal is unavailable on this device."; case .noSource: return "No video frame is available for the filter." }
+            switch self {
+            case .noDevice: return "Metal is unavailable on this device."
+            case .noSource: return "No video frame is available for the filter."
+            case .unsupportedOrientation: return "This filter does not yet support rotated or mirrored video."
+            }
         }
     }
-    private let context: MTIContext
-    private let queue = DispatchQueue(label: "studio.viz60.effects", qos: .userInitiated)
     init() throws {
-        guard let device = MTLCreateSystemDefaultDevice() else { throw EffectError.noDevice }
-        let options = MTIContextOptions()
-        options.coreVideoMetalTextureBridgeClass = MTICVMetalTextureCache.self
-        context = try MTIContext(device: device, options: options)
+        guard MTLCreateSystemDefaultDevice() != nil else { throw EffectError.noDevice }
     }
     func composition(asset: AVAsset, settings: VideoEffectSettings) async throws -> AVVideoComposition {
-        _ = try await asset.load(.duration)
-        guard !(try await asset.loadTracks(withMediaType: .video)).isEmpty else { throw EffectError.noSource }
-        #if targetEnvironment(simulator)
-        // The simulator compositor has returned non-Metal-compatible render buffers.
-        // Both preview and export use this same explicitly chosen Core Image fallback.
-        return try await AVVideoComposition.videoComposition(with: asset, applyingCIFiltersWithHandler: { request in
-            let filter = CIFilter(name: "CIColorControls")!
-            filter.setValue(request.sourceImage, forKey: kCIInputImageKey)
-            filter.setValue(settings.brightness, forKey: kCIInputBrightnessKey)
-            filter.setValue(settings.contrast, forKey: kCIInputContrastKey)
-            filter.setValue(settings.saturation, forKey: kCIInputSaturationKey)
-            if let image = filter.outputImage { request.finish(with: image.cropped(to: request.sourceImage.extent), context: nil) }
-            else { request.finish(with: EffectError.noSource) }
-        })
-        #else
-        let composition = MTIVideoComposition(asset: asset, context: context, queue: queue) { request in
-            guard let image = request.anySourceImage else { throw EffectError.noSource }
-            return image.adjusting(brightness: settings.brightness)
-                .adjusting(contrast: settings.contrast)
-                .adjusting(saturation: settings.saturation)
-        }
-        return composition.makeAVVideoComposition()
-        #endif
+        let duration = try await asset.load(.duration)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw EffectError.noSource }
+        let size = try await track.load(.naturalSize)
+        let transform = try await track.load(.preferredTransform)
+        guard transform.isIdentity else { throw EffectError.unsupportedOrientation }
+        let rate = try await track.load(.nominalFrameRate)
+        let composition = AVMutableVideoComposition()
+        composition.customVideoCompositorClass = EffectCompositor.self
+        composition.renderSize = size
+        composition.frameDuration = rate > 0 ? CMTime(seconds: 1 / Double(rate), preferredTimescale: 60000) : CMTime(value: 1, timescale: 30)
+        composition.instructions = [EffectInstruction(trackID: track.trackID, duration: duration, settings: settings)]
+        return composition
     }
 }

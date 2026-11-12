@@ -27,3 +27,7 @@ The continuation adds bounded asynchronous source-range thumbnail sampling and a
 ### DEBUG compositor probe
 
 `GPUCompositorProbe` exercises a separate, diagnostic `AVVideoCompositing` request using BGRA buffers requested with IOSurface and Metal compatibility, obtains the output via the AVFoundation render context, and renders shared MetalPetal adjustment parameters into it. It is enabled only by a DEBUG launch argument and is not the production compositor. Its simulator result establishes a test path for examining source and destination allocation; it does not establish production preview/export parity or hardware compatibility. See `VIZ_60_MIGRATION.md` for measurements and limitations.
+
+### Single-clip production effect path
+
+The single-clip editor now builds a custom AVFoundation compositor for the enabled effect and uses the same immutable settings for its player item and export session. The compositor serializes MetalPetal rendering, allocates output with the active request's render context, and uses generation-based pending-request cancellation. It explicitly rejects non-identity preferred transforms; supported orientation/color coverage and the timeline editor integration remain open. The separate DEBUG probe remains for buffer diagnostics and is not the production path.

@@ -279,3 +279,30 @@ extension Viz60UITests {
         waitForExpectations(timeout: 20)
     }
 }
+
+extension Viz60UITests {
+    func testProductionFilterPreviewAndExport() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60Fixture"]
+        app.launch()
+        let preview = app.descendants(matching: .any)["preview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 30))
+        expectation(for: NSPredicate(format: "value CONTAINS %@", "|completed"), evaluatedWith: app.buttons["import"])
+        waitForExpectations(timeout: 30)
+        let treatment = app.switches["video.effect"]
+        XCTAssertTrue(treatment.waitForExistence(timeout: 10))
+        XCTAssertEqual(String(describing: treatment.value ?? "nil"), "0")
+        let before = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        before.name = "filter-bypass-preview"; before.lifetime = .keepAlways; add(before)
+        treatment.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertEqual(treatment.value as? String, "1")
+        XCTAssertFalse(app.alerts["Unable to continue"].exists)
+        let after = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        after.name = "filter-enabled-preview"; after.lifetime = .keepAlways; add(after)
+        app.buttons["export"].tap()
+        XCTAssertTrue(app.buttons["Share export"].waitForExistence(timeout: 60), "Filtered export must finish")
+        XCTAssertFalse(app.alerts["Unable to continue"].exists)
+        treatment.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertEqual(treatment.value as? String, "0")
+    }
+}
