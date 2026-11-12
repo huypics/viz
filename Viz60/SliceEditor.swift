@@ -18,6 +18,28 @@ final class SliceEditor: ObservableObject {
     private var loadGeneration = 0
     private var exportSession: AVAssetExportSession?
     private var exportCancelled = false
+    private var effects: VideoEffects?
+    private var effectGeneration = 0
+    @Published var effectEnabled = false {
+        didSet { Task { await updatePreviewEffect() } }
+    }
+    private let effectSettings = VideoEffectSettings()
+    private func effectsProcessor() throws -> VideoEffects {
+        if let effects { return effects }
+        let created = try VideoEffects(); effects = created; return created
+    }
+    private func updatePreviewEffect() async {
+        effectGeneration += 1
+        let generation = effectGeneration
+        guard let item = player.currentItem else { return }
+        if !effectEnabled { item.videoComposition = nil; _ = await player.seek(to: player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero); return }
+        do {
+            let composition = try await effectsProcessor().composition(asset: item.asset, settings: effectSettings)
+            guard generation == effectGeneration, item === player.currentItem, effectEnabled else { return }
+            item.videoComposition = composition
+            _ = await player.seek(to: player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
+        } catch { if generation == effectGeneration { effectEnabled = false; self.error = error.localizedDescription } }
+    }
     @Published private(set) var importing = false
 #if DEBUG
     @Published var importTrace = "idle"
@@ -80,6 +102,7 @@ final class SliceEditor: ObservableObject {
         duration = length
         aspectRatio = abs(oriented.width / max(oriented.height, 1))
         player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+        await updatePreviewEffect()
         _ = await player.seek(to: self.start, toleranceBefore: .zero, toleranceAfter: .zero)
     }
     @Published var startSeconds = 0.0 {
@@ -148,11 +171,16 @@ final class SliceEditor: ObservableObject {
             error = "This video cannot be exported on this device."; return
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Viz60-\(UUID().uuidString).mp4")
-        session.timeRange = CMTimeRange(start: start, end: end)
         exporting = true
         exportCancelled = false
         exportSession = session
         defer { exporting = false; exportSession = nil }
+        if effectEnabled {
+            do { session.videoComposition = try await effectsProcessor().composition(asset: asset, settings: effectSettings) }
+            catch { self.error = error.localizedDescription; return }
+        }
+        guard !exportCancelled else { return }
+        session.timeRange = CMTimeRange(start: start, end: end)
         do {
             try await session.export(to: url, as: .mp4)
             if exportCancelled { try? FileManager.default.removeItem(at: url) }

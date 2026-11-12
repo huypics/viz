@@ -32,6 +32,11 @@ struct SliceView: View {
                                 .accessibilityIdentifier("trim.end")
                         }
                     }.padding().background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16)).disabled(editor.exporting || editor.importing)
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("-Viz60EnableExperimentalEffects") {
+                        Toggle("Experimental color treatment", isOn: $editor.effectEnabled).disabled(editor.exporting || editor.importing)
+                    }
+                    #endif
                     Button("Export video") { Task { await editor.export() } }
                         .buttonStyle(.borderedProminent).tint(.mint)
                         .disabled(editor.exporting || editor.importing)
@@ -62,6 +67,7 @@ struct SliceView: View {
                 let fixture = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("fixture.mp4")
                 await editor.importVideo(.success(fixture))
                 guard ProcessInfo.processInfo.arguments.contains("-Viz60Smoke"), editor.duration.seconds > 2 else { return }
+                if ProcessInfo.processInfo.arguments.contains("-Viz60FilterSmoke") { editor.effectEnabled = true }
                 editor.startSeconds = 0.5
                 editor.endSeconds = 1.5
                 await editor.export()

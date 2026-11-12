@@ -3,6 +3,7 @@
   "configurations": [{ "name": "Debug" }, { "name": "Release" }],
   "localizations": { "development": "en", "supported": ["Base"] },
   "build-settings": {},
+  "packages": [{ "kind": "remote", "repository": "https://github.com/MetalPetal/MetalPetal.git", "version": { "version": "1.25.2" } }],
   "files": [
     { "kind": "folder", "path": "Viz60", "target-membership": ["Viz60"] },
     { "kind": "group", "name": "Products", "children": [
@@ -12,6 +13,7 @@
   "targets": [{
     "name": "Viz60", "id": "AA0000000000000000000001", "product": "Products/Viz60.app", "product-type": "application",
     "build-phases": ["compile-sources", "frameworks", "resources"],
+    "package-product-members": [{ "package": "MetalPetal", "product-name": "MetalPetal", "build-phase": { "build-phase": "frameworks" } }],
     "build-settings": {
       "SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Debug]": "DEBUG", "ALWAYS_SEARCH_USER_PATHS": "NO", "SDKROOT": "iphoneos", "SUPPORTED_PLATFORMS": "iphoneos iphonesimulator", "PRODUCT_BUNDLE_IDENTIFIER": "studio.viz.videoeditor.rewrite", "PRODUCT_NAME": "Viz60",
       "GENERATE_INFOPLIST_FILE": "YES", "INFOPLIST_KEY_CFBundleDisplayName": "Viz 6 Preview",
