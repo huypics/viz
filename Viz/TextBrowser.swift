@@ -24,7 +24,7 @@ struct TextBrowser: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: VizSpacing.s20) {
+                VStack(alignment: .leading, spacing: VizSpacing.s12) {
                     if model.project.textLayers.isEmpty {
                         Button { selectedID = model.addText() } label: { Label("Add Text", systemImage: "plus") }
                             .buttonStyle(VizButtonStyles.Primary())
@@ -45,12 +45,17 @@ struct TextBrowser: View {
                             }
                         }
                         if let layer {
-                            TextField("Enter text", text: binding(\.text, fallback: ""), axis: .vertical)
-                                .lineLimit(2...5).textInputAutocapitalization(.sentences)
-                                .padding(VizSpacing.s16)
-                                .background(VizColors.surfaceElevated, in: RoundedRectangle(cornerRadius: VizCorners.button))
-                            Button { selectedID = model.addText() } label: { Label("Add another", systemImage: "plus") }
-                                .font(VizTypography.caption).frame(minHeight: 44)
+                            HStack(alignment: .top, spacing: VizSpacing.s8) {
+                                TextField("Enter text", text: binding(\.text, fallback: ""), axis: .vertical)
+                                    .lineLimit(1...3).textInputAutocapitalization(.sentences)
+                                    .padding(VizSpacing.s12)
+                                    .frame(minHeight: 44)
+                                    .background(VizColors.surfaceElevated, in: RoundedRectangle(cornerRadius: VizCorners.medium))
+                                Button { selectedID = model.addText() } label: {
+                                    Image(systemName: "plus").frame(width: 44, height: 44)
+                                        .background(VizColors.surfaceElevated, in: RoundedRectangle(cornerRadius: VizCorners.medium))
+                                }.accessibilityLabel("Add another")
+                            }
                             Picker("Edit text", selection: $selectedSection) {
                                 Text("Font").tag(Section.look)
                                 Text("Style").tag(Section.style)
@@ -209,7 +214,6 @@ struct TextBrowser: View {
 
     private func section<Content: View>(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: VizSpacing.s12) {
-            Text(title).font(VizTypography.sectionHeading)
             content()
         }
     }

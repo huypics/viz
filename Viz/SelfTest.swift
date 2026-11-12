@@ -490,6 +490,12 @@ import CryptoKit
             guard model.errorMessage == nil, model.project.stickerLayers.count == 1,
                   model.project.imageOverlays.count == 1, model.project.audioLayers.count == 2 else { throw CocoaError(.fileWriteUnknown) }
             var result = model.project
+            if ProcessInfo.processInfo.arguments.contains("-VizDesignFixture") {
+                result.textLayers[0].text = "WEEKEND STORIES"
+                for index in result.stickerLayers.indices { result.stickerLayers[index].start = 6; result.stickerLayers[index].end = 9 }
+                for index in result.imageOverlays.indices { result.imageOverlays[index].start = 9; result.imageOverlays[index].end = 12 }
+                try ProjectStore.save(result)
+            }
             if let stress, ["A", "B", "C"].contains(stress) {
                 let count = stress == "A" ? 3 : stress == "B" ? 12 : 30
                 let clipDuration = stress == "C" ? 6.0 : 5.0
@@ -1206,12 +1212,33 @@ import CryptoKit
         guard writer.startWriting(), let pool = adaptor.pixelBufferPool else { throw NSError(domain: "VizSplitTest", code: 10) }
         writer.startSession(atSourceTime: .zero)
         let context = CIContext(options: [.cacheIntermediates: false])
+        let designScene: CIImage? = {
+            guard ProcessInfo.processInfo.arguments.contains("-VizDesignFixture") else { return nil }
+            let format = UIGraphicsImageRendererFormat(); format.scale = 1
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 360, height: 640), format: format).image { canvas in
+                let cg = canvas.cgContext
+                let colors = [UIColor(red: 0.25, green: 0.43, blue: 0.48, alpha: 1).cgColor,
+                              UIColor(red: 0.86, green: 0.69, blue: 0.50, alpha: 1).cgColor] as CFArray
+                let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1])!
+                cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: 460), options: [.drawsAfterEndLocation])
+                UIColor(red: 0.98, green: 0.84, blue: 0.63, alpha: 1).setFill()
+                cg.fillEllipse(in: CGRect(x: 232, y: 110, width: 66, height: 66))
+                func mountain(_ points: [CGPoint], _ color: UIColor) {
+                    let path = UIBezierPath(); path.move(to: points[0]); points.dropFirst().forEach { path.addLine(to: $0) }; path.close(); color.setFill(); path.fill()
+                }
+                mountain([CGPoint(x: 0, y: 365), CGPoint(x: 95, y: 222), CGPoint(x: 188, y: 366), CGPoint(x: 270, y: 250), CGPoint(x: 360, y: 350), CGPoint(x: 360, y: 640), CGPoint(x: 0, y: 640)], UIColor(red: 0.26, green: 0.36, blue: 0.34, alpha: 1))
+                mountain([CGPoint(x: 0, y: 470), CGPoint(x: 100, y: 345), CGPoint(x: 210, y: 435), CGPoint(x: 360, y: 320), CGPoint(x: 360, y: 640), CGPoint(x: 0, y: 640)], UIColor(red: 0.13, green: 0.24, blue: 0.23, alpha: 1))
+                UIColor(red: 0.15, green: 0.29, blue: 0.29, alpha: 1).setFill(); cg.fill(CGRect(x: 0, y: 530, width: 360, height: 110))
+            }
+            return CIImage(image: image)
+        }()
         for frame in 0..<60 {
             var buffer: CVPixelBuffer?
             guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer) == kCVReturnSuccess,
                   let buffer else { throw NSError(domain: "VizSplitTest", code: 11) }
             let color = frame < 30 ? CIColor.red : CIColor.blue
             var frameImage = CIImage(color: color).cropped(to: CGRect(x: 0, y: 0, width: 360, height: 640))
+            if let designScene { frameImage = designScene }
             if patterned {
                 let marker = CIImage(color: .green).cropped(to: CGRect(x: 0, y: 320, width: 180, height: 320))
                 frameImage = marker.composited(over: frameImage)
