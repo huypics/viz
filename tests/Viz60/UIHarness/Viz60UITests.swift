@@ -104,7 +104,7 @@ extension Viz60UITests {
         waitForExpectations(timeout: 30)
         let before = clips.allElementsBoundByIndex.map(\.identifier)
         XCTAssertEqual(before.count, 2)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Audio ·")).firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.audio.")).firstMatch.waitForExistence(timeout: 15))
         clips.element(boundBy: 1).tap()
         app.buttons["Move earlier"].tap()
         let swapped = NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == before.reversed() }
@@ -118,5 +118,61 @@ extension Viz60UITests {
         XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 30))
         app.terminate(); app.launchArguments = ["-Viz60TimelineFixture"]; app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
         expectation(for: swapped, evaluatedWith: nil); waitForExpectations(timeout: 20)
+    }
+}
+
+extension Viz60UITests {
+    func testTimelineDirectDragAndTrim() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60TimelineFixture"]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let before = clips.allElementsBoundByIndex.map(\.identifier)
+        XCTAssertEqual(before.count, 2)
+        clips.element(boundBy: 1).tap()
+        let start = app.descendants(matching: .any)["timeline.trim.start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        let oldLabel = clips.element(boundBy: 1).label
+        let from = start.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 20, dy: 0)))
+        let changed = NSPredicate { _, _ in clips.element(boundBy: 1).label != oldLabel }
+        expectation(for: changed, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        let end = app.descendants(matching: .any)["timeline.trim.end"]
+        XCTAssertTrue(end.waitForExistence(timeout: 10))
+        let afterStart = clips.element(boundBy: 1).label
+        let endPoint = end.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        endPoint.press(forDuration: 0.1, thenDragTo: endPoint.withOffset(CGVector(dx: -15, dy: 0)))
+        expectation(for: NSPredicate { _, _ in clips.element(boundBy: 1).label != afterStart }, evaluatedWith: nil)
+        waitForExpectations(timeout: 20)
+        let source = clips.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let target = clips.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        source.press(forDuration: 1.0, thenDragTo: target)
+        let swapped = NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == before.reversed() }
+        expectation(for: swapped, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        let playhead = app.sliders["timeline.playhead"]
+        XCTAssertTrue(playhead.waitForExistence(timeout: 10)); playhead.adjust(toNormalizedSliderPosition: 0.2)
+        let split = app.buttons["Split"]
+        expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: split); waitForExpectations(timeout: 10)
+        split.tap()
+        expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: clips); waitForExpectations(timeout: 20)
+        app.buttons["Undo"].tap()
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 20)
+        let audio = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.audio.")).firstMatch
+        XCTAssertTrue(audio.waitForExistence(timeout: 10))
+        let oldAudio = audio.label
+        let audioPoint = audio.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        audioPoint.press(forDuration: 0.1, thenDragTo: audioPoint.withOffset(CGVector(dx: 20, dy: 0)))
+        expectation(for: NSPredicate { _, _ in audio.label != oldAudio }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        let movedAudio = audio.label
+        let finalClips = clips.allElementsBoundByIndex.map(\.identifier)
+        app.buttons["Export timeline"].tap()
+        XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 30))
+        app.terminate(); app.launchArguments = ["-Viz60TimelineFixture"]; app.launch()
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == finalClips }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        XCTAssertEqual(audio.label, movedAudio)
     }
 }

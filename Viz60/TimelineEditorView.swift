@@ -6,29 +6,46 @@ struct TimelineEditorView: View {
     @StateObject private var model = TimelineEditorModel()
     @State private var pickingVideo = false
     @State private var pickingAudio = false
+    @State private var pointsPerSecond = 40.0
     var body: some View {
         VStack(spacing: 12) {
             if !model.project.clips.isEmpty {
                 VideoPlayer(player: model.player).frame(maxHeight: 280).clipShape(RoundedRectangle(cornerRadius: 12))
+                HStack {
+                    Text("\(model.playhead, specifier: "%.1f") s").font(.caption.monospacedDigit())
+                    Slider(value: Binding(get: { model.playhead }, set: { model.seek($0) }), in: 0...max(0.1, model.timelineDuration), onEditingChanged: { model.isScrubbing = $0 })
+                        .accessibilityIdentifier("timeline.playhead")
+                }
                 Text("Video clips").frame(maxWidth: .infinity, alignment: .leading).font(.headline)
+                HStack {
+                    Text("Zoom").font(.caption)
+                    Slider(value: $pointsPerSecond, in: 25...100).accessibilityIdentifier("timeline.zoom")
+                }
                 ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        ForEach(Array(model.project.clips.enumerated()), id: \.element.id) { index, clip in
-                            Button { model.selected = clip.id } label: {
-                                VStack { Text("Clip \(index + 1)"); Text("\(clip.duration.time.seconds, specifier: "%.1f") s").font(.caption) }
-                                    .frame(width: max(90, min(180, clip.duration.time.seconds * 25)), height: 70)
-                                    .background(model.selected == clip.id ? Color.mint.opacity(0.35) : Color.gray.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
-                            }.buttonStyle(.plain).accessibilityIdentifier("timeline.clip.\(clip.id.uuidString)")
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 0) {
+                            ForEach(Array(model.project.clips.enumerated()), id: \.element.id) { index, clip in
+                                TimelineClipView(clip: clip, index: index,
+                                    width: max(1, clip.duration.time.seconds * pointsPerSecond),
+                                    selected: model.selected == clip.id,
+                                    select: { model.selected = clip.id },
+                                    reorder: { id in Task { await model.reorder(id, before: clip.id) } },
+                                    trim: { start, delta in await model.trim(clip.id, startEdge: start, delta: delta) })
+                            }
+                        }
+                        ForEach(model.project.audio) { audio in
+                            HStack(spacing: 0) {
+                                Color.clear.frame(width: max(0, audio.timelineStart.time.seconds * pointsPerSecond))
+                                TimelineAudioView(audio: audio, pointsPerSecond: pointsPerSecond) { delta in await model.moveAudio(audio.id, delta: delta) }
+                            }
                         }
                     }
-                }.frame(height: 80)
-                ForEach(model.project.audio) { audio in
-                    Text("Audio · starts \(audio.timelineStart.time.seconds, specifier: "%.1f") s · \(audio.duration.time.seconds, specifier: "%.1f") s")
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(8).background(.purple.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
-                }
+                }.frame(height: model.project.audio.isEmpty ? 80 : 125)
                 HStack {
                     Button("Move earlier") { if let id = model.selected { Task { await model.move(id, by: -1) } } }.disabled(!model.canMoveEarlier || model.busy)
                     Button("Move later") { if let id = model.selected { Task { await model.move(id, by: 1) } } }.disabled(!model.canMoveLater || model.busy)
+                    Button("Split") { Task { await model.splitSelected() } }.disabled(!model.canSplit || model.busy)
+                    Button("Delete") { Task { await model.deleteSelected() } }.disabled(model.selected == nil || model.project.clips.count < 2 || model.busy)
                     Button("Undo") { Task { await model.undo() } }.disabled(!model.canUndo || model.busy)
                     Button("Redo") { Task { await model.redo() } }.disabled(!model.canRedo || model.busy)
                 }.font(.caption)

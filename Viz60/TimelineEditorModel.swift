@@ -9,11 +9,21 @@ import CoreMedia
     @Published var busy = false
     @Published var selected: UUID?
     @Published private(set) var output: URL?
+    @Published private(set) var playhead = 0.0
+    private var observer: Any?
+    var isScrubbing = false
     let player = AVPlayer()
     private var history: [TimelineProject] = []
     private var redoHistory: [TimelineProject] = []
     var canUndo: Bool { history.last.map { !$0.clips.isEmpty } ?? false }
     var canRedo: Bool { !redoHistory.isEmpty }
+    var timelineDuration: Double { project.clips.reduce(0) { $0 + $1.duration.time.seconds } }
+    var canSplit: Bool {
+        guard let selected, let index = project.clips.firstIndex(where: { $0.id == selected }) else { return false }
+        let beginning = project.clips.prefix(index).reduce(0.0) { $0 + $1.duration.time.seconds }
+        let offset = playhead - beginning
+        return offset > 0.1 && offset < project.clips[index].duration.time.seconds - 0.1
+    }
     var canMoveEarlier: Bool { selected.flatMap { id in project.clips.firstIndex { $0.id == id } }.map { $0 > 0 } ?? false }
     var canMoveLater: Bool { selected.flatMap { id in project.clips.firstIndex { $0.id == id } }.map { $0 + 1 < project.clips.count } ?? false }
     private let store: TimelineProjectStore = {
@@ -23,7 +33,17 @@ import CoreMedia
         #endif
         return TimelineProjectStore(directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(name, isDirectory: true))
     }()
-    init() { busy = true; Task { await reopen(); busy = false } }
+    init() {
+        observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 20), queue: .main) { [weak self] time in
+            Task { @MainActor [weak self] in if time.seconds.isFinite, let self, !self.isScrubbing { self.playhead = time.seconds } }
+        }
+        busy = true; Task { await reopen(); busy = false }
+    }
+    deinit { if let observer { player.removeTimeObserver(observer) } }
+    func seek(_ seconds: Double) {
+        let clamped = max(0, min(seconds, timelineDuration)); playhead = clamped
+        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
     private func reopen() async {
         guard FileManager.default.fileExists(atPath: store.metadata.path) else { return }
         do { let saved = try store.load(); try await install(saved, remember: false) }
@@ -34,7 +54,9 @@ import CoreMedia
         let built = try await store.build(next)
         try store.save(next)
         if remember { history.append(project); redoHistory.removeAll() }
+        let previousTime = playhead
         player.pause(); player.replaceCurrentItem(with: AVPlayerItem(asset: built.asset)); project = next; output = nil
+        seek(previousTime)
     }
     func add(_ result: Result<URL, Error>, audio: Bool) async {
         guard !busy else { return }; busy = true; defer { busy = false }
@@ -67,6 +89,65 @@ import CoreMedia
         busy = true; defer { busy = false }
         var next = project; next.clips.swapAt(index, target)
         do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
+    func reorder(_ sourceID: UUID, before targetID: UUID) async {
+        guard !busy, let source = project.clips.firstIndex(where: { $0.id == sourceID }),
+              let target = project.clips.firstIndex(where: { $0.id == targetID }), source != target else { return }
+        busy = true; defer { busy = false }
+        var next = project
+        let clip = next.clips.remove(at: source)
+        next.clips.insert(clip, at: min(target, next.clips.count))
+        do { try await install(next); selected = sourceID } catch { self.error = error.localizedDescription }
+    }
+    func trim(_ id: UUID, startEdge: Bool, delta: Double) async {
+        guard !busy, delta.isFinite, let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
+        let original = project.clips[index]
+        let minimum = 0.1
+        busy = true; defer { busy = false }
+        let asset = AVURLAsset(url: store.directory.appendingPathComponent(original.filename))
+        let length: CMTime
+        do { length = try await asset.load(.duration) }
+        catch { self.error = error.localizedDescription; return }
+        let available = max(0, length.seconds - original.start.time.seconds - original.duration.time.seconds)
+        let actual = startEdge ? min(max(delta, -original.start.time.seconds), original.duration.time.seconds - minimum)
+                               : min(max(delta, minimum - original.duration.time.seconds), available)
+        guard abs(actual) > 0.001 else { return }
+        var next = project
+        let shift = CMTime(seconds: actual, preferredTimescale: 60000)
+        if startEdge {
+            next.clips[index].start = ProjectTime(CMTimeAdd(original.start.time, shift))
+            next.clips[index].duration = ProjectTime(CMTimeSubtract(original.duration.time, shift))
+        } else { next.clips[index].duration = ProjectTime(CMTimeAdd(original.duration.time, shift)) }
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
+    func moveAudio(_ id: UUID, delta: Double) async {
+        guard !busy, delta.isFinite, let index = project.audio.firstIndex(where: { $0.id == id }) else { return }
+        var next = project
+        let layer = next.audio[index]
+        let maximum = max(0, timelineDuration - layer.duration.time.seconds)
+        let time = min(maximum, max(0, layer.timelineStart.time.seconds + delta))
+        guard abs(time - layer.timelineStart.time.seconds) > 0.001 else { return }
+        next.audio[index].timelineStart = ProjectTime(CMTime(seconds: time, preferredTimescale: 60000))
+        busy = true; defer { busy = false }
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
+    func splitSelected() async {
+        guard !busy, canSplit, let selected, let index = project.clips.firstIndex(where: { $0.id == selected }) else { return }
+        let beginning = project.clips.prefix(index).reduce(0.0) { $0 + $1.duration.time.seconds }
+        let offset = CMTime(seconds: playhead - beginning, preferredTimescale: 60000)
+        let old = project.clips[index]
+        var next = project
+        next.clips[index].duration = ProjectTime(offset)
+        next.clips.insert(ProjectClip(id: UUID(), filename: old.filename, start: ProjectTime(CMTimeAdd(old.start.time, offset)), duration: ProjectTime(CMTimeSubtract(old.duration.time, offset))), at: index + 1)
+        busy = true; defer { busy = false }
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
+    func deleteSelected() async {
+        guard !busy, let selected, project.clips.count > 1,
+              let index = project.clips.firstIndex(where: { $0.id == selected }) else { return }
+        var next = project; next.clips.remove(at: index)
+        busy = true; defer { busy = false }
+        do { try await install(next); self.selected = nil } catch { self.error = error.localizedDescription }
     }
     func undo() async {
         guard !busy, let prior = history.last, !prior.clips.isEmpty else { return }
