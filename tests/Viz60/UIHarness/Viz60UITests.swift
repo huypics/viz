@@ -501,6 +501,35 @@ extension Viz60UITests {
 }
 
 extension Viz60UITests {
+    func testTimelineCoordinateTapMatrix() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TouchSeekFixture", "-Viz60SeekTrace", "-Viz60TimelineTestID", UUID().uuidString]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 45)
+        let slider = app.sliders["timeline.playhead"], label = app.staticTexts["timeline.time"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 10))
+        // ±3 s on this fixture reflects at most 5.4 pt at 326 pt width,
+        // rather than asserting frame-level precision from synthesized taps.
+        for fraction in [0.0, 0.1, 0.25, 0.43, 0.5, 0.75, 0.9, 1.0] {
+            let frame = slider.frame
+            // The maximum boundary lies just outside UIView's hit-test rect.
+            // Tap half a point inside it while retaining the 100% assertion.
+            let hit = fraction == 1 ? 1 - 0.5 / frame.width : fraction
+            slider.coordinate(withNormalizedOffset: CGVector(dx: hit, dy: 0.5)).tap()
+            let expected = 183.0 * fraction
+            let settled = NSPredicate { _, _ in
+                let number = label.label.replacingOccurrences(of: ",", with: ".").components(separatedBy: " ").first ?? ""
+                return abs((Double(number) ?? -1000) - expected) < 3
+            }
+            let result = XCTWaiter.wait(for: [expectation(for: settled, evaluatedWith: nil)], timeout: 12)
+            print("VIZ60_MATRIX fraction=\(fraction) expected=\(expected) actual=\(label.label) frame=\(frame) result=\(result.rawValue)")
+            XCTAssertEqual(result, .completed, "Position \(fraction) did not settle near \(expected) seconds")
+        }
+    }
+
     func testTimelineSeekDirectTouch() throws {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TouchSeekFixture", "-Viz60SeekTrace", "-Viz60TimelineTestID", UUID().uuidString]
@@ -540,6 +569,8 @@ extension Viz60UITests {
             return abs((Double(number) ?? -1000) - target) < 3
         }
         expectation(for: settled, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        let sliderPercent = (slider.value as? String ?? "").replacingOccurrences(of: "%", with: "").replacingOccurrences(of: ",", with: ".")
+        XCTAssertLessThan(abs((Double(sliderPercent) ?? -1000) - 43), 2, "Slider accessibility value must agree with the playhead")
     }
 
     func testTimelineTouchSeekStress() throws {

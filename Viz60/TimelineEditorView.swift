@@ -17,17 +17,10 @@ struct TimelineEditorView: View {
             if !model.project.clips.isEmpty {
                 VideoPlayer(player: model.player).frame(maxHeight: 280).clipShape(RoundedRectangle(cornerRadius: 12))
                 HStack {
-                    Text("\(model.playhead, specifier: "%.1f") s").font(.caption.monospacedDigit()).accessibilityIdentifier("timeline.time")
-                    GeometryReader { geometry in
-                        Slider(value: Binding(get: { model.playhead }, set: { model.seek($0) }), in: 0...max(0.1, model.timelineDuration), onEditingChanged: { model.setScrubbing($0) })
-                            .simultaneousGesture(SpatialTapGesture().onEnded { event in
-                                let inset = min(14.0, geometry.size.width / 2)
-                                let usable = max(1, geometry.size.width - 2 * inset)
-                                let fraction = min(1, max(0, (event.location.x - inset) / usable))
-                                model.seek(fraction * model.timelineDuration)
-                            })
-                            .accessibilityIdentifier("timeline.playhead")
-                    }.frame(height: 31)
+                    Text("\(model.playhead, specifier: "%.1f") s").font(.caption.monospacedDigit()).frame(width: 72, alignment: .leading).accessibilityIdentifier("timeline.time")
+                    TimelinePlayheadSlider(position: model.playhead, duration: model.timelineDuration,
+                                           onSeek: model.seek, onTrackingChanged: model.setScrubbing)
+                        .frame(height: 44)
                 }
                 Text("Video clips").frame(maxWidth: .infinity, alignment: .leading).font(.headline)
                 HStack {

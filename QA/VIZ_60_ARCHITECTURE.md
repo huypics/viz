@@ -51,3 +51,7 @@ A proposed generation-scoped, latest-only timeline seek scheduler was withdrawn 
 Timeline export uses the existing cancellable export lifecycle, including cancellation during preparation; that lifecycle removes unsuccessful output. Actual in-flight AVFoundation cancellation and all resource-cleanup cases remain independently unverified until exercised.
 
 The playhead retains the native slider and adds a simultaneous track-tap gesture mapped to the current timeline duration. This is a separate interaction from seeking and does not certify frame readiness. Its inset-based mapping has only narrow simulator coverage; precision under different sizes and accessibility layouts is still open.
+
+### Playhead touch ownership
+
+A UIKit slider subclass now maps finger coordinates to a normalized timeline position and owns direct-touch callbacks. A generation-scoped release retains touch ownership through UIKit's synchronous touch-up event sequence, suppressing competing internal value callbacks until the next main-queue turn; then the visual/accessibility value is resynchronized to the model. A non-touch UIKit accessibility adjustment remains available outside this interval. A stable time-label frame prevents the control from shifting as time text changes. This is a touch-ownership fix only: the model still stores playhead as `Double`, and AVPlayer seek completion and actual presented-frame readiness are not coordinated.
