@@ -1,0 +1,23 @@
+{
+  "default-configuration": "Debug",
+  "configurations": [{ "name": "Debug" }, { "name": "Release" }],
+  "localizations": { "development": "en", "supported": ["Base"] },
+  "build-settings": {},
+  "files": [
+    { "kind": "folder", "path": "Viz60", "target-membership": ["Viz60"] },
+    { "kind": "group", "name": "Products", "children": [
+      { "path": "<PRODUCTS>/Viz60.app", "id": "AA0000000000000000000002", "type": "wrapper.application", "index": false }
+    ] }
+  ],
+  "targets": [{
+    "name": "Viz60", "id": "AA0000000000000000000001", "product": "Products/Viz60.app", "product-type": "application",
+    "build-phases": ["compile-sources", "frameworks", "resources"],
+    "build-settings": {
+      "SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Debug]": "DEBUG", "ALWAYS_SEARCH_USER_PATHS": "NO", "SDKROOT": "iphoneos", "SUPPORTED_PLATFORMS": "iphoneos iphonesimulator", "PRODUCT_BUNDLE_IDENTIFIER": "studio.viz.videoeditor.rewrite", "PRODUCT_NAME": "Viz60",
+      "GENERATE_INFOPLIST_FILE": "YES", "INFOPLIST_KEY_CFBundleDisplayName": "Viz 6 Preview",
+      "INFOPLIST_KEY_UILaunchScreen_Generation": "YES", "IPHONEOS_DEPLOYMENT_TARGET": "18.0",
+      "TARGETED_DEVICE_FAMILY": "1,2", "SWIFT_VERSION": "5.0", "CODE_SIGN_STYLE": "Automatic",
+      "MARKETING_VERSION": "6.0", "CURRENT_PROJECT_VERSION": "1"
+    }
+  }]
+}
