@@ -16,8 +16,8 @@ final class SliceEditor: ObservableObject {
     private let scale: CMTimeScale = 60000
     private var timeObserver: Any?
     private var loadGeneration = 0
-    private var exportSession: AVAssetExportSession?
     private var exportCancelled = false
+    let exportLifecycle = ExportLifecycle()
     private var effects: VideoEffects?
     private var effectGeneration = 0
     @Published var effectEnabled = false {
@@ -173,8 +173,7 @@ final class SliceEditor: ObservableObject {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Viz60-\(UUID().uuidString).mp4")
         exporting = true
         exportCancelled = false
-        exportSession = session
-        defer { exporting = false; exportSession = nil }
+        defer { exporting = false }
         if effectEnabled {
             do { session.videoComposition = try await effectsProcessor().composition(asset: asset, settings: effectSettings) }
             catch { self.error = error.localizedDescription; return }
@@ -185,24 +184,21 @@ final class SliceEditor: ObservableObject {
         let report = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("export-diagnostic.txt")
         try? "requested=\(start.seconds),\(end.seconds) session=\(session.timeRange.start.seconds),\(session.timeRange.duration.seconds) effect=\(effectEnabled)".write(to: report, atomically: true, encoding: .utf8)
 #endif
-        do {
-            try await session.export(to: url, as: .mp4)
+        let success = await exportLifecycle.run(operation: AVExportOperation(session: session), destination: url)
 #if DEBUG
-            if let length = try? await AVURLAsset(url: url).load(.duration) {
-                if let old = try? String(contentsOf: report, encoding: .utf8) { try? (old + " output=\(length.seconds)").write(to: report, atomically: true, encoding: .utf8) }
-            }
-#endif
-            if exportCancelled { try? FileManager.default.removeItem(at: url) }
-            else { output = url }
-        } catch {
-            try? FileManager.default.removeItem(at: url)
-            if !exportCancelled { self.error = error.localizedDescription }
+        if success, let length = try? await AVURLAsset(url: url).load(.duration) {
+            if let old = try? String(contentsOf: report, encoding: .utf8) { try? (old + " output=\(length.seconds)").write(to: report, atomically: true, encoding: .utf8) }
         }
+#endif
+        if success && !exportCancelled { output = url }
+        else if success { try? FileManager.default.removeItem(at: url) }
+        else if case .failed(let message) = exportLifecycle.state { error = message }
     }
+
     func cancelExport() {
         guard exporting else { return }
         exportCancelled = true
-        exportSession?.cancelExport()
+        exportLifecycle.cancel()
     }
     enum ImportError: LocalizedError {
         case unsupported

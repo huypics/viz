@@ -42,7 +42,7 @@ struct SliceView: View {
                         .disabled(editor.exporting || editor.importing)
                         .accessibilityIdentifier("export")
                     if editor.exporting {
-                        ProgressView("Exporting…")
+                        ProgressView("Exporting…").accessibilityIdentifier("export.progress")
                         Button("Cancel export") { editor.cancelExport() }.accessibilityIdentifier("export.cancel")
                     }
                     if let output = editor.output { ShareLink("Share export", item: output) }

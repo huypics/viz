@@ -26,10 +26,16 @@ import CoreMedia
     }
     var canMoveEarlier: Bool { selected.flatMap { id in project.clips.firstIndex { $0.id == id } }.map { $0 > 0 } ?? false }
     var canMoveLater: Bool { selected.flatMap { id in project.clips.firstIndex { $0.id == id } }.map { $0 + 1 < project.clips.count } ?? false }
+    func mediaURL(for clip: ProjectClip) -> URL { store.directory.appendingPathComponent(clip.filename) }
     private let store: TimelineProjectStore = {
         var name = "Viz60Timeline"
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-Viz60TimelineFixture") { name = "Viz60TimelineUITest" }
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-Viz60TimelineFixture") || args.contains("-Viz60TimelineIsolated") {
+            if let index = args.firstIndex(of: "-Viz60TimelineTestID"), args.indices.contains(index + 1), let id = UUID(uuidString: args[index + 1]) {
+                name = "Viz60TimelineUITest-" + id.uuidString
+            } else { name = "Viz60TimelineUITest" }
+        }
         #endif
         return TimelineProjectStore(directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(name, isDirectory: true))
     }()
@@ -129,6 +135,30 @@ import CoreMedia
         guard abs(time - layer.timelineStart.time.seconds) > 0.001 else { return }
         next.audio[index].timelineStart = ProjectTime(CMTime(seconds: time, preferredTimescale: 60000))
         busy = true; defer { busy = false }
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
+    func trimAudio(_ id: UUID, startEdge: Bool, delta: Double) async {
+        guard !busy, delta.isFinite, let index = project.audio.firstIndex(where: { $0.id == id }) else { return }
+        let original = project.audio[index]
+        busy = true; defer { busy = false }
+        let asset = AVURLAsset(url: store.directory.appendingPathComponent(original.filename))
+        let length: CMTime
+        do { length = try await asset.load(.duration) } catch { self.error = error.localizedDescription; return }
+        let minimum = 0.1
+        let maximumExtension = max(0, min(length.seconds - original.sourceStart.time.seconds - original.duration.time.seconds,
+                                          timelineDuration - original.timelineStart.time.seconds - original.duration.time.seconds))
+        let actual: Double
+        if startEdge {
+            actual = min(max(delta, max(-original.sourceStart.time.seconds, -original.timelineStart.time.seconds)), original.duration.time.seconds - minimum)
+        } else { actual = min(max(delta, minimum - original.duration.time.seconds), maximumExtension) }
+        guard abs(actual) > 0.001 else { return }
+        let shift = CMTime(seconds: actual, preferredTimescale: 60000)
+        var next = project
+        if startEdge {
+            next.audio[index].sourceStart = ProjectTime(CMTimeAdd(original.sourceStart.time, shift))
+            next.audio[index].timelineStart = ProjectTime(CMTimeAdd(original.timelineStart.time, shift))
+            next.audio[index].duration = ProjectTime(CMTimeSubtract(original.duration.time, shift))
+        } else { next.audio[index].duration = ProjectTime(CMTimeAdd(original.duration.time, shift)) }
         do { try await install(next) } catch { self.error = error.localizedDescription }
     }
     func splitSelected() async {

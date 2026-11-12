@@ -25,7 +25,7 @@ struct TimelineEditorView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 0) {
                             ForEach(Array(model.project.clips.enumerated()), id: \.element.id) { index, clip in
-                                TimelineClipView(clip: clip, index: index,
+                                TimelineClipView(clip: clip, sourceURL: model.mediaURL(for: clip), index: index,
                                     width: max(1, clip.duration.time.seconds * pointsPerSecond),
                                     selected: model.selected == clip.id,
                                     select: { model.selected = clip.id },
