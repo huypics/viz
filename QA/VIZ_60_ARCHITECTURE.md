@@ -31,3 +31,7 @@ The continuation adds bounded asynchronous source-range thumbnail sampling and a
 ### Single-clip production effect path
 
 The single-clip editor now builds a custom AVFoundation compositor for the enabled effect and uses the same immutable settings for its player item and export session. The compositor serializes MetalPetal rendering, allocates output with the active request's render context, and uses generation-based pending-request cancellation. It explicitly rejects non-identity preferred transforms; supported orientation/color coverage and the timeline editor integration remain open. The separate DEBUG probe remains for buffer diagnostics and is not the production path.
+
+### Per-clip timeline adjustments
+
+Timeline clip metadata may contain optional adjustment settings, preserving decoding of projects saved before this field existed. The existing sequential composition is accompanied by one immutable compositor instruction per clip's half-open timeline range. Both the player item and export session receive instructions generated from the saved project. Disabled clips use neutral parameters when another clip requires compositing. Adjustment Apply is a persisted undoable transaction and rebuilds the player once; it does not yet preview slider movements live. Geometry restrictions and HDR limitations remain unchanged.

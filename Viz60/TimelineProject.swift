@@ -9,11 +9,18 @@ struct ProjectTime: Codable, Equatable {
     init(_ time: CMTime) { value = time.value; timescale = time.timescale }
     var time: CMTime { CMTime(value: value, timescale: timescale) }
 }
+struct ClipAdjustments: Codable, Equatable {
+    var enabled = false
+    var brightness: Float = 0
+    var contrast: Float = 1
+    var saturation: Float = 1
+}
 struct ProjectClip: Codable, Identifiable, Equatable {
     var id: UUID
     var filename: String
     var start: ProjectTime
     var duration: ProjectTime
+    var adjustments: ClipAdjustments? = nil
 }
 struct ProjectAudio: Codable, Identifiable, Equatable {
     var id: UUID

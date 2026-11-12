@@ -7,6 +7,7 @@ struct TimelineEditorView: View {
     @State private var pickingVideo = false
     @State private var pickingAudio = false
     @State private var pointsPerSecond = 40.0
+    @State private var adjusting = false
     var body: some View {
         VStack(spacing: 12) {
             if !model.project.clips.isEmpty {
@@ -49,6 +50,9 @@ struct TimelineEditorView: View {
                     Button("Undo") { Task { await model.undo() } }.disabled(!model.canUndo || model.busy)
                     Button("Redo") { Task { await model.redo() } }.disabled(!model.canRedo || model.busy)
                 }.font(.caption)
+                Button("Adjust selected clip") { adjusting = true }
+                    .disabled(model.selected == nil || model.busy)
+                    .accessibilityIdentifier("timeline.adjust")
                 Button("Export timeline") { Task { await model.export() } }.disabled(model.busy)
                 if let output = model.output { ShareLink("Share timeline export", item: output) }
             } else { Text("Add a video to start a timeline.").foregroundStyle(.secondary) }
@@ -71,8 +75,51 @@ struct TimelineEditorView: View {
             await model.add(.success(docs.appendingPathComponent("timeline-audio.wav")), audio: true)
         }
         #endif
+        .sheet(isPresented: $adjusting) {
+            if let clip = model.project.clips.first(where: { $0.id == model.selected }) {
+                ClipAdjustmentsSheet(clip: clip) { values in Task { await model.setAdjustments(clip.id, values) } }
+            }
+        }
         .fileImporter(isPresented: $pickingVideo, allowedContentTypes: [.movie]) { result in Task { await model.add(result, audio: false) } }
         .fileImporter(isPresented: $pickingAudio, allowedContentTypes: [.audio]) { result in Task { await model.add(result, audio: true) } }
         .alert("Unable to continue", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK") { model.error = nil } } message: { Text(model.error ?? "") }
+    }
+}
+
+
+private struct ClipAdjustmentsSheet: View {
+    let clip: ProjectClip
+    let apply: (ClipAdjustments) -> Void
+    @State private var draft: ClipAdjustments
+    @Environment(\.dismiss) private var dismiss
+    init(clip: ProjectClip, apply: @escaping (ClipAdjustments) -> Void) {
+        self.clip = clip; self.apply = apply
+        _draft = State(initialValue: clip.adjustments ?? ClipAdjustments())
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                HStack {
+                    Text("Enable adjustments")
+                    Spacer()
+                    Toggle("Enable adjustments", isOn: $draft.enabled).labelsHidden()
+                        .accessibilityIdentifier("clip.effect.enabled")
+                }
+                adjustment("Brightness", value: $draft.brightness, range: -0.5...0.5, id: "clip.effect.brightness")
+                adjustment("Contrast", value: $draft.contrast, range: 0.5...1.5, id: "clip.effect.contrast")
+                adjustment("Saturation", value: $draft.saturation, range: 0...2, id: "clip.effect.saturation")
+            }
+            .navigationTitle("Adjust clip")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Apply") { apply(draft); dismiss() }.accessibilityIdentifier("clip.effect.apply") }
+            }
+        }
+    }
+    private func adjustment(_ title: String, value: Binding<Float>, range: ClosedRange<Float>, id: String) -> some View {
+        VStack(alignment: .leading) {
+            Text("\(title): \(value.wrappedValue, specifier: "%.2f")")
+            Slider(value: value, in: range).accessibilityIdentifier(id)
+        }
     }
 }

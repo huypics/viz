@@ -58,11 +58,35 @@ import CoreMedia
     private func install(_ next: TimelineProject, remember: Bool = true) async throws {
         guard !next.clips.isEmpty else { throw TimelineError.empty }
         let built = try await store.build(next)
+        let videoComposition = try await filteredComposition(for: next, asset: built.asset)
         try store.save(next)
         if remember { history.append(project); redoHistory.removeAll() }
         let previousTime = playhead
-        player.pause(); player.replaceCurrentItem(with: AVPlayerItem(asset: built.asset)); project = next; output = nil
+        let item = AVPlayerItem(asset: built.asset)
+        item.videoComposition = videoComposition
+        player.pause(); player.replaceCurrentItem(with: item); project = next; output = nil
         seek(previousTime)
+    }
+    private func filteredComposition(for project: TimelineProject, asset: AVAsset) async throws -> AVVideoComposition? {
+        guard project.clips.contains(where: { $0.adjustments?.enabled == true }) else { return nil }
+        var cursor = CMTime.zero
+        let segments = project.clips.map { clip in
+            let range = CMTimeRange(start: cursor, duration: clip.duration.time)
+            cursor = CMTimeAdd(cursor, clip.duration.time)
+            let adjustment = clip.adjustments ?? ClipAdjustments()
+            let settings = adjustment.enabled
+                ? VideoEffectSettings(brightness: adjustment.brightness, contrast: adjustment.contrast, saturation: adjustment.saturation)
+                : VideoEffectSettings(brightness: 0, contrast: 1, saturation: 1)
+            return EffectSegment(timeRange: range, settings: settings)
+        }
+        return try await VideoEffects().composition(asset: asset, segments: segments)
+    }
+    func setAdjustments(_ id: UUID, _ adjustments: ClipAdjustments) async {
+        guard !busy, let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
+        guard project.clips[index].adjustments != adjustments else { return }
+        busy = true; defer { busy = false }
+        var next = project; next.clips[index].adjustments = adjustments
+        do { try await install(next) } catch { self.error = error.localizedDescription }
     }
     func add(_ result: Result<URL, Error>, audio: Bool) async {
         guard !busy else { return }; busy = true; defer { busy = false }
@@ -168,7 +192,7 @@ import CoreMedia
         let old = project.clips[index]
         var next = project
         next.clips[index].duration = ProjectTime(offset)
-        next.clips.insert(ProjectClip(id: UUID(), filename: old.filename, start: ProjectTime(CMTimeAdd(old.start.time, offset)), duration: ProjectTime(CMTimeSubtract(old.duration.time, offset))), at: index + 1)
+        next.clips.insert(ProjectClip(id: UUID(), filename: old.filename, start: ProjectTime(CMTimeAdd(old.start.time, offset)), duration: ProjectTime(CMTimeSubtract(old.duration.time, offset)), adjustments: old.adjustments), at: index + 1)
         busy = true; defer { busy = false }
         do { try await install(next) } catch { self.error = error.localizedDescription }
     }
@@ -196,6 +220,7 @@ import CoreMedia
         do {
             let built = try await store.build(project)
             guard let session = AVAssetExportSession(asset: built.asset, presetName: AVAssetExportPresetHighestQuality) else { throw TimelineError.missingVideo }
+            session.videoComposition = try await filteredComposition(for: project, asset: built.asset)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("timeline-\(UUID().uuidString).mp4")
             do { try await session.export(to: url, as: .mp4); output = url }
             catch { try? FileManager.default.removeItem(at: url); throw error }

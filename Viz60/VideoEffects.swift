@@ -18,9 +18,9 @@ private final class EffectInstruction: NSObject, AVVideoCompositionInstructionPr
     let containsTweening = false
     let passthroughTrackID = kCMPersistentTrackID_Invalid
     var requiredSourceTrackIDs: [NSValue]? { [NSNumber(value: trackID)] }
-    init(trackID: CMPersistentTrackID, duration: CMTime, settings: VideoEffectSettings) {
+    init(trackID: CMPersistentTrackID, timeRange: CMTimeRange, settings: VideoEffectSettings) {
         self.trackID = trackID; self.settings = settings
-        timeRange = CMTimeRange(start: .zero, duration: duration)
+        self.timeRange = timeRange
     }
 }
 
@@ -72,6 +72,11 @@ final class EffectCompositor: NSObject, AVVideoCompositing {
     }
 }
 
+struct EffectSegment {
+    let timeRange: CMTimeRange
+    let settings: VideoEffectSettings
+}
+
 final class VideoEffects {
     enum EffectError: LocalizedError {
         case noDevice, noSource, unsupportedOrientation
@@ -88,6 +93,9 @@ final class VideoEffects {
     }
     func composition(asset: AVAsset, settings: VideoEffectSettings) async throws -> AVVideoComposition {
         let duration = try await asset.load(.duration)
+        return try await composition(asset: asset, segments: [EffectSegment(timeRange: CMTimeRange(start: .zero, duration: duration), settings: settings)])
+    }
+    func composition(asset: AVAsset, segments: [EffectSegment]) async throws -> AVVideoComposition {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw EffectError.noSource }
         let size = try await track.load(.naturalSize)
         let transform = try await track.load(.preferredTransform)
@@ -97,7 +105,7 @@ final class VideoEffects {
         composition.customVideoCompositorClass = EffectCompositor.self
         composition.renderSize = size
         composition.frameDuration = rate > 0 ? CMTime(seconds: 1 / Double(rate), preferredTimescale: 60000) : CMTime(value: 1, timescale: 30)
-        composition.instructions = [EffectInstruction(trackID: track.trackID, duration: duration, settings: settings)]
+        composition.instructions = segments.map { EffectInstruction(trackID: track.trackID, timeRange: $0.timeRange, settings: $0.settings) }
         return composition
     }
 }

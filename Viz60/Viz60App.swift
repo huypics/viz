@@ -32,9 +32,13 @@ struct SliceView: View {
                                 .accessibilityIdentifier("trim.end")
                         }
                     }.padding().background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16)).disabled(editor.exporting || editor.importing)
-                    Toggle("Color treatment", isOn: $editor.effectEnabled)
-                        .disabled(editor.exporting || editor.importing)
-                        .accessibilityIdentifier("video.effect")
+                    HStack {
+                        Text("Color treatment")
+                        Spacer()
+                        Toggle("Color treatment", isOn: $editor.effectEnabled).labelsHidden()
+                            .disabled(editor.exporting || editor.importing)
+                            .accessibilityIdentifier("video.effect")
+                    }
                     Button("Export video") { Task { await editor.export() } }
                         .buttonStyle(.borderedProminent).tint(.mint)
                         .disabled(editor.exporting || editor.importing)
