@@ -35,3 +35,5 @@ The single-clip editor now builds a custom AVFoundation compositor for the enabl
 ### Per-clip timeline adjustments
 
 Timeline clip metadata may contain optional adjustment settings, preserving decoding of projects saved before this field existed. The existing sequential composition is accompanied by one immutable compositor instruction per clip's half-open timeline range. Both the player item and export session receive instructions generated from the saved project. Disabled clips use neutral parameters when another clip requires compositing. Adjustment Apply is a persisted undoable transaction and rebuilds the player once; it does not yet preview slider movements live. Geometry restrictions and HDR limitations remain unchanged.
+
+The effect compositor now applies a source track's preferred transform using MetalPetal before color adjustment, with output dimensions based on the transformed bounds. This supports the tested single-source orientation cases but does not implement per-segment mixed-geometry fitting or a persisted project canvas. Initial export/source mismatches remain under investigation; see the migration QA log.

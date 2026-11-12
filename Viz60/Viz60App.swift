@@ -75,7 +75,12 @@ struct SliceView: View {
                     await GPUDiagnostics.run(url: docs.appendingPathComponent("fixture.mp4"), report: docs.appendingPathComponent("gpu-diagnostics.txt"))
                 }
                 guard ProcessInfo.processInfo.arguments.contains("-Viz60Smoke") || ProcessInfo.processInfo.arguments.contains("-Viz60Fixture") else { return }
-                let fixture = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("fixture.mp4")
+                let arguments = ProcessInfo.processInfo.arguments
+                let fixtureName: String
+                if let index = arguments.firstIndex(of: "-Viz60FixtureName"), arguments.indices.contains(index + 1) {
+                    fixtureName = arguments[index + 1]
+                } else { fixtureName = "fixture.mp4" }
+                let fixture = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(fixtureName)
                 await editor.importVideo(.success(fixture))
                 guard ProcessInfo.processInfo.arguments.contains("-Viz60Smoke"), editor.duration.seconds > 2 else { return }
                 if ProcessInfo.processInfo.arguments.contains("-Viz60FilterSmoke") { editor.effectEnabled = true }

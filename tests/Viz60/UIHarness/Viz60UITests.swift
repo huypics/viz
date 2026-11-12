@@ -353,3 +353,19 @@ extension Viz60UITests {
         app.buttons["Cancel"].tap()
     }
 }
+
+extension Viz60UITests {
+    func testRotatedMirrorEffectReportsUnsupportedTransform() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60Fixture", "-Viz60FixtureName", "rotated-mirror-fixture.mp4"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 30))
+        expectation(for: NSPredicate(format: "value CONTAINS %@", "|completed"), evaluatedWith: app.buttons["import"])
+        waitForExpectations(timeout: 30)
+        let toggle = app.switches["video.effect"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10)); toggle.tap()
+        let alert = app.alerts["Unable to continue"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 20))
+        XCTAssertTrue(alert.staticTexts["This video has an invalid or unsupported transform."].exists)
+    }
+}

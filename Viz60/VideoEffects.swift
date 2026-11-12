@@ -14,12 +14,13 @@ private final class EffectInstruction: NSObject, AVVideoCompositionInstructionPr
     let timeRange: CMTimeRange
     let trackID: CMPersistentTrackID
     let settings: VideoEffectSettings
+    let transform: CGAffineTransform
     let enablePostProcessing = false
     let containsTweening = false
     let passthroughTrackID = kCMPersistentTrackID_Invalid
     var requiredSourceTrackIDs: [NSValue]? { [NSNumber(value: trackID)] }
-    init(trackID: CMPersistentTrackID, timeRange: CMTimeRange, settings: VideoEffectSettings) {
-        self.trackID = trackID; self.settings = settings
+    init(trackID: CMPersistentTrackID, timeRange: CMTimeRange, settings: VideoEffectSettings, transform: CGAffineTransform) {
+        self.trackID = trackID; self.settings = settings; self.transform = transform
         self.timeRange = timeRange
     }
 }
@@ -60,8 +61,9 @@ final class EffectCompositor: NSObject, AVVideoCompositing {
                 }
                 guard let context = self.context else { throw VideoEffects.EffectError.noDevice }
                 let settings = instruction.settings
-                let image = MTIImage(cvPixelBuffer: input, alphaType: .alphaIsOne)
-                    .adjusting(brightness: settings.brightness)
+                let source = MTIImage(cvPixelBuffer: input, alphaType: .alphaIsOne)
+                let oriented = instruction.transform.isIdentity ? source : source.applyingAssetTrackTransform(instruction.transform)
+                let image = oriented.adjusting(brightness: settings.brightness)
                     .adjusting(contrast: settings.contrast)
                     .adjusting(saturation: settings.saturation)
                 try context.render(image, to: output)
@@ -84,7 +86,7 @@ final class VideoEffects {
             switch self {
             case .noDevice: return "Metal is unavailable on this device."
             case .noSource: return "No video frame is available for the filter."
-            case .unsupportedOrientation: return "This filter does not yet support rotated or mirrored video."
+            case .unsupportedOrientation: return "This video has an invalid or unsupported transform."
             }
         }
     }
@@ -99,13 +101,21 @@ final class VideoEffects {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw EffectError.noSource }
         let size = try await track.load(.naturalSize)
         let transform = try await track.load(.preferredTransform)
-        guard transform.isIdentity else { throw EffectError.unsupportedOrientation }
+        let bounds = CGRect(origin: .zero, size: size).applying(transform).standardized
+        let determinant = transform.a * transform.d - transform.b * transform.c
+        guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0,
+              abs(determinant) > 0.000001 else { throw EffectError.unsupportedOrientation }
+        // MetalPetal's track-transform helper does not match AVFoundation for the
+        // tested rotated reflection. Reject it until its pixel mapping is verified.
+        guard !(determinant < 0 && (abs(transform.b) > 0.000001 || abs(transform.c) > 0.000001)) else {
+            throw EffectError.unsupportedOrientation
+        }
         let rate = try await track.load(.nominalFrameRate)
         let composition = AVMutableVideoComposition()
         composition.customVideoCompositorClass = EffectCompositor.self
-        composition.renderSize = size
+        composition.renderSize = CGSize(width: bounds.width.rounded(), height: bounds.height.rounded())
         composition.frameDuration = rate > 0 ? CMTime(seconds: 1 / Double(rate), preferredTimescale: 60000) : CMTime(value: 1, timescale: 30)
-        composition.instructions = segments.map { EffectInstruction(trackID: track.trackID, timeRange: $0.timeRange, settings: $0.settings) }
+        composition.instructions = segments.map { EffectInstruction(trackID: track.trackID, timeRange: $0.timeRange, settings: $0.settings, transform: transform) }
         return composition
     }
 }

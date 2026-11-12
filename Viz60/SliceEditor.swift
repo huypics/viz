@@ -32,13 +32,25 @@ final class SliceEditor: ObservableObject {
         effectGeneration += 1
         let generation = effectGeneration
         guard let item = player.currentItem else { return }
+#if DEBUG
+        let debugURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("effect-diagnostic.txt")
+        let itemName = (item.asset as? AVURLAsset)?.url.lastPathComponent ?? "non-url"
+        let previousTrace = String(((try? String(contentsOf: debugURL, encoding: .utf8)) ?? "").suffix(8192))
+        try? (previousTrace + "\nenabled=\(effectEnabled) source=\(source?.lastPathComponent ?? "none") item=\(itemName) generation=\(generation)").write(to: debugURL, atomically: true, encoding: .utf8)
+#endif
         if !effectEnabled { item.videoComposition = nil; _ = await player.seek(to: player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero); return }
         do {
             let composition = try await effectsProcessor().composition(asset: item.asset, settings: effectSettings)
             guard generation == effectGeneration, item === player.currentItem, effectEnabled else { return }
             item.videoComposition = composition
             _ = await player.seek(to: player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
-        } catch { if generation == effectGeneration { effectEnabled = false; self.error = error.localizedDescription } }
+        } catch {
+#if DEBUG
+            let existing = (try? String(contentsOf: debugURL, encoding: .utf8)) ?? ""
+            try? (existing + " error=\(error.localizedDescription)").write(to: debugURL, atomically: true, encoding: .utf8)
+#endif
+            if generation == effectGeneration { effectEnabled = false; self.error = error.localizedDescription }
+        }
     }
     @Published private(set) var importing = false
 #if DEBUG
@@ -60,7 +72,9 @@ final class SliceEditor: ObservableObject {
                 }
             }
         }
-        Task { await restore() }
+        // Capture before scheduling: an import may begin before the task runs.
+        let restoreGeneration = loadGeneration
+        Task { await restore(generation: restoreGeneration) }
     }
     deinit { if let timeObserver { player.removeTimeObserver(timeObserver) } }
     @discardableResult private func persist(verify: Bool = false) -> Bool {
@@ -77,8 +91,8 @@ final class SliceEditor: ObservableObject {
         }
         catch { self.error = "Could not save your edit: \(error.localizedDescription)"; return false }
     }
-    private func restore() async {
-        let generation = loadGeneration
+    private func restore(generation: Int) async {
+        guard generation == loadGeneration else { return }
         guard let data = try? Data(contentsOf: sessionURL), let session = try? JSONDecoder().decode(Session.self, from: data) else { return }
         do {
             let url = mediaDirectory.appendingPathComponent(session.filename)
@@ -182,7 +196,7 @@ final class SliceEditor: ObservableObject {
         session.timeRange = CMTimeRange(start: start, end: end)
 #if DEBUG
         let report = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("export-diagnostic.txt")
-        try? "requested=\(start.seconds),\(end.seconds) session=\(session.timeRange.start.seconds),\(session.timeRange.duration.seconds) effect=\(effectEnabled)".write(to: report, atomically: true, encoding: .utf8)
+        try? "source=\(source.lastPathComponent) outputFile=\(url.lastPathComponent) requested=\(start.seconds),\(end.seconds) session=\(session.timeRange.start.seconds),\(session.timeRange.duration.seconds) effect=\(effectEnabled)".write(to: report, atomically: true, encoding: .utf8)
 #endif
         let success = await exportLifecycle.run(operation: AVExportOperation(session: session), destination: url)
 #if DEBUG
