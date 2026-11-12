@@ -39,6 +39,15 @@ enum GPUDiagnostics {
                     let unfiltered = try context.makeCGImage(from: sourceImage)
                     let rendered = try context.makeCGImage(from: image)
                     lines.append("MetalPetalFrame=success \(rendered.width)x\(rendered.height) RGB_MAE=\(difference(unfiltered, rendered))")
+                    let outputAttributes: [String: Any] = [kCVPixelBufferIOSurfacePropertiesKey as String: [:], kCVPixelBufferMetalCompatibilityKey as String: true, kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+                    var destination: CVPixelBuffer?
+                    let allocation = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, outputAttributes as CFDictionary, &destination)
+                    guard allocation == kCVReturnSuccess, let destination else { throw Failure.reader }
+                    var destinationTexture: CVMetalTexture?
+                    let destinationStatus = cache.map { CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, $0, destination, nil, .bgra8Unorm, width, height, 0, &destinationTexture) } ?? -1
+                    try context.render(image, to: destination)
+                    let roundtrip = try context.makeCGImage(from: MTIImage(cvPixelBuffer: destination, alphaType: .alphaIsOne))
+                    lines.append("destinationAllocationCVReturn=\(allocation) destinationIOSurface=\(CVPixelBufferGetIOSurface(destination) != nil) destinationTextureCVReturn=\(destinationStatus) render=success roundtripRGB_MAE=\(difference(unfiltered, roundtrip))")
                 } catch { let ns = error as NSError; lines.append("MetalPetalFrame=error domain=\(ns.domain) code=\(ns.code) underlying=\(String(describing: ns.userInfo[NSUnderlyingErrorKey]))") }
                 reader.cancelReading()
             }
