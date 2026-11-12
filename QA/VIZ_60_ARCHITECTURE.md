@@ -41,3 +41,13 @@ The effect compositor now applies a source track's preferred transform using Met
 ### Mixed geometry and draft presentation (current)
 
 The timeline retains each source asset through track insertion, persists a canvas derived from the first clip's oriented bounds, and uses separate composition tracks plus per-clip transform instructions when geometry differs. MetalPetal applies a centered basis conversion and aspect fit onto that canvas; the same instructions serve the player and exporter. Existing matching-geometry projects retain the shared-track fast path. Adjustment drafts are generation-scoped presentation updates on the current item; Apply commits and Cancel restores project settings. Preview updates can still temporarily return stale player-output frames and have not been validated on hardware, HDR or all affine transforms. This supersedes earlier descriptions of mixed geometry and draft preview as unimplemented, not the outstanding limitations recorded in the migration QA log.
+
+### Photos, seek ownership and color policy
+
+The timeline Photos picker accepts ordered video selections through a file-backed `Transferable`, copies each provider file to temporary app storage while its URL is valid, and then calls the same owned-media import path as Files. Still images are not supported. Known PQ/HLG and BT.2020/P3-tagged inputs are rejected before timeline or single-clip installation because this SDR renderer has no validated wide-gamut pipeline; untagged and other color formats remain unverified.
+
+A proposed generation-scoped, latest-only timeline seek scheduler was withdrawn after UI position tests regressed; the prior direct-seek behavior remains. A completed AVPlayer seek is not evidence of a presented frame: timestamp-gated frame readiness and displayed-pixel freshness remain unresolved.
+
+Timeline export uses the existing cancellable export lifecycle, including cancellation during preparation; that lifecycle removes unsuccessful output. Actual in-flight AVFoundation cancellation and all resource-cleanup cases remain independently unverified until exercised.
+
+The playhead retains the native slider and adds a simultaneous track-tap gesture mapped to the current timeline duration. This is a separate interaction from seeking and does not certify frame readiness. Its inset-based mapping has only narrow simulator coverage; precision under different sizes and accessibility layouts is still open.

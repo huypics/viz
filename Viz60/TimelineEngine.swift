@@ -49,6 +49,7 @@ struct TimelineEngine {
                   CMTimeCompare(clip.sourceRange.duration, .zero) > 0,
                   CMTimeCompare(clip.sourceRange.end, duration) <= 0 else { throw TimelineError.invalidRange }
             guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw TimelineError.missingVideo }
+            try await MediaColorPolicy.validate(track)
             let size = try await track.load(.naturalSize)
             let transform = try await track.load(.preferredTransform)
             let bounds = CGRect(origin: .zero, size: size).applying(transform).standardized

@@ -9,6 +9,10 @@ import CoreMedia
     @Published var busy = false
     @Published var selected: UUID?
     @Published private(set) var output: URL?
+    @Published private(set) var exporting = false
+    @Published private(set) var exportInFlight = false
+    private let exportLifecycle = ExportLifecycle()
+    private var exportCancelled = false
     @Published private(set) var playhead = 0.0
 #if DEBUG
     @Published var seekStressStatus = "idle"
@@ -18,6 +22,12 @@ import CoreMedia
     private var draftGeneration = 0
     private var draftTask: Task<Void, Never>?
     var isScrubbing = false
+    func setScrubbing(_ active: Bool) {
+        isScrubbing = active
+#if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-Viz60SeekTrace") { NSLog("VIZ60_SEEK scrubbing %d", active ? 1 : 0) }
+#endif
+    }
     let player = AVPlayer()
     private var history: [TimelineProject] = []
     private var redoHistory: [TimelineProject] = []
@@ -60,6 +70,9 @@ import CoreMedia
 #endif
     func seek(_ seconds: Double) {
         let clamped = max(0, min(seconds, timelineDuration)); playhead = clamped
+#if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-Viz60SeekTrace") { NSLog("VIZ60_SEEK requested %.4f duration %.4f", clamped, timelineDuration) }
+#endif
         player.seek(to: CMTime(seconds: clamped, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero)
     }
     func focusSelectedClip() {
@@ -150,10 +163,13 @@ import CoreMedia
     }
     func add(_ result: Result<URL, Error>, audio: Bool) async {
         guard !busy else { return }; busy = true; defer { busy = false }
+        var copiedName: String?
         do {
             let url = try result.get(); let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
             let store = self.store
             let name = try await Task.detached { try store.copyMedia(url) }.value
+            copiedName = name
+            try Task.checkCancellation()
             let asset = AVURLAsset(url: store.directory.appendingPathComponent(name))
             let duration = try await asset.load(.duration)
             guard duration.isNumeric && duration.seconds > 0 else { throw TimelineError.invalidRange }
@@ -169,7 +185,15 @@ import CoreMedia
             }
             try await install(next)
         } catch {
-            if (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription }
+            if let copiedName {
+                // Never remove a file that might have been committed to metadata.
+                let metadataExists = FileManager.default.fileExists(atPath: store.metadata.path)
+                let saved = try? store.load()
+                let referenced = saved.map { $0.clips.contains { $0.filename == copiedName } || $0.audio.contains { $0.filename == copiedName } }
+                let safeToRemove = !metadataExists || referenced == false
+                if safeToRemove { try? FileManager.default.removeItem(at: store.directory.appendingPathComponent(copiedName)) }
+            }
+            if !(error is CancellationError) && (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription }
         }
     }
     func move(_ id: UUID, by delta: Int) async {
@@ -276,22 +300,36 @@ import CoreMedia
         catch { self.error = error.localizedDescription }
     }
     func export() async {
-        guard !busy, !project.clips.isEmpty else { return }; busy = true; defer { busy = false }
+        guard !busy, !project.clips.isEmpty else { return }
+        busy = true; exporting = true; exportCancelled = false; output = nil
+        defer { busy = false; exporting = false }
         do {
             let built = try await store.build(project)
             guard let session = AVAssetExportSession(asset: built.asset, presetName: AVAssetExportPresetHighestQuality) else { throw TimelineError.missingVideo }
             session.videoComposition = try await filteredComposition(for: project, built: built)
+            guard !exportCancelled else { return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("timeline-\(UUID().uuidString).mp4")
-            do {
-                try await session.export(to: url, as: .mp4)
+            exportInFlight = true
+            let success = await exportLifecycle.run(operation: AVExportOperation(session: session), destination: url)
+            exportInFlight = false
+            if success && !exportCancelled {
 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("-Viz60CapturePreviewParity") {
                     await TimelinePreviewProbe.capture(player: player, export: url)
                 }
 #endif
-                output = url
+                if exportCancelled { try? FileManager.default.removeItem(at: url) }
+                else { output = url }
+            } else if success {
+                try? FileManager.default.removeItem(at: url)
+            } else if case .failed(let message) = exportLifecycle.state {
+                error = message
             }
-            catch { try? FileManager.default.removeItem(at: url); throw error }
-        } catch { self.error = error.localizedDescription }
+        } catch { if !exportCancelled { self.error = error.localizedDescription } }
+    }
+    func cancelExport() {
+        guard exporting else { return }
+        exportCancelled = true
+        exportLifecycle.cancel()
     }
 }

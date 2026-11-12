@@ -476,3 +476,206 @@ extension Viz60UITests {
         export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 40))
     }
 }
+
+extension Viz60UITests {
+    func testPhotosVideoImportPersists() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let id = UUID().uuidString
+        app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60TimelineTestID", id]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let photos = app.buttons["timeline.photos"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 20)); photos.tap()
+        let video = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
+        XCTAssertTrue(video.waitForExistence(timeout: 20), "Seeded video must be present in the system Photos picker")
+        video.tap()
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10)); done.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 45)
+        let identifiers = clips.allElementsBoundByIndex.map(\.identifier)
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == identifiers }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+    }
+}
+
+extension Viz60UITests {
+    func testTimelineSeekDirectTouch() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TouchSeekFixture", "-Viz60SeekTrace", "-Viz60TimelineTestID", UUID().uuidString]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 45)
+        let slider = app.sliders["timeline.playhead"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 10))
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.43, dy: 0.5)).tap()
+        let label = app.staticTexts["timeline.time"]
+        defer { print("VIZ60_TAP_FINAL_TIME: \(label.label); SLIDER: \(slider.value ?? "nil"); FRAME: \(slider.frame)") }
+        let target = 183.0 * 0.43
+        let settled = NSPredicate { _, _ in
+            let number = label.label.replacingOccurrences(of: ",", with: ".").components(separatedBy: " ").first ?? ""
+            return abs((Double(number) ?? -1000) - target) < 3
+        }
+        expectation(for: settled, evaluatedWith: nil); waitForExpectations(timeout: 20)
+    }
+
+    func testTimelineSeekTargetPosition() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TouchSeekFixture", "-Viz60SeekTrace", "-Viz60TimelineTestID", UUID().uuidString]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 45)
+        let slider = app.sliders["timeline.playhead"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 10)); slider.adjust(toNormalizedSliderPosition: 0.43)
+        let label = app.staticTexts["timeline.time"]
+        defer { print("VIZ60_TOUCH_FINAL_TIME: \(label.label); SLIDER: \(slider.value ?? "nil"); FRAME: \(slider.frame)") }
+        let target = 183.0 * 0.43
+        let settled = NSPredicate { _, _ in
+            let number = label.label.replacingOccurrences(of: ",", with: ".").components(separatedBy: " ").first ?? ""
+            return abs((Double(number) ?? -1000) - target) < 3
+        }
+        expectation(for: settled, evaluatedWith: nil); waitForExpectations(timeout: 20)
+    }
+
+    func testTimelineTouchSeekStress() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TouchSeekFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 45)
+        let playhead = app.sliders["timeline.playhead"]
+        XCTAssertTrue(playhead.waitForExistence(timeout: 10))
+        for index in 0..<100 {
+            let fraction = index.isMultiple(of: 2) ? Double((index * 17) % 95) / 100 : Double(95 - (index * 13) % 95) / 100
+            playhead.adjust(toNormalizedSliderPosition: fraction)
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["timeline.playhead"].exists)
+        let label = app.staticTexts["timeline.time"]
+        defer { print("VIZ60_TOUCH_FINAL_TIME: \(label.label)") }
+        let target = 183.0 * 0.43
+        let settled = NSPredicate { _, _ in
+            let number = label.label.replacingOccurrences(of: ",", with: ".").components(separatedBy: " ").first ?? ""
+            return abs((Double(number) ?? -1000) - target) < 3
+        }
+        expectation(for: settled, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        XCTAssertFalse(app.alerts["Unable to continue"].exists)
+    }
+}
+
+extension Viz60UITests {
+    func testTaggedHDRImportDoesNotReplaceProject() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60Fixture"]
+        app.launch()
+        let importButton = app.buttons["import"]
+        expectation(for: NSPredicate(format: "value CONTAINS %@", "|completed"), evaluatedWith: importButton); waitForExpectations(timeout: 30)
+        let original = (importButton.value as? String ?? "").components(separatedBy: "|").first ?? ""
+        XCTAssertFalse(original.isEmpty)
+        app.terminate()
+        app.launchArguments = ["-Viz60Fixture", "-Viz60FixtureName", "hlg-fixture.mp4"]
+        app.launch()
+        let alert = app.alerts["Unable to continue"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 30), "Tagged HDR must show an explicit error")
+        XCTAssertTrue(alert.staticTexts["HDR and wide-gamut video are not supported yet. Choose an SDR video."].exists)
+        alert.buttons["OK"].tap()
+        app.terminate(); app.launchArguments = []; app.launch()
+        XCTAssertTrue(importButton.waitForExistence(timeout: 20))
+        expectation(for: NSPredicate(format: "value BEGINSWITH %@", original), evaluatedWith: importButton); waitForExpectations(timeout: 30)
+        XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
+    }
+}
+
+extension Viz60UITests {
+    func testPhotosPickerCancelKeepsTimeline() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let before = clips.allElementsBoundByIndex.map(\.identifier)
+        let photos = app.buttons["timeline.photos"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 10)); photos.tap()
+        let cancel = app.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 20)); cancel.tap()
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == before }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+    }
+}
+
+extension Viz60UITests {
+    func testTimelineRealExportCancellation() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TouchSeekFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let export = app.buttons["Export timeline"]
+        XCTAssertTrue(export.waitForExistence(timeout: 30))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 60)
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        let before = clips.allElementsBoundByIndex.map(\.identifier)
+        XCTAssertEqual(before.count, 2)
+        clips.element(boundBy: 0).tap()
+        let adjust = app.buttons["timeline.adjust"]
+        XCTAssertTrue(adjust.waitForExistence(timeout: 10)); adjust.tap()
+        let enabled = app.switches["clip.effect.enabled"]
+        XCTAssertTrue(enabled.waitForExistence(timeout: 10)); enabled.tap()
+        app.buttons["clip.effect.apply"].tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 60)
+        export.tap()
+        let active = app.staticTexts["timeline.export.active"]
+        guard active.waitForExistence(timeout: 10) else {
+            throw XCTSkip("Export completed before an in-flight operation could be observed; real cancellation remains unverified.")
+        }
+        let cancel = app.buttons["timeline.export.cancel"]
+        guard active.exists else {
+            throw XCTSkip("Export completed before the in-flight cancel control could be used.")
+        }
+        XCTAssertTrue(cancel.exists && cancel.isHittable, "In-flight export must expose a hittable cancel control")
+        guard cancel.exists && cancel.isHittable else { return }
+        cancel.tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 60)
+        XCTAssertFalse(app.buttons["Share timeline export"].exists, "A cancelled export must not publish output")
+        XCTAssertEqual(clips.allElementsBoundByIndex.map(\.identifier), before)
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == before }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        XCTAssertTrue(export.waitForExistence(timeout: 20)); export.tap()
+        XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 180), "A subsequent export must succeed")
+    }
+
+    func testPhotosOrderedVideoSelection() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let id = UUID().uuidString
+        app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60TimelineTestID", id]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let photos = app.buttons["timeline.photos"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 20)); photos.tap()
+        let images = app.images.matching(identifier: "PXGGridLayout-Info")
+        expectation(for: NSPredicate(format: "count >= 3"), evaluatedWith: images); waitForExpectations(timeout: 25)
+        // The two distinct synthetic assets are at indices 0 and 2 in the seeded
+        // simulator library; index 1 is a duplicate. Refuse an unknown library.
+        let first = images.element(boundBy: 0), second = images.element(boundBy: 2)
+        guard first.label.contains("17:51"), second.label.contains("14:58") else {
+            XCTFail("The two explicitly seeded synthetic Photos fixtures are not at the expected positions; no media was selected")
+            return
+        }
+        first.tap(); second.tap()
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10)); done.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 60)
+        let order = clips.allElementsBoundByIndex.map(\.identifier)
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == order }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+    }
+}

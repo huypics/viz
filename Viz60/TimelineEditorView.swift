@@ -1,11 +1,15 @@
 import SwiftUI
 import AVKit
 import UniformTypeIdentifiers
+import PhotosUI
 
 struct TimelineEditorView: View {
     @StateObject private var model = TimelineEditorModel()
     @State private var pickingVideo = false
     @State private var pickingAudio = false
+    @State private var photoSelection: [PhotosPickerItem] = []
+    @State private var photosImporting = false
+    @State private var photoImportTask: Task<Void, Never>?
     @State private var pointsPerSecond = 40.0
     @State private var adjusting = false
     var body: some View {
@@ -14,8 +18,16 @@ struct TimelineEditorView: View {
                 VideoPlayer(player: model.player).frame(maxHeight: 280).clipShape(RoundedRectangle(cornerRadius: 12))
                 HStack {
                     Text("\(model.playhead, specifier: "%.1f") s").font(.caption.monospacedDigit()).accessibilityIdentifier("timeline.time")
-                    Slider(value: Binding(get: { model.playhead }, set: { model.seek($0) }), in: 0...max(0.1, model.timelineDuration), onEditingChanged: { model.isScrubbing = $0 })
-                        .accessibilityIdentifier("timeline.playhead")
+                    GeometryReader { geometry in
+                        Slider(value: Binding(get: { model.playhead }, set: { model.seek($0) }), in: 0...max(0.1, model.timelineDuration), onEditingChanged: { model.setScrubbing($0) })
+                            .simultaneousGesture(SpatialTapGesture().onEnded { event in
+                                let inset = min(14.0, geometry.size.width / 2)
+                                let usable = max(1, geometry.size.width - 2 * inset)
+                                let fraction = min(1, max(0, (event.location.x - inset) / usable))
+                                model.seek(fraction * model.timelineDuration)
+                            })
+                            .accessibilityIdentifier("timeline.playhead")
+                    }.frame(height: 31)
                 }
                 Text("Video clips").frame(maxWidth: .infinity, alignment: .leading).font(.headline)
                 HStack {
@@ -59,13 +71,26 @@ struct TimelineEditorView: View {
                     .disabled(model.selected == nil || model.busy)
                     .accessibilityIdentifier("timeline.adjust")
                 Button("Export timeline") { Task { await model.export() } }.disabled(model.busy)
+                if model.exporting {
+                    if model.exportInFlight {
+                        Text("Exporting…").accessibilityIdentifier("timeline.export.active")
+                    }
+                    Button("Cancel timeline export") { model.cancelExport() }
+                        .accessibilityIdentifier("timeline.export.cancel")
+                }
                 if let output = model.output { ShareLink("Share timeline export", item: output) }
             } else { Text("Add a video to start a timeline.").foregroundStyle(.secondary) }
             HStack {
-                Button("Add video") { pickingVideo = true }.disabled(model.busy)
-                Button("Add audio") { pickingAudio = true }.disabled(model.busy || model.project.clips.isEmpty)
+                Button("Add video") { pickingVideo = true }.disabled(model.busy || photosImporting)
+                PhotosPicker(selection: $photoSelection, maxSelectionCount: 10, selectionBehavior: .ordered, matching: .videos) {
+                    Text("Video from Photos")
+                }.disabled(model.busy || photosImporting).accessibilityIdentifier("timeline.photos")
+                Button("Add audio") { pickingAudio = true }.disabled(model.busy || photosImporting || model.project.clips.isEmpty)
             }
-            if model.busy { ProgressView() }
+            if photosImporting {
+                ProgressView("Importing Photos…")
+                Button("Cancel Photos import") { photoImportTask?.cancel() }
+            } else if model.busy { ProgressView() }
 #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-Viz60SeekStress") {
                 Text(model.seekStressStatus).accessibilityIdentifier("timeline.seekStress")
@@ -81,13 +106,34 @@ struct TimelineEditorView: View {
             guard !Task.isCancelled, model.project.clips.isEmpty else { return }
             let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             let arguments = ProcessInfo.processInfo.arguments
-            let first = arguments.contains("-Viz60SeekStress") ? "timeline-stress.mp4" : (arguments.contains("-Viz60MixedTimelineFixture") ? "timeline-portrait.mp4" : "timeline-a.mp4")
+            let first = (arguments.contains("-Viz60SeekStress") || arguments.contains("-Viz60TouchSeekFixture")) ? "timeline-stress.mp4" : (arguments.contains("-Viz60MixedTimelineFixture") ? "timeline-portrait.mp4" : "timeline-a.mp4")
             await model.add(.success(docs.appendingPathComponent(first)), audio: false)
             await model.add(.success(docs.appendingPathComponent("timeline-b.mp4")), audio: false)
             await model.add(.success(docs.appendingPathComponent("timeline-audio.wav")), audio: true)
             if arguments.contains("-Viz60SeekStress") { await model.runSeekStress() }
         }
         #endif
+        .onChange(of: photoSelection) { _, items in
+            guard !items.isEmpty, !photosImporting else { return }
+            photosImporting = true
+            photoImportTask = Task {
+                defer { photosImporting = false; photoSelection = []; photoImportTask = nil }
+                for item in items {
+                    guard !Task.isCancelled else { break }
+                    do {
+                        guard let transfer = try await item.loadTransferable(type: PhotosVideoTransfer.self) else {
+                            model.error = "This Photos video is unavailable or unsupported."; break
+                        }
+                        defer { try? FileManager.default.removeItem(at: transfer.url) }
+                        try Task.checkCancellation()
+                        await model.add(.success(transfer.url), audio: false)
+                        if model.error != nil { break }
+                    } catch is CancellationError { break }
+                    catch { model.error = "Could not import this Photos video: \(error.localizedDescription)"; break }
+                }
+            }
+        }
+        .onDisappear { photoImportTask?.cancel() }
         .sheet(isPresented: $adjusting) {
             if let clip = model.project.clips.first(where: { $0.id == model.selected }) {
                 ClipAdjustmentsSheet(clip: clip,

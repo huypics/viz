@@ -106,6 +106,7 @@ final class SliceEditor: ObservableObject {
         let length = try await asset.load(.duration)
         guard length.isNumeric, length.seconds.isFinite, length.seconds >= 0.1,
               let track = try await asset.loadTracks(withMediaType: .video).first else { throw ImportError.unsupported }
+        try await MediaColorPolicy.validate(track)
         let size = try await track.load(.naturalSize)
         let transform = try await track.load(.preferredTransform)
         let oriented = CGRect(origin: .zero, size: size).applying(transform).standardized.size
