@@ -13,10 +13,61 @@ final class SliceEditor: ObservableObject {
     @Published private(set) var exporting = false
     private var source: URL?
     private let scale: CMTimeScale = 60000
+    private var timeObserver: Any?
+    @Published private(set) var importing = false
+    private var mediaDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Viz60Media", isDirectory: true)
+    }
+    private var sessionURL: URL { mediaDirectory.appendingPathComponent("session.json") }
+    private struct Session: Codable { let filename: String; let start: Double; let end: Double }
+
+    init() {
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
+            Task { @MainActor [weak self] in
+                guard let self, self.player.rate != 0, self.duration.seconds > 0 else { return }
+                if CMTimeCompare(time, self.end) >= 0 {
+                    self.player.pause()
+                    self.player.seek(to: self.start, toleranceBefore: .zero, toleranceAfter: .zero)
+                }
+            }
+        }
+        Task { await restore() }
+    }
+    deinit { if let timeObserver { player.removeTimeObserver(timeObserver) } }
+    private func persist() {
+        guard let source, duration.seconds > 0 else { return }
+        let value = Session(filename: source.lastPathComponent, start: startSeconds, end: endSeconds)
+        do { try JSONEncoder().encode(value).write(to: sessionURL, options: .atomic) }
+        catch { self.error = "Could not save your edit: \(error.localizedDescription)" }
+    }
+    private func restore() async {
+        guard let data = try? Data(contentsOf: sessionURL), let session = try? JSONDecoder().decode(Session.self, from: data) else { return }
+        do {
+            let url = mediaDirectory.appendingPathComponent(session.filename)
+            let asset = AVURLAsset(url: url)
+            try await install(asset: asset, url: url, start: session.start, end: session.end)
+        } catch { self.error = "Could not reopen your edit: \(error.localizedDescription)" }
+    }
+    private func install(asset: AVURLAsset, url: URL, start: Double, end: Double?) async throws {
+        let length = try await asset.load(.duration)
+        guard length.isNumeric, length.seconds.isFinite, length.seconds >= 0.1,
+              let track = try await asset.loadTracks(withMediaType: .video).first else { throw ImportError.unsupported }
+        let size = try await track.load(.naturalSize)
+        let transform = try await track.load(.preferredTransform)
+        let oriented = CGRect(origin: .zero, size: size).applying(transform).standardized.size
+        player.pause(); duration = .zero; source = url; output = nil
+        startSeconds = max(0, min(start, length.seconds - 0.1))
+        endSeconds = max(startSeconds + 0.1, min(end ?? length.seconds, length.seconds))
+        duration = length
+        aspectRatio = abs(oriented.width / max(oriented.height, 1))
+        player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+        _ = await player.seek(to: self.start, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
     @Published var startSeconds = 0.0 {
         didSet {
             guard duration.seconds > 0 else { return }
             if startSeconds > endSeconds - 0.1 { startSeconds = max(0, endSeconds - 0.1) }
+            output = nil; persist()
             player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero)
         }
     }
@@ -24,6 +75,7 @@ final class SliceEditor: ObservableObject {
         didSet {
             guard duration.seconds > 0 else { return }
             if endSeconds < startSeconds + 0.1 { endSeconds = min(duration.seconds, startSeconds + 0.1) }
+            output = nil; persist()
             player.seek(to: CMTimeMaximum(start, CMTimeSubtract(end, CMTime(value: 1, timescale: 30))), toleranceBefore: .zero, toleranceAfter: .zero)
         }
     }
@@ -31,34 +83,29 @@ final class SliceEditor: ObservableObject {
     var end: CMTime { CMTime(seconds: endSeconds, preferredTimescale: scale) }
 
     func importVideo(_ result: Result<URL, Error>) async {
+        guard !importing && !exporting else { return }
+        importing = true
+        defer { importing = false }
+        var copy: URL?
         do {
             let url = try result.get()
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Viz60Imports", isDirectory: true)
+            let directory = mediaDirectory
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let copy = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
-            try await Task.detached { try FileManager.default.copyItem(at: url, to: copy) }.value
-            let asset = AVURLAsset(url: copy)
-            let length = try await asset.load(.duration)
-            guard length.isNumeric, length.seconds >= 0.1, let track = try await asset.loadTracks(withMediaType: .video).first else {
-                try? FileManager.default.removeItem(at: copy)
-                throw ImportError.unsupported
-            }
-            let size = try await track.load(.naturalSize)
-            let transform = try await track.load(.preferredTransform)
-            let oriented = CGRect(origin: .zero, size: size).applying(transform).standardized.size
-            let previous = source
-            source = copy; output = nil; duration = .zero
-            startSeconds = 0; endSeconds = length.seconds; duration = length
-            aspectRatio = abs(oriented.width / max(oriented.height, 1))
-            player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
-            if let previous { try? FileManager.default.removeItem(at: previous) }
-        } catch { self.error = error.localizedDescription }
+            let destination = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
+            copy = destination
+            try await Task.detached { try FileManager.default.copyItem(at: url, to: destination) }.value
+            try await install(asset: AVURLAsset(url: destination), url: destination, start: 0, end: nil)
+            persist()
+        } catch {
+            if let copy { try? FileManager.default.removeItem(at: copy) }
+            if (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription }
+        }
     }
 
     func export() async {
-        guard let source, CMTimeCompare(end, start) > 0 else { return }
+        guard !exporting, !importing, let source, CMTimeCompare(end, start) > 0 else { return }
         let asset = AVURLAsset(url: source)
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
             error = "This video cannot be exported on this device."; return

@@ -7,3 +7,11 @@
 - FAIL / historical release blocker: legacy CoreMedia crash remains unresolved. Rewrite crash behavior is NOT TESTED.
 
 The rewrite is a separate incomplete vertical slice. A build and smoke export are not evidence of production readiness or preview/export parity. Do not distribute as a replacement for the legacy application.
+
+## 6.0 workflow follow-up
+
+On the existing iPhone 18 Pro simulator / iOS 27.2, the new isolated UI harness ran one case twice: once with a silent synthetic video and once with a separately generated 440 Hz audio/video fixture. Both runs passed. It uses a DEBUG direct fixture import; XCUITest adjusted both sliders, opened and cancelled the system Files picker, exported and relaunched. The second run also asserted both slider values after reopening. Results: `/tmp/viz60-touch.xcresult` and `/tmp/viz60-audio-touch.xcresult`. It did **not** select an item through the picker or validate a security-scoped provider.
+
+For the audio run, independently reading the exported MP4 produced duration 1.09 s for a requested approximately 0.9485–2.0387 s trim, one video track, one audio track, and 52,320 decoded 16-bit PCM samples, 52,309 nonzero. This confirms decoded audio exists for this simple tone, not exact audio timing, A/V synchronization, preview/export pixel parity or audible playback. The fixture generators and PCM inspection script are under `tests/Viz60`; their temporary media is not tracked.
+
+Imported files and the most recent trim are now stored in the rewrite app's Application Support directory, with a periodic preview stop at the trim end. Old imports are retained, so disk cleanup policy is unfinished. There is no complete project model or undo. Real file selection, repeated imports, invalid media, provider access, cancellation during export, playback range under actual user scrubbing, audio boundary timing, orientation, and frame comparison remain NOT TESTED. MetalPetal and the multitrack engine remain NOT IMPLEMENTED. Do not claim this milestone accepted.

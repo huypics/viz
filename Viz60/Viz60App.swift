@@ -34,7 +34,7 @@ struct SliceView: View {
                     }.padding().background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
                     Button("Export video") { Task { await editor.export() } }
                         .buttonStyle(.borderedProminent).tint(.mint)
-                        .disabled(editor.exporting)
+                        .disabled(editor.exporting || editor.importing)
                         .accessibilityIdentifier("export")
                     if editor.exporting { ProgressView("Exporting…") }
                     if let output = editor.output { ShareLink("Share export", item: output) }
@@ -45,16 +45,16 @@ struct SliceView: View {
                     Text("Choose a video from Files to preview and trim.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                     Spacer()
                 }
-                Button("Choose video") { importing = true }.buttonStyle(.bordered).accessibilityIdentifier("import")
+                Button("Choose video") { importing = true }.buttonStyle(.bordered).disabled(editor.exporting || editor.importing).accessibilityIdentifier("import")
             }
             .padding().frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.black).navigationTitle("Viz").navigationBarTitleDisplayMode(.inline)
             #if DEBUG
             .task {
-                guard ProcessInfo.processInfo.arguments.contains("-Viz60Smoke") else { return }
+                guard ProcessInfo.processInfo.arguments.contains("-Viz60Smoke") || ProcessInfo.processInfo.arguments.contains("-Viz60Fixture") else { return }
                 let fixture = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("fixture.mp4")
                 await editor.importVideo(.success(fixture))
-                guard editor.duration.seconds > 2 else { return }
+                guard ProcessInfo.processInfo.arguments.contains("-Viz60Smoke"), editor.duration.seconds > 2 else { return }
                 editor.startSeconds = 0.5
                 editor.endSeconds = 1.5
                 await editor.export()
