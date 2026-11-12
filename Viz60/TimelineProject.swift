@@ -29,10 +29,17 @@ struct ProjectAudio: Codable, Identifiable, Equatable {
     var duration: ProjectTime
     var timelineStart: ProjectTime
 }
+struct ProjectCanvas: Codable, Equatable {
+    var width: Double
+    var height: Double
+    var size: CGSize { CGSize(width: width, height: height) }
+    init(_ size: CGSize) { width = size.width; height = size.height }
+}
 struct TimelineProject: Codable, Equatable {
     var id = UUID()
     var clips: [ProjectClip] = []
     var audio: [ProjectAudio] = []
+    var canvas: ProjectCanvas? = nil
 }
 
 /// Single project store for the new timeline. Imported assets are owned, not temporary URLs.
@@ -58,6 +65,6 @@ struct TimelineProjectStore {
     func build(_ project: TimelineProject) async throws -> TimelineResult {
         let clips = project.clips.map { TimelineClip(url: directory.appendingPathComponent($0.filename), sourceRange: CMTimeRange(start: $0.start.time, duration: $0.duration.time)) }
         let audio = project.audio.map { TimelineAudio(url: directory.appendingPathComponent($0.filename), sourceRange: CMTimeRange(start: $0.sourceStart.time, duration: $0.duration.time), timelineStart: $0.timelineStart.time) }
-        return try await TimelineEngine.build(clips: clips, audio: audio)
+        return try await TimelineEngine.build(clips: clips, audio: audio, canvas: project.canvas?.size)
     }
 }

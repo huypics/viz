@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import Metal
 import MetalPetal
+import QuartzCore
 
 /// Shared, immutable preview and export parameters.
 struct VideoEffectSettings: Equatable {
@@ -15,12 +16,13 @@ private final class EffectInstruction: NSObject, AVVideoCompositionInstructionPr
     let trackID: CMPersistentTrackID
     let settings: VideoEffectSettings
     let transform: CGAffineTransform
+    let canvas: CGSize?
     let enablePostProcessing = false
     let containsTweening = false
     let passthroughTrackID = kCMPersistentTrackID_Invalid
     var requiredSourceTrackIDs: [NSValue]? { [NSNumber(value: trackID)] }
-    init(trackID: CMPersistentTrackID, timeRange: CMTimeRange, settings: VideoEffectSettings, transform: CGAffineTransform) {
-        self.trackID = trackID; self.settings = settings; self.transform = transform
+    init(trackID: CMPersistentTrackID, timeRange: CMTimeRange, settings: VideoEffectSettings, transform: CGAffineTransform, canvas: CGSize? = nil) {
+        self.trackID = trackID; self.settings = settings; self.transform = transform; self.canvas = canvas
         self.timeRange = timeRange
     }
 }
@@ -62,10 +64,34 @@ final class EffectCompositor: NSObject, AVVideoCompositing {
                 guard let context = self.context else { throw VideoEffects.EffectError.noDevice }
                 let settings = instruction.settings
                 let source = MTIImage(cvPixelBuffer: input, alphaType: .alphaIsOne)
-                let oriented = instruction.transform.isIdentity ? source : source.applyingAssetTrackTransform(instruction.transform)
-                let image = oriented.adjusting(brightness: settings.brightness)
+                let transform = instruction.transform
+                let oriented: MTIImage
+                if transform.isIdentity { oriented = source }
+                else {
+                    // AVFoundation uses a top-left image basis; MetalPetal's
+                    // transform viewport is centered with the opposite Y axis.
+                    let matrix = CGAffineTransform(a: transform.a, b: -transform.b,
+                                                   c: -transform.c, d: transform.d, tx: 0, ty: 0)
+                    let filter = MTITransformFilter()
+                    filter.inputImage = source
+                    filter.transform = CATransform3DMakeAffineTransform(matrix)
+                    filter.viewport = filter.minimumEnclosingViewport
+                    guard let result = filter.outputImage else { throw VideoEffects.EffectError.noSource }
+                    oriented = result
+                }
+                let adjusted = oriented.adjusting(brightness: settings.brightness)
                     .adjusting(contrast: settings.contrast)
                     .adjusting(saturation: settings.saturation)
+                let image: MTIImage
+                if let canvas = instruction.canvas, adjusted.size != canvas {
+                    let factor = min(canvas.width / adjusted.size.width, canvas.height / adjusted.size.height)
+                    let fit = MTITransformFilter()
+                    fit.inputImage = adjusted
+                    fit.transform = CATransform3DMakeScale(factor, factor, 1)
+                    fit.viewport = CGRect(x: -canvas.width / 2, y: -canvas.height / 2, width: canvas.width, height: canvas.height)
+                    guard let result = fit.outputImage else { throw VideoEffects.EffectError.noSource }
+                    image = result
+                } else { image = adjusted }
                 try context.render(image, to: output)
                 self.cancellationLock.lock(); let cancelled = requestGeneration != self.generation; self.cancellationLock.unlock()
                 if cancelled { request.finishCancelledRequest() } else { request.finish(withComposedVideoFrame: output) }
@@ -93,6 +119,18 @@ final class VideoEffects {
     init() throws {
         guard MTLCreateSystemDefaultDevice() != nil else { throw EffectError.noDevice }
     }
+    func timelineComposition(_ built: TimelineResult, settings: [VideoEffectSettings]) async throws -> AVVideoComposition {
+        guard settings.count == built.segments.count, let track = try await built.asset.loadTracks(withMediaType: .video).first else { throw EffectError.noSource }
+        let rate = try await track.load(.nominalFrameRate)
+        let composition = AVMutableVideoComposition()
+        composition.customVideoCompositorClass = EffectCompositor.self
+        composition.renderSize = built.canvas
+        composition.frameDuration = rate > 0 ? CMTime(seconds: 1 / Double(rate), preferredTimescale: 60000) : CMTime(value: 1, timescale: 30)
+        composition.instructions = zip(built.segments, settings).map { segment, setting in
+            EffectInstruction(trackID: segment.trackID, timeRange: segment.timeRange, settings: setting, transform: segment.transform, canvas: built.canvas)
+        }
+        return composition
+    }
     func composition(asset: AVAsset, settings: VideoEffectSettings) async throws -> AVVideoComposition {
         let duration = try await asset.load(.duration)
         return try await composition(asset: asset, segments: [EffectSegment(timeRange: CMTimeRange(start: .zero, duration: duration), settings: settings)])
@@ -105,11 +143,6 @@ final class VideoEffects {
         let determinant = transform.a * transform.d - transform.b * transform.c
         guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0,
               abs(determinant) > 0.000001 else { throw EffectError.unsupportedOrientation }
-        // MetalPetal's track-transform helper does not match AVFoundation for the
-        // tested rotated reflection. Reject it until its pixel mapping is verified.
-        guard !(determinant < 0 && (abs(transform.b) > 0.000001 || abs(transform.c) > 0.000001)) else {
-            throw EffectError.unsupportedOrientation
-        }
         let rate = try await track.load(.nominalFrameRate)
         let composition = AVMutableVideoComposition()
         composition.customVideoCompositorClass = EffectCompositor.self

@@ -342,6 +342,8 @@ extension Viz60UITests {
         redo.tap()
         let export = app.buttons["Export timeline"]
         expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        let timeLabel = app.staticTexts["timeline.time"].label.replacingOccurrences(of: ",", with: ".").components(separatedBy: " ").first ?? ""
+        XCTAssertGreaterThanOrEqual(Double(timeLabel) ?? -1, 3.0, "Adjusting the second clip should focus its timeline interval")
         export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 40))
         app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
         expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
@@ -355,7 +357,7 @@ extension Viz60UITests {
 }
 
 extension Viz60UITests {
-    func testRotatedMirrorEffectReportsUnsupportedTransform() throws {
+    func testRotatedMirrorEffectExports() throws {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
         app.launchArguments = ["-Viz60Fixture", "-Viz60FixtureName", "rotated-mirror-fixture.mp4"]
         app.launch()
@@ -364,8 +366,113 @@ extension Viz60UITests {
         waitForExpectations(timeout: 30)
         let toggle = app.switches["video.effect"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10)); toggle.tap()
-        let alert = app.alerts["Unable to continue"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 20))
-        XCTAssertTrue(alert.staticTexts["This video has an invalid or unsupported transform."].exists)
+        XCTAssertEqual(toggle.value as? String, "1")
+        XCTAssertFalse(app.alerts["Unable to continue"].exists)
+        app.buttons["export"].tap()
+        XCTAssertTrue(app.buttons["Share export"].waitForExistence(timeout: 40))
+        XCTAssertFalse(app.alerts["Unable to continue"].exists)
+    }
+}
+
+extension Viz60UITests {
+    func testMixedGeometryReorderExportAndReopen() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let id = UUID().uuidString
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60CapturePreviewParity", "-Viz60TimelineTestID", id]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let original = clips.allElementsBoundByIndex.map(\.identifier)
+        let first = clips.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let last = clips.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        first.press(forDuration: 1, thenDragTo: last)
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == original.reversed() }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        clips.element(boundBy: 0).tap()
+        let adjust = app.buttons["timeline.adjust"]
+        XCTAssertTrue(adjust.waitForExistence(timeout: 10)); adjust.tap()
+        let enabled = app.switches["clip.effect.enabled"]
+        XCTAssertTrue(enabled.waitForExistence(timeout: 10)); enabled.tap()
+        app.sliders["clip.effect.brightness"].adjust(toNormalizedSliderPosition: 0.65)
+        app.buttons["clip.effect.apply"].tap()
+        expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: adjust); waitForExpectations(timeout: 30)
+        clips.element(boundBy: 1).tap(); adjust.tap()
+        XCTAssertTrue(enabled.waitForExistence(timeout: 10)); enabled.tap()
+        app.sliders["clip.effect.contrast"].adjust(toNormalizedSliderPosition: 0.65)
+        app.buttons["clip.effect.apply"].tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 40))
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == original.reversed() }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+    }
+}
+
+extension Viz60UITests {
+    func testAdjustmentDraftCancelPreservesProject() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let id = UUID().uuidString
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60TimelineTestID", id]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        clips.element(boundBy: 0).tap()
+        let adjust = app.buttons["timeline.adjust"]; XCTAssertTrue(adjust.waitForExistence(timeout: 10)); adjust.tap()
+        let toggle = app.switches["clip.effect.enabled"]; XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        let before = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); before.name = "draft-before"; before.lifetime = .keepAlways; add(before)
+        toggle.tap()
+        let slider = app.sliders["clip.effect.brightness"]; XCTAssertTrue(slider.exists)
+        slider.adjust(toNormalizedSliderPosition: 0.85)
+        let after = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); after.name = "draft-after"; after.lifetime = .keepAlways; add(after)
+        app.sliders["clip.effect.contrast"].adjust(toNormalizedSliderPosition: 0.8)
+        let contrast = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); contrast.name = "draft-contrast"; contrast.lifetime = .keepAlways; add(contrast)
+        app.sliders["clip.effect.saturation"].adjust(toNormalizedSliderPosition: 0.2)
+        let saturation = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); saturation.name = "draft-saturation"; saturation.lifetime = .keepAlways; add(saturation)
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(adjust.waitForExistence(timeout: 10)); adjust.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertEqual(String(describing: toggle.value ?? "nil"), "0", "Cancel must leave the saved setting disabled")
+        let restored = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); restored.name = "draft-restored"; restored.lifetime = .keepAlways; add(restored)
+        app.buttons["Cancel"].tap()
+    }
+}
+
+extension Viz60UITests {
+    func testTimelineSequentialSeekStress() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60SeekStress", "-Viz60TimelineTestID", UUID().uuidString]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let status = app.staticTexts["timeline.seekStress"]
+        XCTAssertTrue(status.waitForExistence(timeout: 30))
+        expectation(for: NSPredicate(format: "label == %@", "passed"), evaluatedWith: status)
+        waitForExpectations(timeout: 180)
+    }
+}
+
+extension Viz60UITests {
+    func testSquareCanvasExportAndReopen() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let id = UUID().uuidString
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60TimelineTestID", id]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let canvas = app.buttons["timeline.canvas"]
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10)); canvas.tap()
+        let square = app.buttons["1:1"]; XCTAssertTrue(square.waitForExistence(timeout: 10)); square.tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 40))
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 40))
     }
 }

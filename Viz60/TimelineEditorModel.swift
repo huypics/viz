@@ -10,7 +10,13 @@ import CoreMedia
     @Published var selected: UUID?
     @Published private(set) var output: URL?
     @Published private(set) var playhead = 0.0
+#if DEBUG
+    @Published var seekStressStatus = "idle"
+#endif
     private var observer: Any?
+    private var builtTimeline: TimelineResult?
+    private var draftGeneration = 0
+    private var draftTask: Task<Void, Never>?
     var isScrubbing = false
     let player = AVPlayer()
     private var history: [TimelineProject] = []
@@ -46,9 +52,24 @@ import CoreMedia
         busy = true; Task { await reopen(); busy = false }
     }
     deinit { if let observer { player.removeTimeObserver(observer) } }
+#if DEBUG
+    func runSeekStress() async {
+        seekStressStatus = "running"
+        seekStressStatus = await TimelineSeekStressProbe.run(player: player) ? "passed" : "failed"
+    }
+#endif
     func seek(_ seconds: Double) {
         let clamped = max(0, min(seconds, timelineDuration)); playhead = clamped
         player.seek(to: CMTime(seconds: clamped, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+    func focusSelectedClip() {
+        guard let selected, let index = project.clips.firstIndex(where: { $0.id == selected }) else { return }
+        let start = project.clips.prefix(index).reduce(0.0) { $0 + $1.duration.time.seconds }
+        let length = project.clips[index].duration.time.seconds
+        guard length.isFinite, length > 0 else { return }
+        if playhead < start || playhead >= start + length {
+            seek(start + min(0.05, length / 2))
+        }
     }
     private func reopen() async {
         guard FileManager.default.fileExists(atPath: store.metadata.path) else { return }
@@ -57,29 +78,68 @@ import CoreMedia
     }
     private func install(_ next: TimelineProject, remember: Bool = true) async throws {
         guard !next.clips.isEmpty else { throw TimelineError.empty }
+        draftGeneration += 1; draftTask?.cancel(); draftTask = nil
         let built = try await store.build(next)
-        let videoComposition = try await filteredComposition(for: next, asset: built.asset)
-        try store.save(next)
+        let videoComposition = try await filteredComposition(for: next, built: built)
+        var saved = next
+        if saved.canvas == nil { saved.canvas = ProjectCanvas(built.canvas) }
+        try store.save(saved)
         if remember { history.append(project); redoHistory.removeAll() }
         let previousTime = playhead
         let item = AVPlayerItem(asset: built.asset)
         item.videoComposition = videoComposition
-        player.pause(); player.replaceCurrentItem(with: item); project = next; output = nil
+        player.pause(); player.replaceCurrentItem(with: item); builtTimeline = built; project = saved; output = nil
         seek(previousTime)
     }
-    private func filteredComposition(for project: TimelineProject, asset: AVAsset) async throws -> AVVideoComposition? {
-        guard project.clips.contains(where: { $0.adjustments?.enabled == true }) else { return nil }
-        var cursor = CMTime.zero
-        let segments = project.clips.map { clip in
-            let range = CMTimeRange(start: cursor, duration: clip.duration.time)
-            cursor = CMTimeAdd(cursor, clip.duration.time)
+    private func filteredComposition(for project: TimelineProject, built: TimelineResult) async throws -> AVVideoComposition? {
+        let hasEffects = project.clips.contains { $0.adjustments?.enabled == true }
+        guard hasEffects || built.requiresCanvasComposition else { return nil }
+        let settings = project.clips.map { clip in
             let adjustment = clip.adjustments ?? ClipAdjustments()
-            let settings = adjustment.enabled
+            return adjustment.enabled
                 ? VideoEffectSettings(brightness: adjustment.brightness, contrast: adjustment.contrast, saturation: adjustment.saturation)
                 : VideoEffectSettings(brightness: 0, contrast: 1, saturation: 1)
-            return EffectSegment(timeRange: range, settings: settings)
         }
-        return try await VideoEffects().composition(asset: asset, segments: segments)
+        return try await VideoEffects().timelineComposition(built, settings: settings)
+    }
+    /// A draft changes only presentation. The stored project and history are untouched.
+    func previewAdjustments(_ id: UUID, _ adjustments: ClipAdjustments) {
+        guard !busy, let index = project.clips.firstIndex(where: { $0.id == id }),
+              let built = builtTimeline, let item = player.currentItem else { return }
+        var snapshot = project
+        snapshot.clips[index].adjustments = adjustments
+        draftGeneration += 1
+        let generation = draftGeneration
+        draftTask?.cancel()
+        draftTask = Task {
+            do {
+                let composition = try await filteredComposition(for: snapshot, built: built)
+                guard !Task.isCancelled, generation == draftGeneration, player.currentItem === item else { return }
+                item.videoComposition = composition
+                if player.rate == 0 {
+                    let current = player.currentTime()
+                    _ = await player.seek(to: current, toleranceBefore: .zero, toleranceAfter: .zero)
+                }
+            } catch {
+                if !Task.isCancelled, generation == draftGeneration { self.error = error.localizedDescription }
+            }
+        }
+    }
+    func discardAdjustmentDraft(_ id: UUID) {
+        guard let clip = project.clips.first(where: { $0.id == id }) else { return }
+        previewAdjustments(id, clip.adjustments ?? ClipAdjustments())
+    }
+    func setCanvasAspect(width: Double, height: Double) async {
+        guard !busy, let canvas = project.canvas, width > 0, height > 0 else { return }
+        let longSide = max(canvas.width, canvas.height)
+        guard longSide.isFinite, longSide >= 2 else { return }
+        func even(_ value: Double) -> Double { max(2, (value / 2).rounded() * 2) }
+        let scale = longSide / max(width, height)
+        let size = CGSize(width: even(width * scale), height: even(height * scale))
+        guard canvas.size != size else { return }
+        var next = project; next.canvas = ProjectCanvas(size)
+        busy = true; defer { busy = false }
+        do { try await install(next) } catch { self.error = error.localizedDescription }
     }
     func setAdjustments(_ id: UUID, _ adjustments: ClipAdjustments) async {
         guard !busy, let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
@@ -220,9 +280,17 @@ import CoreMedia
         do {
             let built = try await store.build(project)
             guard let session = AVAssetExportSession(asset: built.asset, presetName: AVAssetExportPresetHighestQuality) else { throw TimelineError.missingVideo }
-            session.videoComposition = try await filteredComposition(for: project, asset: built.asset)
+            session.videoComposition = try await filteredComposition(for: project, built: built)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("timeline-\(UUID().uuidString).mp4")
-            do { try await session.export(to: url, as: .mp4); output = url }
+            do {
+                try await session.export(to: url, as: .mp4)
+#if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-Viz60CapturePreviewParity") {
+                    await TimelinePreviewProbe.capture(player: player, export: url)
+                }
+#endif
+                output = url
+            }
             catch { try? FileManager.default.removeItem(at: url); throw error }
         } catch { self.error = error.localizedDescription }
     }

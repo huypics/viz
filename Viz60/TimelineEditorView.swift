@@ -13,7 +13,7 @@ struct TimelineEditorView: View {
             if !model.project.clips.isEmpty {
                 VideoPlayer(player: model.player).frame(maxHeight: 280).clipShape(RoundedRectangle(cornerRadius: 12))
                 HStack {
-                    Text("\(model.playhead, specifier: "%.1f") s").font(.caption.monospacedDigit())
+                    Text("\(model.playhead, specifier: "%.1f") s").font(.caption.monospacedDigit()).accessibilityIdentifier("timeline.time")
                     Slider(value: Binding(get: { model.playhead }, set: { model.seek($0) }), in: 0...max(0.1, model.timelineDuration), onEditingChanged: { model.isScrubbing = $0 })
                         .accessibilityIdentifier("timeline.playhead")
                 }
@@ -21,6 +21,11 @@ struct TimelineEditorView: View {
                 HStack {
                     Text("Zoom").font(.caption)
                     Slider(value: $pointsPerSecond, in: 25...100).accessibilityIdentifier("timeline.zoom")
+                    Menu("Canvas") {
+                        Button("9:16") { Task { await model.setCanvasAspect(width: 9, height: 16) } }
+                        Button("16:9") { Task { await model.setCanvasAspect(width: 16, height: 9) } }
+                        Button("1:1") { Task { await model.setCanvasAspect(width: 1, height: 1) } }
+                    }.disabled(model.busy).accessibilityIdentifier("timeline.canvas")
                 }
                 ScrollView(.horizontal) {
                     VStack(alignment: .leading, spacing: 5) {
@@ -50,7 +55,7 @@ struct TimelineEditorView: View {
                     Button("Undo") { Task { await model.undo() } }.disabled(!model.canUndo || model.busy)
                     Button("Redo") { Task { await model.redo() } }.disabled(!model.canRedo || model.busy)
                 }.font(.caption)
-                Button("Adjust selected clip") { adjusting = true }
+                Button("Adjust selected clip") { model.focusSelectedClip(); adjusting = true }
                     .disabled(model.selected == nil || model.busy)
                     .accessibilityIdentifier("timeline.adjust")
                 Button("Export timeline") { Task { await model.export() } }.disabled(model.busy)
@@ -61,6 +66,11 @@ struct TimelineEditorView: View {
                 Button("Add audio") { pickingAudio = true }.disabled(model.busy || model.project.clips.isEmpty)
             }
             if model.busy { ProgressView() }
+#if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-Viz60SeekStress") {
+                Text(model.seekStressStatus).accessibilityIdentifier("timeline.seekStress")
+            }
+#endif
         }
         .padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
         .navigationTitle("Timeline")
@@ -70,14 +80,21 @@ struct TimelineEditorView: View {
             while model.busy && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
             guard !Task.isCancelled, model.project.clips.isEmpty else { return }
             let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            await model.add(.success(docs.appendingPathComponent("timeline-a.mp4")), audio: false)
+            let arguments = ProcessInfo.processInfo.arguments
+            let first = arguments.contains("-Viz60SeekStress") ? "timeline-stress.mp4" : (arguments.contains("-Viz60MixedTimelineFixture") ? "timeline-portrait.mp4" : "timeline-a.mp4")
+            await model.add(.success(docs.appendingPathComponent(first)), audio: false)
             await model.add(.success(docs.appendingPathComponent("timeline-b.mp4")), audio: false)
             await model.add(.success(docs.appendingPathComponent("timeline-audio.wav")), audio: true)
+            if arguments.contains("-Viz60SeekStress") { await model.runSeekStress() }
         }
         #endif
         .sheet(isPresented: $adjusting) {
             if let clip = model.project.clips.first(where: { $0.id == model.selected }) {
-                ClipAdjustmentsSheet(clip: clip) { values in Task { await model.setAdjustments(clip.id, values) } }
+                ClipAdjustmentsSheet(clip: clip,
+                    preview: { model.previewAdjustments(clip.id, $0) },
+                    cancel: { model.discardAdjustmentDraft(clip.id) },
+                    apply: { values in Task { await model.setAdjustments(clip.id, values) } })
+                    .presentationDetents([.medium, .large])
             }
         }
         .fileImporter(isPresented: $pickingVideo, allowedContentTypes: [.movie]) { result in Task { await model.add(result, audio: false) } }
@@ -89,11 +106,14 @@ struct TimelineEditorView: View {
 
 private struct ClipAdjustmentsSheet: View {
     let clip: ProjectClip
+    let preview: (ClipAdjustments) -> Void
+    let cancel: () -> Void
     let apply: (ClipAdjustments) -> Void
     @State private var draft: ClipAdjustments
+    @State private var applied = false
     @Environment(\.dismiss) private var dismiss
-    init(clip: ProjectClip, apply: @escaping (ClipAdjustments) -> Void) {
-        self.clip = clip; self.apply = apply
+    init(clip: ProjectClip, preview: @escaping (ClipAdjustments) -> Void, cancel: @escaping () -> Void, apply: @escaping (ClipAdjustments) -> Void) {
+        self.clip = clip; self.preview = preview; self.cancel = cancel; self.apply = apply
         _draft = State(initialValue: clip.adjustments ?? ClipAdjustments())
     }
     var body: some View {
@@ -112,9 +132,11 @@ private struct ClipAdjustmentsSheet: View {
             .navigationTitle("Adjust clip")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Apply") { apply(draft); dismiss() }.accessibilityIdentifier("clip.effect.apply") }
+                ToolbarItem(placement: .confirmationAction) { Button("Apply") { applied = true; apply(draft); dismiss() }.accessibilityIdentifier("clip.effect.apply") }
             }
         }
+        .onChange(of: draft) { _, value in preview(value) }
+        .onDisappear { if !applied { cancel() } }
     }
     private func adjustment(_ title: String, value: Binding<Float>, range: ClosedRange<Float>, id: String) -> some View {
         VStack(alignment: .leading) {
