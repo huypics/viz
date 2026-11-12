@@ -2,7 +2,7 @@ import Foundation
 import AVFoundation
 import CoreMedia
 
-struct TimelineClip { let url: URL; let sourceRange: CMTimeRange }
+struct TimelineClip { let url: URL; let sourceRange: CMTimeRange; var isStill = false }
 struct TimelineAudio { let url: URL; let sourceRange: CMTimeRange; let timelineStart: CMTime }
 struct TimelineVideoSegment {
     let trackID: CMPersistentTrackID
@@ -47,7 +47,7 @@ struct TimelineEngine {
             let duration = try await asset.load(.duration)
             guard clip.sourceRange.isValid, CMTimeCompare(clip.sourceRange.start, .zero) >= 0,
                   CMTimeCompare(clip.sourceRange.duration, .zero) > 0,
-                  CMTimeCompare(clip.sourceRange.end, duration) <= 0 else { throw TimelineError.invalidRange }
+                  (clip.isStill || CMTimeCompare(clip.sourceRange.end, duration) <= 0) else { throw TimelineError.invalidRange }
             guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw TimelineError.missingVideo }
             try await MediaColorPolicy.validate(track)
             let size = try await track.load(.naturalSize)
@@ -75,7 +75,14 @@ struct TimelineEngine {
             if shared == nil && CMTimeCompare(cursor, .zero) > 0 {
                 video.insertEmptyTimeRange(CMTimeRange(start: .zero, duration: cursor))
             }
-            try video.insertTimeRange(entry.clip.sourceRange, of: entry.track, at: cursor)
+            if entry.clip.isStill {
+                let sourceDuration = try await entry.asset.load(.duration)
+                let range = CMTimeRange(start: .zero, duration: sourceDuration)
+                try video.insertTimeRange(range, of: entry.track, at: cursor)
+                video.scaleTimeRange(CMTimeRange(start: cursor, duration: sourceDuration), toDuration: entry.clip.sourceRange.duration)
+            } else {
+                try video.insertTimeRange(entry.clip.sourceRange, of: entry.track, at: cursor)
+            }
             segments.append(TimelineVideoSegment(trackID: video.trackID, timeRange: CMTimeRange(start: cursor, duration: entry.clip.sourceRange.duration), transform: entry.transform))
             if let sourceAudio = try await entry.asset.loadTracks(withMediaType: .audio).first,
                let target = result.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {

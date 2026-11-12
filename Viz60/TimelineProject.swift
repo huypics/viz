@@ -21,6 +21,9 @@ struct ProjectClip: Codable, Identifiable, Equatable {
     var start: ProjectTime
     var duration: ProjectTime
     var adjustments: ClipAdjustments? = nil
+    /// The app-owned original when this visual clip was imported as a photo.
+    /// `filename` is its derived video source used by the shared compositor.
+    var originalImage: String? = nil
 }
 struct ProjectAudio: Codable, Identifiable, Equatable {
     var id: UUID
@@ -63,7 +66,7 @@ struct TimelineProjectStore {
         return filename
     }
     func build(_ project: TimelineProject) async throws -> TimelineResult {
-        let clips = project.clips.map { TimelineClip(url: directory.appendingPathComponent($0.filename), sourceRange: CMTimeRange(start: $0.start.time, duration: $0.duration.time)) }
+        let clips = project.clips.map { TimelineClip(url: directory.appendingPathComponent($0.filename), sourceRange: CMTimeRange(start: $0.start.time, duration: $0.duration.time), isStill: $0.originalImage != nil) }
         let audio = project.audio.map { TimelineAudio(url: directory.appendingPathComponent($0.filename), sourceRange: CMTimeRange(start: $0.sourceStart.time, duration: $0.duration.time), timelineStart: $0.timelineStart.time) }
         return try await TimelineEngine.build(clips: clips, audio: audio, canvas: project.canvas?.size)
     }

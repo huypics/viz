@@ -16,6 +16,14 @@ struct TimelineEditorView: View {
         VStack(spacing: 12) {
             if !model.project.clips.isEmpty {
                 VideoPlayer(player: model.player).frame(maxHeight: 280).clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(alignment: .bottom) {
+                        if model.seekFailed {
+                            Text("Unable to seek. Try again.").font(.caption).padding(6)
+                                .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 6))
+                                .accessibilityIdentifier("timeline.seek.failed")
+                                .allowsHitTesting(false)
+                        }
+                    }
                 HStack {
                     Text("\(model.playhead, specifier: "%.1f") s").font(.caption.monospacedDigit()).frame(width: 72, alignment: .leading).accessibilityIdentifier("timeline.time")
                     TimelinePlayheadSlider(position: model.playhead, duration: model.timelineDuration,
@@ -60,6 +68,18 @@ struct TimelineEditorView: View {
                     Button("Undo") { Task { await model.undo() } }.disabled(!model.canUndo || model.busy)
                     Button("Redo") { Task { await model.redo() } }.disabled(!model.canRedo || model.busy)
                 }.font(.caption)
+                if let selected = model.project.clips.first(where: { $0.id == model.selected }), selected.originalImage != nil {
+                    HStack {
+                        Text("Photo: \(selected.duration.time.seconds, specifier: "%.1f") s")
+                            .accessibilityIdentifier("timeline.photo.duration")
+                        Button("− 0.5 s") { Task { await model.changePhotoDuration(selected.id, delta: -0.5) } }
+                            .accessibilityIdentifier("timeline.photo.shorten")
+                        Button("+ 0.5 s") { Task { await model.changePhotoDuration(selected.id, delta: 0.5) } }
+                            .accessibilityIdentifier("timeline.photo.extend")
+                        Button("Duplicate") { Task { await model.duplicateSelected() } }
+                            .accessibilityIdentifier("timeline.photo.duplicate")
+                    }.font(.caption).disabled(model.busy)
+                }
                 Button("Adjust selected clip") { model.focusSelectedClip(); adjusting = true }
                     .disabled(model.selected == nil || model.busy)
                     .accessibilityIdentifier("timeline.adjust")
@@ -75,8 +95,8 @@ struct TimelineEditorView: View {
             } else { Text("Add a video to start a timeline.").foregroundStyle(.secondary) }
             HStack {
                 Button("Add video") { pickingVideo = true }.disabled(model.busy || photosImporting)
-                PhotosPicker(selection: $photoSelection, maxSelectionCount: 10, selectionBehavior: .ordered, matching: .videos) {
-                    Text("Video from Photos")
+                PhotosPicker(selection: $photoSelection, maxSelectionCount: 10, selectionBehavior: .ordered, matching: .any(of: [.videos, .images])) {
+                    Text("Photos & videos")
                 }.disabled(model.busy || photosImporting).accessibilityIdentifier("timeline.photos")
                 Button("Add audio") { pickingAudio = true }.disabled(model.busy || photosImporting || model.project.clips.isEmpty)
             }
@@ -114,12 +134,21 @@ struct TimelineEditorView: View {
                 for item in items {
                     guard !Task.isCancelled else { break }
                     do {
-                        guard let transfer = try await item.loadTransferable(type: PhotosVideoTransfer.self) else {
-                            model.error = "This Photos video is unavailable or unsupported."; break
+                        if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+                            guard let transfer = try await item.loadTransferable(type: PhotosVideoTransfer.self) else {
+                                model.error = "This Photos video is unavailable or unsupported."; break
+                            }
+                            defer { try? FileManager.default.removeItem(at: transfer.url) }
+                            try Task.checkCancellation()
+                            await model.add(.success(transfer.url), audio: false)
+                        } else {
+                            guard let transfer = try await item.loadTransferable(type: PhotosImageTransfer.self) else {
+                                model.error = "This Photos image is unavailable or unsupported."; break
+                            }
+                            defer { try? FileManager.default.removeItem(at: transfer.url) }
+                            try Task.checkCancellation()
+                            await model.addPhoto(transfer.url)
                         }
-                        defer { try? FileManager.default.removeItem(at: transfer.url) }
-                        try Task.checkCancellation()
-                        await model.add(.success(transfer.url), audio: false)
                         if model.error != nil { break }
                     } catch is CancellationError { break }
                     catch { model.error = "Could not import this Photos video: \(error.localizedDescription)"; break }

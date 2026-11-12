@@ -478,6 +478,115 @@ extension Viz60UITests {
 }
 
 extension Viz60UITests {
+    func testPhotosStillBetweenVideos() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60CapturePreviewParity", "-Viz60TimelineTestID", UUID().uuidString]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let picker = app.buttons["timeline.photos"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 20)); picker.tap()
+        let grid = app.images.matching(identifier: "PXGGridLayout-Info")
+        let videos = grid.matching(NSPredicate(format: "label BEGINSWITH %@", "Video"))
+        let photos = grid.matching(NSPredicate(format: "NOT (label BEGINSWITH %@)", "Video"))
+        expectation(for: NSPredicate(format: "count >= 3"), evaluatedWith: videos); waitForExpectations(timeout: 25)
+        XCTAssertTrue(photos.firstMatch.waitForExistence(timeout: 10))
+        let first = videos.element(boundBy: 0), third = videos.element(boundBy: 2), photo = photos.firstMatch
+        guard first.label.contains("17:51"), third.label.contains("14:58"), photo.label.contains("22:12") else {
+            XCTFail("The seeded synthetic photo/video fixtures are not identifiable; no media was selected")
+            return
+        }
+        first.tap(); photo.tap(); third.tap()
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10)); done.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: clips); waitForExpectations(timeout: 120)
+        let ids = clips.allElementsBoundByIndex.map(\.identifier)
+        let addAudio = app.buttons["Add audio"]
+        XCTAssertTrue(addAudio.waitForExistence(timeout: 20)); addAudio.tap()
+        let browse = app.buttons["Browse"]
+        if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]
+        if phone.waitForExistence(timeout: 3) { phone.tap() }
+        let audioFile = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "viz60-audio-marker")).firstMatch
+        XCTAssertTrue(audioFile.waitForExistence(timeout: 20)); audioFile.tap()
+        let audio = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.audio.")).firstMatch
+        XCTAssertTrue(audio.waitForExistence(timeout: 40))
+        let audioInitial = audio.value as? String ?? ""
+        let audioPoint = audio.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        audioPoint.press(forDuration: 0.1, thenDragTo: audioPoint.withOffset(CGVector(dx: 100, dy: 0)))
+        expectation(for: NSPredicate { _, _ in (audio.value as? String ?? "") != audioInitial }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let audioBeforeTrim = audio.value as? String ?? ""
+        let audioEnd = app.descendants(matching: .any)["timeline.audio.trim.end"]
+        XCTAssertTrue(audioEnd.waitForExistence(timeout: 10))
+        let audioEndPoint = audioEnd.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        audioEndPoint.press(forDuration: 0.1, thenDragTo: audioEndPoint.withOffset(CGVector(dx: -20, dy: 0)))
+        expectation(for: NSPredicate { _, _ in (audio.value as? String ?? "") != audioBeforeTrim }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let savedAudio = audio.value as? String
+        clips.element(boundBy: 1).tap()
+        let duration = app.staticTexts["timeline.photo.duration"], extend = app.buttons["timeline.photo.extend"]
+        XCTAssertTrue(extend.waitForExistence(timeout: 20)); extend.tap()
+        let longer = NSPredicate { _, _ in duration.label.replacingOccurrences(of: ",", with: ".").contains("3.5") }
+        expectation(for: longer, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let end = app.descendants(matching: .any)["timeline.trim.end"]
+        XCTAssertTrue(end.waitForExistence(timeout: 10))
+        let endPoint = end.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        endPoint.press(forDuration: 0.1, thenDragTo: endPoint.withOffset(CGVector(dx: -20, dy: 0)))
+        let trimmed = NSPredicate { _, _ in duration.label.replacingOccurrences(of: ",", with: ".").contains("3.0") }
+        expectation(for: trimmed, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        extend.tap(); expectation(for: longer, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let photoPoint = clips.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let firstClip = clips.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        photoPoint.press(forDuration: 1, thenDragTo: firstClip)
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == [ids[1], ids[0], ids[2]] }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let moved = clips.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let secondClip = clips.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        moved.press(forDuration: 1, thenDragTo: secondClip)
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == ids }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        clips.element(boundBy: 1).tap()
+        let adjust = app.buttons["timeline.adjust"]
+        XCTAssertTrue(adjust.waitForExistence(timeout: 10)); adjust.tap()
+        let enabled = app.switches["clip.effect.enabled"]
+        XCTAssertTrue(enabled.waitForExistence(timeout: 10)); enabled.tap()
+        app.sliders["clip.effect.brightness"].adjust(toNormalizedSliderPosition: 0.7)
+        app.buttons["clip.effect.apply"].tap()
+        let playhead = app.sliders["timeline.playhead"]
+        XCTAssertTrue(playhead.waitForExistence(timeout: 20))
+        playhead.coordinate(withNormalizedOffset: CGVector(dx: 4.0 / 9.5, dy: 0.5)).tap()
+        let split = app.buttons["Split"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: split); waitForExpectations(timeout: 30)
+        split.tap(); expectation(for: NSPredicate(format: "count == 4"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let undo = app.buttons["Undo"], redo = app.buttons["Redo"]
+        undo.tap(); expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == ids }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        redo.tap(); expectation(for: NSPredicate(format: "count == 4"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        undo.tap(); expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == ids }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        clips.element(boundBy: 1).tap()
+        let duplicate = app.buttons["timeline.photo.duplicate"]
+        XCTAssertTrue(duplicate.waitForExistence(timeout: 30)); duplicate.tap()
+        expectation(for: NSPredicate(format: "count == 4"), evaluatedWith: clips); waitForExpectations(timeout: 40)
+        XCTAssertTrue(undo.waitForExistence(timeout: 10)); undo.tap()
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == ids }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        redo.tap(); expectation(for: NSPredicate(format: "count == 4"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        undo.tap(); expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == ids }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        clips.element(boundBy: 1).tap()
+        let delete = app.buttons["Delete"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: delete); waitForExpectations(timeout: 20)
+        delete.tap(); expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        undo.tap(); expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == ids }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        redo.tap(); expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        undo.tap(); expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == ids }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 90))
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == ids }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        XCTAssertEqual(audio.value as? String, savedAudio, "Independent audio timing must survive reopening")
+        clips.element(boundBy: 1).tap()
+        XCTAssertTrue(duration.waitForExistence(timeout: 20))
+        XCTAssertTrue(duration.label.replacingOccurrences(of: ",", with: ".").contains("3.5"))
+        adjust.tap(); XCTAssertTrue(enabled.waitForExistence(timeout: 10)); XCTAssertEqual(enabled.value as? String, "1")
+    }
+
     func testPhotosVideoImportPersists() throws {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
         let id = UUID().uuidString
@@ -487,7 +596,7 @@ extension Viz60UITests {
         XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
         let photos = app.buttons["timeline.photos"]
         XCTAssertTrue(photos.waitForExistence(timeout: 20)); photos.tap()
-        let video = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
+        let video = app.images.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "PXGGridLayout-Info", "Video")).firstMatch
         XCTAssertTrue(video.waitForExistence(timeout: 20), "Seeded video must be present in the system Photos picker")
         video.tap()
         let done = app.buttons["Done"]
@@ -691,7 +800,7 @@ extension Viz60UITests {
         XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
         let photos = app.buttons["timeline.photos"]
         XCTAssertTrue(photos.waitForExistence(timeout: 20)); photos.tap()
-        let images = app.images.matching(identifier: "PXGGridLayout-Info")
+        let images = app.images.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "PXGGridLayout-Info", "Video"))
         expectation(for: NSPredicate(format: "count >= 3"), evaluatedWith: images); waitForExpectations(timeout: 25)
         // The two distinct synthetic assets are at indices 0 and 2 in the seeded
         // simulator library; index 1 is a duplicate. Refuse an unknown library.

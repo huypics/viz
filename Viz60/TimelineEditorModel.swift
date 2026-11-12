@@ -15,6 +15,7 @@ import CoreMedia
     private var exportCancelled = false
     @Published private(set) var playhead = 0.0
     @Published private(set) var seekInProgress = false
+    @Published private(set) var seekFailed = false
 #if DEBUG
     @Published var seekStressStatus = "idle"
 #endif
@@ -27,7 +28,8 @@ import CoreMedia
         self.player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { finished in
             Task { @MainActor in completion(finished) }
         }
-    }, activeChanged: { [weak self] active in self?.seekInProgress = active })
+    }, activeChanged: { [weak self] active in self?.seekInProgress = active },
+       settled: { [weak self] succeeded in self?.seekFailed = !succeeded })
     var isScrubbing = false
     func setScrubbing(_ active: Bool) {
         isScrubbing = active
@@ -77,6 +79,7 @@ import CoreMedia
 #endif
     func seek(_ seconds: Double) {
         let clamped = max(0, min(seconds, timelineDuration)); playhead = clamped
+        if seekFailed { seekFailed = false }
 #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-Viz60SeekTrace") { NSLog("VIZ60_SEEK requested %.4f duration %.4f", clamped, timelineDuration) }
 #endif
@@ -110,6 +113,7 @@ import CoreMedia
         item.videoComposition = videoComposition
         player.pause()
         seekCoordinator.invalidate()
+        seekFailed = false
         player.currentItem?.cancelPendingSeeks()
         player.replaceCurrentItem(with: item); builtTimeline = built; project = saved; output = nil
         seek(previousTime)
@@ -200,11 +204,37 @@ import CoreMedia
                 // Never remove a file that might have been committed to metadata.
                 let metadataExists = FileManager.default.fileExists(atPath: store.metadata.path)
                 let saved = try? store.load()
-                let referenced = saved.map { $0.clips.contains { $0.filename == copiedName } || $0.audio.contains { $0.filename == copiedName } }
+                let referenced = saved.map { $0.clips.contains { $0.filename == copiedName || $0.originalImage == copiedName } || $0.audio.contains { $0.filename == copiedName } }
                 let safeToRemove = !metadataExists || referenced == false
                 if safeToRemove { try? FileManager.default.removeItem(at: store.directory.appendingPathComponent(copiedName)) }
             }
             if !(error is CancellationError) && (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription }
+        }
+    }
+    func addPhoto(_ url: URL) async {
+        guard !busy else { return }; busy = true; defer { busy = false }
+        var created: [String] = []
+        do {
+            let store = self.store
+            let original = try await Task.detached { try store.copyMedia(url) }.value
+            created.append(original)
+            try Task.checkCancellation()
+            let proxy = UUID().uuidString + ".mp4"
+            created.append(proxy)
+            try await StillPhotoProxy.create(image: store.directory.appendingPathComponent(original), destination: store.directory.appendingPathComponent(proxy))
+            try Task.checkCancellation()
+            var next = project
+            next.clips.append(ProjectClip(id: UUID(), filename: proxy, start: ProjectTime(.zero), duration: ProjectTime(CMTime(seconds: 3, preferredTimescale: 600)), originalImage: original))
+            try await install(next)
+        } catch {
+            let metadataExists = FileManager.default.fileExists(atPath: store.metadata.path)
+            let saved = try? store.load()
+            if !metadataExists || saved != nil {
+                for filename in created where saved?.clips.contains(where: { $0.filename == filename || $0.originalImage == filename }) != true {
+                    try? FileManager.default.removeItem(at: store.directory.appendingPathComponent(filename))
+                }
+            }
+            if !(error is CancellationError) { self.error = error.localizedDescription }
         }
     }
     func move(_ id: UUID, by delta: Int) async {
@@ -213,6 +243,25 @@ import CoreMedia
         guard project.clips.indices.contains(target) else { return }
         busy = true; defer { busy = false }
         var next = project; next.clips.swapAt(index, target)
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
+    func duplicateSelected() async {
+        guard !busy, let selected, let index = project.clips.firstIndex(where: { $0.id == selected }) else { return }
+        var next = project
+        var duplicate = next.clips[index]
+        duplicate.id = UUID()
+        next.clips.insert(duplicate, at: index + 1)
+        busy = true; defer { busy = false }
+        do { try await install(next); self.selected = duplicate.id } catch { self.error = error.localizedDescription }
+    }
+    func changePhotoDuration(_ id: UUID, delta: Double) async {
+        guard !busy, delta.isFinite, let index = project.clips.firstIndex(where: { $0.id == id }), project.clips[index].originalImage != nil else { return }
+        let clip = project.clips[index]
+        let duration = min(30, max(0.1, clip.duration.time.seconds + delta))
+        guard abs(duration - clip.duration.time.seconds) > 0.001 else { return }
+        var next = project
+        next.clips[index].duration = ProjectTime(CMTime(seconds: duration, preferredTimescale: 60000))
+        busy = true; defer { busy = false }
         do { try await install(next) } catch { self.error = error.localizedDescription }
     }
     func reorder(_ sourceID: UUID, before targetID: UUID) async {
@@ -231,7 +280,7 @@ import CoreMedia
         busy = true; defer { busy = false }
         let asset = AVURLAsset(url: store.directory.appendingPathComponent(original.filename))
         let length: CMTime
-        do { length = try await asset.load(.duration) }
+        do { length = original.originalImage == nil ? try await asset.load(.duration) : CMTime(seconds: 30, preferredTimescale: 600) }
         catch { self.error = error.localizedDescription; return }
         let available = max(0, length.seconds - original.start.time.seconds - original.duration.time.seconds)
         let actual = startEdge ? min(max(delta, -original.start.time.seconds), original.duration.time.seconds - minimum)
@@ -287,7 +336,7 @@ import CoreMedia
         let old = project.clips[index]
         var next = project
         next.clips[index].duration = ProjectTime(offset)
-        next.clips.insert(ProjectClip(id: UUID(), filename: old.filename, start: ProjectTime(CMTimeAdd(old.start.time, offset)), duration: ProjectTime(CMTimeSubtract(old.duration.time, offset)), adjustments: old.adjustments), at: index + 1)
+        next.clips.insert(ProjectClip(id: UUID(), filename: old.filename, start: ProjectTime(CMTimeAdd(old.start.time, offset)), duration: ProjectTime(CMTimeSubtract(old.duration.time, offset)), adjustments: old.adjustments, originalImage: old.originalImage), at: index + 1)
         busy = true; defer { busy = false }
         do { try await install(next) } catch { self.error = error.localizedDescription }
     }

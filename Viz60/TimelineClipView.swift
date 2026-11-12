@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import CoreMedia
 
 struct TimelineClipView: View {
     let clip: ProjectClip
@@ -17,7 +18,9 @@ struct TimelineClipView: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 8).fill(selected ? Color.mint.opacity(0.35) : Color.gray.opacity(0.25))
-            TimelineThumbnailStrip(url: sourceURL, start: clip.start.time, duration: clip.duration.time)
+            TimelineThumbnailStrip(url: sourceURL,
+                                   start: clip.originalImage == nil ? clip.start.time : .zero,
+                                   duration: clip.originalImage == nil ? clip.duration.time : CMTime(seconds: 3, preferredTimescale: 600))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack {
                 Text("Clip \(index + 1)")

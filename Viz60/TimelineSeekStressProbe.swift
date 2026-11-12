@@ -21,7 +21,7 @@ import MachO
         var samples: [Double] = [], successes = 0, failures = 0
         var maxRSS = first ?? 0
         var itemErrors = 0
-        for i in 0..<100 {
+        for i in 0..<200 {
             if i % 20 == 0 { player.play() }
             if i % 20 == 2 { player.pause() }
             let index = i / 2
@@ -48,7 +48,7 @@ import MachO
         if let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: dir.appendingPathComponent("seek-stress.json"), options: .atomic)
         }
-        return successes == 100 && failures == 0 && itemErrors == 0
+        return successes == 200 && failures == 0 && itemErrors == 0
     }
 }
 #endif
