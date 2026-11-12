@@ -66,3 +66,27 @@ extension Viz60UITests {
         waitForExpectations(timeout: 20)
     }
 }
+
+extension Viz60UITests {
+    func testCancelExportKeepsProject() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60Fixture"]
+        app.launch()
+        let preview = app.descendants(matching: .any)["preview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 30))
+        let loaded = NSPredicate(format: "value CONTAINS %@", "|completed")
+        expectation(for: loaded, evaluatedWith: app.buttons["import"])
+        waitForExpectations(timeout: 30)
+        app.buttons["export"].tap()
+        let cancel = app.buttons["export.cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10), "Export must remain active long enough to cancel")
+        cancel.tap()
+        XCTAssertTrue(app.buttons["import"].waitForExistence(timeout: 20))
+        let enabled = NSPredicate(format: "isEnabled == true")
+        expectation(for: enabled, evaluatedWith: app.buttons["import"])
+        waitForExpectations(timeout: 30)
+        XCTAssertFalse(app.buttons["Share export"].exists, "Cancelled output must not be presented")
+        app.terminate(); app.launchArguments = []; app.launch()
+        XCTAssertTrue(preview.waitForExistence(timeout: 20), "Cancellation must not remove the project")
+    }
+}

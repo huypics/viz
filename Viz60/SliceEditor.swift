@@ -15,6 +15,9 @@ final class SliceEditor: ObservableObject {
     var mediaIdentifier: String { source?.lastPathComponent ?? "" }
     private let scale: CMTimeScale = 60000
     private var timeObserver: Any?
+    private var loadGeneration = 0
+    private var exportSession: AVAssetExportSession?
+    private var exportCancelled = false
     @Published private(set) var importing = false
 #if DEBUG
     @Published var importTrace = "idle"
@@ -23,7 +26,7 @@ final class SliceEditor: ObservableObject {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Viz60Media", isDirectory: true)
     }
     private var sessionURL: URL { mediaDirectory.appendingPathComponent("session.json") }
-    private struct Session: Codable { let filename: String; let start: Double; let end: Double }
+    private struct Session: Codable, Equatable { let filename: String; let start: Double; let end: Double }
 
     init() {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
@@ -38,27 +41,39 @@ final class SliceEditor: ObservableObject {
         Task { await restore() }
     }
     deinit { if let timeObserver { player.removeTimeObserver(timeObserver) } }
-    @discardableResult private func persist() -> Bool {
+    @discardableResult private func persist(verify: Bool = false) -> Bool {
         guard let source, duration.seconds > 0 else { return false }
         let value = Session(filename: source.lastPathComponent, start: startSeconds, end: endSeconds)
-        do { try JSONEncoder().encode(value).write(to: sessionURL, options: .atomic); return true }
+        do {
+            try JSONEncoder().encode(value).write(to: sessionURL, options: .atomic)
+            if verify {
+                guard try JSONDecoder().decode(Session.self, from: Data(contentsOf: sessionURL)) == value else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+            }
+            return true
+        }
         catch { self.error = "Could not save your edit: \(error.localizedDescription)"; return false }
     }
     private func restore() async {
+        let generation = loadGeneration
         guard let data = try? Data(contentsOf: sessionURL), let session = try? JSONDecoder().decode(Session.self, from: data) else { return }
         do {
             let url = mediaDirectory.appendingPathComponent(session.filename)
             let asset = AVURLAsset(url: url)
-            try await install(asset: asset, url: url, start: session.start, end: session.end)
+            try await install(asset: asset, url: url, start: session.start, end: session.end, generation: generation)
+        } catch is CancellationError {
+            return
         } catch { self.error = "Could not reopen your edit: \(error.localizedDescription)" }
     }
-    private func install(asset: AVURLAsset, url: URL, start: Double, end: Double?) async throws {
+    private func install(asset: AVURLAsset, url: URL, start: Double, end: Double?, generation: Int) async throws {
         let length = try await asset.load(.duration)
         guard length.isNumeric, length.seconds.isFinite, length.seconds >= 0.1,
               let track = try await asset.loadTracks(withMediaType: .video).first else { throw ImportError.unsupported }
         let size = try await track.load(.naturalSize)
         let transform = try await track.load(.preferredTransform)
         let oriented = CGRect(origin: .zero, size: size).applying(transform).standardized.size
+        guard generation == loadGeneration, !Task.isCancelled else { throw CancellationError() }
         player.pause(); duration = .zero; source = url; output = nil
         startSeconds = max(0, min(start, length.seconds - 0.1))
         endSeconds = max(startSeconds + 0.1, min(end ?? length.seconds, length.seconds))
@@ -96,6 +111,8 @@ final class SliceEditor: ObservableObject {
         var copy: URL?
         do {
             let url = try result.get()
+            loadGeneration += 1
+            let generation = loadGeneration
 #if DEBUG
             importTrace = "selected"
 #endif
@@ -110,8 +127,8 @@ final class SliceEditor: ObservableObject {
             importTrace = "copied"
 #endif
             let previous = source
-            try await install(asset: AVURLAsset(url: destination), url: destination, start: 0, end: nil)
-            if persist(), let previous, previous != destination { try? FileManager.default.removeItem(at: previous) }
+            try await install(asset: AVURLAsset(url: destination), url: destination, start: 0, end: nil, generation: generation)
+            if persist(verify: true), let previous, previous != destination { try? FileManager.default.removeItem(at: previous) }
 #if DEBUG
             importTrace = "completed"
 #endif
@@ -120,7 +137,7 @@ final class SliceEditor: ObservableObject {
             importTrace = "error: \(error.localizedDescription)"
 #endif
             if let copy { try? FileManager.default.removeItem(at: copy) }
-            if (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription }
+            if !(error is CancellationError) && (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription }
         }
     }
 
@@ -133,14 +150,22 @@ final class SliceEditor: ObservableObject {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Viz60-\(UUID().uuidString).mp4")
         session.timeRange = CMTimeRange(start: start, end: end)
         exporting = true
-        defer { exporting = false }
+        exportCancelled = false
+        exportSession = session
+        defer { exporting = false; exportSession = nil }
         do {
             try await session.export(to: url, as: .mp4)
-            output = url
+            if exportCancelled { try? FileManager.default.removeItem(at: url) }
+            else { output = url }
         } catch {
             try? FileManager.default.removeItem(at: url)
-            self.error = error.localizedDescription
+            if !exportCancelled { self.error = error.localizedDescription }
         }
+    }
+    func cancelExport() {
+        guard exporting else { return }
+        exportCancelled = true
+        exportSession?.cancelExport()
     }
     enum ImportError: LocalizedError {
         case unsupported

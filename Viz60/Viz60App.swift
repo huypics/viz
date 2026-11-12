@@ -36,7 +36,10 @@ struct SliceView: View {
                         .buttonStyle(.borderedProminent).tint(.mint)
                         .disabled(editor.exporting || editor.importing)
                         .accessibilityIdentifier("export")
-                    if editor.exporting { ProgressView("Exporting…") }
+                    if editor.exporting {
+                        ProgressView("Exporting…")
+                        Button("Cancel export") { editor.cancelExport() }.accessibilityIdentifier("export.cancel")
+                    }
                     if let output = editor.output { ShareLink("Share export", item: output) }
                 } else {
                     Spacer()
