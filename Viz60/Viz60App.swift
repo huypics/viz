@@ -64,6 +64,10 @@ struct SliceView: View {
             .background(.black).navigationTitle("Viz").navigationBarTitleDisplayMode(.inline)
             #if DEBUG
             .task {
+                if ProcessInfo.processInfo.arguments.contains("-Viz60GPUCompositorProbe") {
+                    let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    await GPUCompositorProbe.run(url: docs.appendingPathComponent("fixture.mp4"), report: docs.appendingPathComponent("gpu-compositor.txt"))
+                }
                 if ProcessInfo.processInfo.arguments.contains("-Viz60GPUDiagnostics") {
                     let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                     await GPUDiagnostics.run(url: docs.appendingPathComponent("fixture.mp4"), report: docs.appendingPathComponent("gpu-diagnostics.txt"))
