@@ -21,7 +21,7 @@ final class SliceEditor: ObservableObject {
     private var effects: VideoEffects?
     private var effectGeneration = 0
     @Published var effectEnabled = false {
-        didSet { Task { await updatePreviewEffect() } }
+        didSet { output = nil; Task { await updatePreviewEffect() } }
     }
     private let effectSettings = VideoEffectSettings()
     private func effectsProcessor() throws -> VideoEffects {
@@ -181,8 +181,17 @@ final class SliceEditor: ObservableObject {
         }
         guard !exportCancelled else { return }
         session.timeRange = CMTimeRange(start: start, end: end)
+#if DEBUG
+        let report = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("export-diagnostic.txt")
+        try? "requested=\(start.seconds),\(end.seconds) session=\(session.timeRange.start.seconds),\(session.timeRange.duration.seconds) effect=\(effectEnabled)".write(to: report, atomically: true, encoding: .utf8)
+#endif
         do {
             try await session.export(to: url, as: .mp4)
+#if DEBUG
+            if let length = try? await AVURLAsset(url: url).load(.duration) {
+                if let old = try? String(contentsOf: report, encoding: .utf8) { try? (old + " output=\(length.seconds)").write(to: report, atomically: true, encoding: .utf8) }
+            }
+#endif
             if exportCancelled { try? FileManager.default.removeItem(at: url) }
             else { output = url }
         } catch {
