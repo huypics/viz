@@ -30,7 +30,7 @@ struct MainClipCell: View {
     private func trace(_ event: String) {
         guard ProcessInfo.processInfo.arguments.contains("-VizGestureTrace") else { return }
         let url = ProjectStore.root.appendingPathComponent("clip-drag-trace.txt")
-        let data = Data(("\(item.id.uuidString) \(event)\n").utf8)
+        let data = Data(("\(ProcessInfo.processInfo.systemUptime) \(item.id.uuidString) \(event)\n").utf8)
         if let handle = try? FileHandle(forWritingTo: url) {
             defer { try? handle.close() }; _ = try? handle.seekToEnd(); try? handle.write(contentsOf: data)
         } else { try? data.write(to: url) }
@@ -69,7 +69,11 @@ struct MainClipCell: View {
                 trace("drop values=\(values)")
 #endif
                 guard let value = values.first else { return false }
-                return onMove(value)
+                let accepted = onMove(value)
+#if DEBUG
+                trace("drop accepted=\(accepted)")
+#endif
+                return accepted
             } isTargeted: {
                 dropTarget = $0
 #if DEBUG

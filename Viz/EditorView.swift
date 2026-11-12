@@ -463,7 +463,7 @@ struct EditorView: View {
                                      },
                                      onCancelTrim: { timelineTrimming = false },
                                      onMove: { identifier in
-                                         guard let source = items.firstIndex(where: { $0.id.uuidString == identifier }) else { return false }
+                                         guard let source = items.firstIndex(where: { $0.id.uuidString == identifier }), source != index else { return false }
                                          model.moveMainItem(from: source, to: index)
                                          UISelectionFeedbackGenerator().selectionChanged()
                                          return true

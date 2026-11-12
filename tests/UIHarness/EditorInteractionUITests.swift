@@ -460,6 +460,19 @@ final class EditorInteractionUITests: XCTestCase {
         XCTAssertTrue(report.label.hasPrefix("PASS"), report.label)
     }
 
+    func testClipSelfDropDoesNotChangeOrder() throws {
+        let (app, _) = try fixture(start: 1, seek: 5, imageFirst: true)
+        let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
+        XCTAssertTrue(timeline.waitForExistence(timeout: 20))
+        let clips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        func orderedIDs() -> [String] { clips.allElementsBoundByIndex.sorted { $0.frame.minX < $1.frame.minX }.map(\.identifier) }
+        let before = orderedIDs()
+        let source = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: -110, dy: -25))
+        print("VIZ_FINAL_SELF_DROP clip=\(before.first ?? "unknown")")
+        source.press(forDuration: 1, thenDragTo: source.withOffset(CGVector(dx: 35, dy: 0)))
+        XCTAssertEqual(orderedIDs(), before, "Dropping within the same clip must not reorder the project")
+    }
+
     func testScrubAndReverse() throws {
         let (app, _) = try fixture(start: 1, seek: 7)
         let timeline = app.descendants(matching: .any).matching(identifier: "timeline.scroll").firstMatch
