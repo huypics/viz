@@ -53,6 +53,7 @@ struct SliceView: View {
                     Text("Choose a video from Files to preview and trim.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                     Spacer()
                 }
+                NavigationLink("Open timeline editor") { TimelineEditorView() }.disabled(editor.exporting || editor.importing)
                 #if DEBUG
                 Button("Choose video") { importing = true }.buttonStyle(.bordered).disabled(editor.exporting || editor.importing).accessibilityIdentifier("import").accessibilityValue(editor.mediaIdentifier + "|" + editor.importTrace)
                 #else

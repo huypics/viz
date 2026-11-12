@@ -90,3 +90,33 @@ extension Viz60UITests {
         XCTAssertTrue(preview.waitForExistence(timeout: 20), "Cancellation must not remove the project")
     }
 }
+
+extension Viz60UITests {
+    func testTimelineReorderUndoReopenAndExport() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60TimelineFixture"]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        let two = NSPredicate(format: "count == 2")
+        expectation(for: two, evaluatedWith: clips)
+        waitForExpectations(timeout: 30)
+        let before = clips.allElementsBoundByIndex.map(\.identifier)
+        XCTAssertEqual(before.count, 2)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Audio ·")).firstMatch.waitForExistence(timeout: 15))
+        clips.element(boundBy: 1).tap()
+        app.buttons["Move earlier"].tap()
+        let swapped = NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == before.reversed() }
+        expectation(for: swapped, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        app.buttons["Undo"].tap()
+        let restored = NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == before }
+        expectation(for: restored, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        app.buttons["Redo"].tap()
+        expectation(for: swapped, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        app.buttons["Export timeline"].tap()
+        XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 30))
+        app.terminate(); app.launchArguments = ["-Viz60TimelineFixture"]; app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        expectation(for: swapped, evaluatedWith: nil); waitForExpectations(timeout: 20)
+    }
+}
