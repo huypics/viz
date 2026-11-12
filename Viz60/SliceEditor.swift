@@ -12,9 +12,13 @@ final class SliceEditor: ObservableObject {
     @Published private(set) var output: URL?
     @Published private(set) var exporting = false
     private var source: URL?
+    var mediaIdentifier: String { source?.lastPathComponent ?? "" }
     private let scale: CMTimeScale = 60000
     private var timeObserver: Any?
     @Published private(set) var importing = false
+#if DEBUG
+    @Published var importTrace = "idle"
+#endif
     private var mediaDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Viz60Media", isDirectory: true)
     }
@@ -34,11 +38,11 @@ final class SliceEditor: ObservableObject {
         Task { await restore() }
     }
     deinit { if let timeObserver { player.removeTimeObserver(timeObserver) } }
-    private func persist() {
-        guard let source, duration.seconds > 0 else { return }
+    @discardableResult private func persist() -> Bool {
+        guard let source, duration.seconds > 0 else { return false }
         let value = Session(filename: source.lastPathComponent, start: startSeconds, end: endSeconds)
-        do { try JSONEncoder().encode(value).write(to: sessionURL, options: .atomic) }
-        catch { self.error = "Could not save your edit: \(error.localizedDescription)" }
+        do { try JSONEncoder().encode(value).write(to: sessionURL, options: .atomic); return true }
+        catch { self.error = "Could not save your edit: \(error.localizedDescription)"; return false }
     }
     private func restore() async {
         guard let data = try? Data(contentsOf: sessionURL), let session = try? JSONDecoder().decode(Session.self, from: data) else { return }
@@ -83,12 +87,18 @@ final class SliceEditor: ObservableObject {
     var end: CMTime { CMTime(seconds: endSeconds, preferredTimescale: scale) }
 
     func importVideo(_ result: Result<URL, Error>) async {
+#if DEBUG
+        importTrace = "callback"
+#endif
         guard !importing && !exporting else { return }
         importing = true
         defer { importing = false }
         var copy: URL?
         do {
             let url = try result.get()
+#if DEBUG
+            importTrace = "selected"
+#endif
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             let directory = mediaDirectory
@@ -96,9 +106,19 @@ final class SliceEditor: ObservableObject {
             let destination = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
             copy = destination
             try await Task.detached { try FileManager.default.copyItem(at: url, to: destination) }.value
+#if DEBUG
+            importTrace = "copied"
+#endif
+            let previous = source
             try await install(asset: AVURLAsset(url: destination), url: destination, start: 0, end: nil)
-            persist()
+            if persist(), let previous, previous != destination { try? FileManager.default.removeItem(at: previous) }
+#if DEBUG
+            importTrace = "completed"
+#endif
         } catch {
+#if DEBUG
+            importTrace = "error: \(error.localizedDescription)"
+#endif
             if let copy { try? FileManager.default.removeItem(at: copy) }
             if (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription }
         }

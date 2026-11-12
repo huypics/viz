@@ -31,7 +31,7 @@ struct SliceView: View {
                             Slider(value: $editor.endSeconds, in: 0.1...max(0.1, editor.duration.seconds))
                                 .accessibilityIdentifier("trim.end")
                         }
-                    }.padding().background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+                    }.padding().background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16)).disabled(editor.exporting || editor.importing)
                     Button("Export video") { Task { await editor.export() } }
                         .buttonStyle(.borderedProminent).tint(.mint)
                         .disabled(editor.exporting || editor.importing)
@@ -45,7 +45,11 @@ struct SliceView: View {
                     Text("Choose a video from Files to preview and trim.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                     Spacer()
                 }
+                #if DEBUG
+                Button("Choose video") { importing = true }.buttonStyle(.bordered).disabled(editor.exporting || editor.importing).accessibilityIdentifier("import").accessibilityValue(editor.mediaIdentifier + "|" + editor.importTrace)
+                #else
                 Button("Choose video") { importing = true }.buttonStyle(.bordered).disabled(editor.exporting || editor.importing).accessibilityIdentifier("import")
+                #endif
             }
             .padding().frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.black).navigationTitle("Viz").navigationBarTitleDisplayMode(.inline)

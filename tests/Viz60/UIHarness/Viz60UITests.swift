@@ -31,3 +31,38 @@ final class Viz60UITests: XCTestCase {
         XCTAssertEqual(end.value as? String, savedEnd, "End boundary should persist")
     }
 }
+
+extension Viz60UITests {
+    func testRealFilesPickerSelection() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launch()
+        let button = app.buttons["import"]
+        XCTAssertTrue(button.waitForExistence(timeout: 20))
+        button.tap()
+        let browse = app.buttons["Browse"]
+        if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]
+        if phone.waitForExistence(timeout: 5) { phone.tap() }
+        let folder = app.staticTexts["Viz 6 Preview"]
+        if folder.waitForExistence(timeout: 5) { folder.tap() }
+        let file = app.staticTexts["viz60-picker-fixture"]
+        if !file.waitForExistence(timeout: 8) { print("VIZ60_PICKER_HIERARCHY \(app.debugDescription)") }
+        XCTAssertTrue(file.exists, "Synthetic fixture must be selectable in Files")
+        let cell = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "viz60-picker-fixture")).firstMatch
+        XCTAssertTrue(cell.exists)
+        cell.tap()
+        sleep(2)
+        print("VIZ60_IMPORT_TRACE \(button.value ?? "nil")")
+        let changed = NSPredicate(format: "value CONTAINS %@", "|completed")
+        expectation(for: changed, evaluatedWith: button)
+        waitForExpectations(timeout: 20)
+        let imported = button.value as? String
+        XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
+        app.terminate(); app.launch()
+        XCTAssertTrue(button.waitForExistence(timeout: 20))
+        let restoredName = (imported ?? "").components(separatedBy: "|").first ?? ""
+        let restored = NSPredicate(format: "value BEGINSWITH %@", restoredName)
+        expectation(for: restored, evaluatedWith: button)
+        waitForExpectations(timeout: 20)
+    }
+}
