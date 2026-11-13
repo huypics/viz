@@ -28,6 +28,19 @@ import CoreMedia
     private var builtTimeline: TimelineResult?
     private var draftGeneration = 0
     private var draftTask: Task<Void, Never>?
+    private struct OverlayContentKey: Equatable {
+        let content: ProjectOverlay.Content
+        let value: String
+        let font: String?
+        let weight: String?
+        let color: String?
+        let alignment: String?
+        init(_ layer: ProjectOverlay) {
+            content = layer.content; value = layer.value; font = layer.font
+            weight = layer.weight; color = layer.color; alignment = layer.alignment
+        }
+    }
+    private var overlayResources: [UUID: (OverlayContentKey, VisualOverlayResource)] = [:]
     private lazy var seekCoordinator = TimelineSeekCoordinator(seek: { [weak self] time, completion in
         guard let self, self.player.currentItem != nil else { completion(false); return }
         self.player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { finished in
@@ -166,6 +179,8 @@ import CoreMedia
         let hasEffects = project.clips.contains { $0.adjustments?.enabled == true }
         guard (project.overlays ?? []).count <= 16 else { throw VisualOverlayResource.OverlayError.limits }
         let overlays = (project.overlays ?? []).filter { $0.visible ?? true }
+        let activeIDs = Set(overlays.map(\.id))
+        overlayResources = overlayResources.filter { activeIDs.contains($0.key) }
         guard hasEffects || built.requiresCanvasComposition || !overlays.isEmpty else { return nil }
         let settings = project.clips.map { clip in
             let adjustment = clip.adjustments ?? ClipAdjustments()
@@ -173,8 +188,21 @@ import CoreMedia
                 ? VideoEffectSettings(brightness: adjustment.brightness, contrast: adjustment.contrast, saturation: adjustment.saturation)
                 : VideoEffectSettings(brightness: 0, contrast: 1, saturation: 1)
         }
-        let resources = try overlays.map { try VisualOverlayResource($0, directory: store.directory) }
+        let resources = try overlays.map { layer -> VisualOverlayResource in
+            let key = OverlayContentKey(layer)
+            if let cached = overlayResources[layer.id], cached.0 == key {
+                return try cached.1.withLayer(layer)
+            }
+            let resource = try VisualOverlayResource(layer, directory: store.directory)
+            overlayResources[layer.id] = (key, resource)
+            return resource
+        }
         return try await VideoEffects().timelineComposition(built, settings: settings, overlays: resources)
+    }
+    func overlayAspect(_ layer: ProjectOverlay) -> CGFloat? {
+        guard let cached = overlayResources[layer.id], cached.0 == OverlayContentKey(layer),
+              let image = try? cached.1.image(at: layer.start.time), image.size.width > 0, image.size.height > 0 else { return nil }
+        return image.size.height / image.size.width
     }
     /// A draft changes only presentation. The stored project and history are untouched.
     func previewAdjustments(_ id: UUID, _ adjustments: ClipAdjustments) {
@@ -203,6 +231,26 @@ import CoreMedia
     func discardAdjustmentDraft(_ id: UUID) {
         guard let clip = project.clips.first(where: { $0.id == id }) else { return }
         previewAdjustments(id, clip.adjustments ?? ClipAdjustments())
+    }
+    /// Preview an overlay transform without modifying saved state or history.
+    func previewOverlayDraft(_ layer: ProjectOverlay) {
+        guard !busy, let index = project.overlays?.firstIndex(where: { $0.id == layer.id }),
+              let built = builtTimeline, let item = player.currentItem else { return }
+        var snapshot = project
+        snapshot.overlays?[index] = layer
+        draftGeneration += 1
+        let generation = draftGeneration
+        draftTask?.cancel()
+        draftTask = Task {
+            do {
+                let composition = try await filteredComposition(for: snapshot, built: built)
+                guard !Task.isCancelled, generation == draftGeneration, player.currentItem === item else { return }
+                item.videoComposition = composition
+                if player.rate == 0 { seek(playhead) }
+            } catch {
+                if !Task.isCancelled, generation == draftGeneration { self.error = error.localizedDescription }
+            }
+        }
     }
     func setCanvasAspect(width: Double, height: Double) async {
         guard !busy, let canvas = project.canvas, width > 0, height > 0 else { return }

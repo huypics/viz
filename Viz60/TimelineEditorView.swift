@@ -15,11 +15,13 @@ struct TimelineEditorView: View {
     @State private var editingAudio: ProjectAudio?
     @State private var editingSourceAudio: ProjectClip?
     @State private var editingOverlay: ProjectOverlay?
+    @State private var selectedOverlay: UUID?
     @State private var pickingOverlay = false
     var body: some View {
         VStack(spacing: 12) {
             if !model.project.clips.isEmpty {
                 VideoPlayer(player: model.player).frame(maxHeight: 280).clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay { TimelineOverlayCanvas(model: model, selected: $selectedOverlay) }
                     .overlay { TimelineStillPreviewOverlay(preview: model.stillPreview, player: model.player, isPlaying: model.isPlaying) }
                     .overlay(alignment: .bottom) {
                         if model.seekFailed {
@@ -67,7 +69,7 @@ struct TimelineEditorView: View {
                             HStack(spacing: 0) {
                                 Color.clear.frame(width: max(0, overlay.start.time.seconds * pointsPerSecond))
                                 TimelineOverlayTrack(overlay: overlay, pointsPerSecond: pointsPerSecond,
-                                    select: { editingOverlay = overlay },
+                                    select: { selectedOverlay = overlay.id; editingOverlay = overlay },
                                     move: { delta in await model.shiftOverlayTime(overlay.id, delta: delta) },
                                     trim: { start, delta in await model.trimOverlayTime(overlay.id, startEdge: start, delta: delta) })
                             }
@@ -125,6 +127,10 @@ struct TimelineEditorView: View {
                             Button("Edit overlay \(index + 1)") { editingOverlay = overlay }
                         }
                     }.disabled(model.busy).accessibilityIdentifier("timeline.overlays")
+                    if selectedOverlay != nil {
+                        Button("Deselect overlay") { selectedOverlay = nil }
+                            .accessibilityIdentifier("overlay.canvas.deselect")
+                    }
                 }
                 Button("Export timeline") { Task { await model.export() } }.disabled(model.busy)
                 if model.exporting {
@@ -155,6 +161,9 @@ struct TimelineEditorView: View {
         }
         .padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
         .navigationTitle("Timeline")
+        .onChange(of: model.project.overlays ?? []) { _, layers in
+            if let selectedOverlay, !layers.contains(where: { $0.id == selectedOverlay }) { self.selectedOverlay = nil }
+        }
         #if DEBUG
         .task {
             guard ProcessInfo.processInfo.arguments.contains("-Viz60TimelineFixture") else { return }

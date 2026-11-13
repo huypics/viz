@@ -5,9 +5,8 @@ import ImageIO
 import MetalPetal
 import UIKit
 
-/// Resources are constructed with each immutable composition and accessed by
-/// that composition's serial compositor queue. GIF decoding retains at most
-/// two image promises instead of expanding the entire animation in memory.
+/// Immutable layer instructions share bounded decoded resources across preview
+/// drafts and export. The backing lock protects concurrent compositor requests.
 final class VisualOverlayResource {
     enum OverlayError: LocalizedError {
         case invalid, unavailable, unsupportedColorOrFormat, limits
@@ -21,26 +20,23 @@ final class VisualOverlayResource {
         }
     }
     let layer: ProjectOverlay
-    private var source: CGImageSource?
-    private var textImage: MTIImage?
-    private var frameDurations: [Int64] = []
-    private var totalTicks: Int64 = 0
-    /// Nil means no loop extension; zero means infinite; positive values are repeats after the first play.
-    private var repeatCount: Int?
-    private var frames: [Int: MTIImage] = [:]
-    private var order: [Int] = []
-    private let lock = NSLock()
+    private final class Backing {
+        var source: CGImageSource?
+        var textImage: MTIImage?
+        var frameDurations: [Int64] = []
+        var totalTicks: Int64 = 0
+        /// Nil means no loop extension; zero means infinite; positive values are repeats after the first play.
+        var repeatCount: Int?
+        var frames: [Int: MTIImage] = [:]
+        var order: [Int] = []
+        let lock = NSLock()
+    }
+    private let backing: Backing
 
     init(_ layer: ProjectOverlay, directory: URL) throws {
         self.layer = layer
-        guard layer.x.isFinite, layer.y.isFinite, (0...1).contains(layer.x), (0...1).contains(layer.y), layer.width.isFinite, layer.width > 0, layer.width <= 2,
-              layer.rotation.isFinite, layer.opacity.isFinite, (0...1).contains(layer.opacity),
-              (layer.fadeIn ?? 0).isFinite, (layer.fadeIn ?? 0) >= 0,
-              (layer.fadeOut ?? 0).isFinite, (layer.fadeOut ?? 0) >= 0,
-              (layer.textScale ?? 1).isFinite, (0.5...2).contains(layer.textScale ?? 1),
-              layer.start.time.isNumeric, layer.duration.time.isNumeric,
-              (layer.sourceOffset?.time ?? .zero).isNumeric,
-              CMTimeCompare(layer.start.time, .zero) >= 0, CMTimeCompare(layer.duration.time, .zero) > 0 else { throw OverlayError.invalid }
+        backing = Backing()
+        try Self.validate(layer)
         switch layer.content {
         case .text:
             guard !layer.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, layer.value.count <= 500 else { throw OverlayError.invalid }
@@ -74,7 +70,7 @@ final class VisualOverlayResource {
             let renderer = UIGraphicsImageRenderer(size: size, format: format)
             let image = renderer.image { _ in (layer.value as NSString).draw(in: CGRect(x: 16, y: 16, width: size.width - 32, height: size.height - 32), withAttributes: attrs) }
             guard let cg = image.cgImage else { throw OverlayError.unavailable }
-            textImage = MTIImage(cgImage: cg, isOpaque: false)
+            backing.textImage = MTIImage(cgImage: cg, isOpaque: false)
         case .image:
             guard !layer.value.contains("/"), !layer.value.contains(".."),
                   let decoded = CGImageSourceCreateWithURL(directory.appendingPathComponent(layer.value) as CFURL, nil) else { throw OverlayError.unavailable }
@@ -82,12 +78,12 @@ final class VisualOverlayResource {
             let count = CGImageSourceGetCount(decoded)
             guard count > 0 else { throw OverlayError.unavailable }
             guard count <= 500 else { throw OverlayError.limits }
-            source = decoded
+            backing.source = decoded
             let global = CGImageSourceCopyProperties(decoded, nil) as? [CFString: Any]
             let gifProperties = global?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
             if let number = gifProperties?[kCGImagePropertyGIFLoopCount] as? NSNumber {
                 guard (0...65535).contains(number.intValue) else { throw OverlayError.invalid }
-                repeatCount = number.intValue
+                backing.repeatCount = number.intValue
             }
             for index in 0..<count {
                 let props = CGImageSourceCopyPropertiesAtIndex(decoded, index, nil) as? [CFString: Any]
@@ -100,10 +96,29 @@ final class VisualOverlayResource {
                 guard raw.isFinite, raw > 0, raw <= 655.35 else { throw OverlayError.invalid }
                 let ticks = Int64((raw * 60000).rounded())
                 guard ticks > 0 else { throw OverlayError.invalid }
-                frameDurations.append(ticks); totalTicks += ticks
+                backing.frameDurations.append(ticks); backing.totalTicks += ticks
             }
             _ = try image(at: layer.start.time)
         }
+    }
+    private static func validate(_ layer: ProjectOverlay) throws {
+        guard layer.x.isFinite, layer.y.isFinite, (0...1).contains(layer.x), (0...1).contains(layer.y), layer.width.isFinite, layer.width > 0, layer.width <= 2,
+              layer.rotation.isFinite, layer.opacity.isFinite, (0...1).contains(layer.opacity),
+              (layer.fadeIn ?? 0).isFinite, (layer.fadeIn ?? 0) >= 0,
+              (layer.fadeOut ?? 0).isFinite, (layer.fadeOut ?? 0) >= 0,
+              (layer.textScale ?? 1).isFinite, (0.5...2).contains(layer.textScale ?? 1),
+              layer.start.time.isNumeric, layer.duration.time.isNumeric,
+              (layer.sourceOffset?.time ?? .zero).isNumeric,
+              CMTimeCompare(layer.start.time, .zero) >= 0, CMTimeCompare(layer.duration.time, .zero) > 0 else { throw OverlayError.invalid }
+    }
+    private init(layer: ProjectOverlay, backing: Backing) {
+        self.layer = layer
+        self.backing = backing
+    }
+    /// Only use this for layers with identical media/text appearance.
+    func withLayer(_ layer: ProjectOverlay) throws -> VisualOverlayResource {
+        try Self.validate(layer)
+        return VisualOverlayResource(layer: layer, backing: backing)
     }
     func opacity(at time: CMTime) -> Float {
         let elapsed = max(0, CMTimeSubtract(time, layer.start.time).seconds)
@@ -115,23 +130,23 @@ final class VisualOverlayResource {
         return Float(layer.opacity * min(entrance, exit))
     }
     func image(at time: CMTime) throws -> MTIImage {
-        lock.lock(); defer { lock.unlock() }
-        if let textImage { return textImage }
-        guard let source, totalTicks > 0 else { throw OverlayError.unavailable }
+        backing.lock.lock(); defer { backing.lock.unlock() }
+        if let textImage = backing.textImage { return textImage }
+        guard let source = backing.source, backing.totalTicks > 0 else { throw OverlayError.unavailable }
         let relative = CMTimeConvertScale(CMTimeAdd(CMTimeSubtract(time, layer.start.time), layer.sourceOffset?.time ?? .zero), timescale: 60000, method: .roundTowardZero).value
         let completed: Bool
-        if relative < 0 || repeatCount == 0 { completed = false }
-        else { completed = relative >= totalTicks * Int64((repeatCount ?? 0) + 1) }
-        var position = completed ? totalTicks - 1 : ((relative % totalTicks) + totalTicks) % totalTicks
+        if relative < 0 || backing.repeatCount == 0 { completed = false }
+        else { completed = relative >= backing.totalTicks * Int64((backing.repeatCount ?? 0) + 1) }
+        var position = completed ? backing.totalTicks - 1 : ((relative % backing.totalTicks) + backing.totalTicks) % backing.totalTicks
         var index = 0
-        while index + 1 < frameDurations.count && position >= frameDurations[index] { position -= frameDurations[index]; index += 1 }
-        if let cached = frames[index] { return cached }
+        while index + 1 < backing.frameDurations.count && position >= backing.frameDurations[index] { position -= backing.frameDurations[index]; index += 1 }
+        if let cached = backing.frames[index] { return cached }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1024]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else { throw OverlayError.unavailable }
         if let colorSpace = cg.colorSpace, colorSpace.isWideGamutRGB { throw OverlayError.unsupportedColorOrFormat }
         let image = MTIImage(cgImage: cg, isOpaque: false)
-        frames[index] = image; order.append(index)
-        if order.count > 2 { frames.removeValue(forKey: order.removeFirst()) }
+        backing.frames[index] = image; backing.order.append(index)
+        if backing.order.count > 2 { backing.frames.removeValue(forKey: backing.order.removeFirst()) }
         return image
     }
 }

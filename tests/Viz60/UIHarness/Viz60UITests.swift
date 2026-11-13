@@ -1697,6 +1697,54 @@ extension Viz60UITests {
 }
 
 extension Viz60UITests {
+    func testOverlayCanvasTransformsPersistAndExport() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture"]
+        print("VIZ60_CANVAS_OVERLAY_NAMESPACE \(testNamespace)")
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let menu = app.buttons["timeline.overlays"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); app.buttons["Import image or GIF"].tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+        let file = pickerCell(app, named: "viz-r5-overlay-static")
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
+        let track = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.overlay.")).firstMatch
+        XCTAssertTrue(track.waitForExistence(timeout: 40))
+        let id = String(track.identifier.dropFirst("timeline.overlay.".count))
+        let item = app.descendants(matching: .any)["overlay.canvas.\(id)"]
+        XCTAssertTrue(item.waitForExistence(timeout: 30))
+        let before = item.value as? String ?? ""
+        XCTAssertFalse(before.isEmpty)
+        item.tap()
+        let resize = app.descendants(matching: .any)["overlay.canvas.resize.\(id)"]
+        let rotate = app.descendants(matching: .any)["overlay.canvas.rotate.\(id)"]
+        XCTAssertTrue(resize.waitForExistence(timeout: 10)); XCTAssertTrue(rotate.exists)
+        let from = item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 35, dy: 20)))
+        expectation(for: NSPredicate { _, _ in (item.value as? String ?? "") != before }, evaluatedWith: nil); waitForExpectations(timeout: 40)
+        let moved = item.value as? String ?? ""
+        let resizeStart = resize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        resizeStart.press(forDuration: 0.1, thenDragTo: resizeStart.withOffset(CGVector(dx: 20, dy: 0)))
+        expectation(for: NSPredicate { _, _ in (item.value as? String ?? "") != moved }, evaluatedWith: nil); waitForExpectations(timeout: 40)
+        let resized = item.value as? String ?? ""
+        let rotateStart = rotate.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        rotateStart.press(forDuration: 0.1, thenDragTo: rotateStart.withOffset(CGVector(dx: 30, dy: 20)))
+        expectation(for: NSPredicate { _, _ in (item.value as? String ?? "") != resized }, evaluatedWith: nil); waitForExpectations(timeout: 40)
+        let final = item.value as? String ?? ""
+        let undo = app.buttons["Undo"], redo = app.buttons["Redo"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: undo); waitForExpectations(timeout: 30)
+        undo.tap(); expectation(for: NSPredicate { _, _ in (item.value as? String ?? "") == resized }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        redo.tap(); expectation(for: NSPredicate { _, _ in (item.value as? String ?? "") == final }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        XCTAssertTrue(item.waitForExistence(timeout: 40)); XCTAssertEqual(item.value as? String, final)
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
+    }
     func testImageAndGIFOverlayReopenExport() throws {
         let app = makeApp()
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
