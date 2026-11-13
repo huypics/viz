@@ -249,6 +249,34 @@ extension Viz60UITests {
         waitForExpectations(timeout: 20)
         XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
     }
+    // Cross-check the two source files against the other production importer.
+    func testTimelinePickerStandardFixture() throws {
+        let app = makeApp(); app.launchArguments = ["-Viz60TimelineIsolated"]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let add = app.buttons["Add video"]
+        XCTAssertTrue(add.waitForExistence(timeout: 20)); add.tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 5) { phone.tap() }
+        let file = pickerCell(app, named: "viz60-picker-fixture")
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips)
+        waitForExpectations(timeout: 45)
+    }
+    func testSingleClipPickerVFRFixture() throws {
+        let app = makeApp(); app.launch()
+        let button = app.buttons["import"]
+        XCTAssertTrue(button.waitForExistence(timeout: 20)); button.tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 5) { phone.tap() }
+        let file = pickerCell(app, named: "viz60-overlap-vfr")
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        expectation(for: NSPredicate(format: "value CONTAINS %@", "|completed"), evaluatedWith: button)
+        waitForExpectations(timeout: 20)
+        XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
+    }
     func testRealFilesPickerSelection() throws {
         let app = makeApp()
         app.launch()
