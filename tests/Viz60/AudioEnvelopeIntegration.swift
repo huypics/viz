@@ -58,6 +58,14 @@ import Foundation
         let value = try await amplitude(quiet.asset,mix:mutedMix,at:1)
         print("muted amplitude=\(value)")
         guard value < 0.001 else { fatalError("Mute failed") }
+        let mutedURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("viz-r4-muted-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: mutedURL) }
+        guard let mutedExporter = AVAssetExportSession(asset: quiet.asset, presetName: AVAssetExportPresetHighestQuality) else { fatalError("Muted exporter") }
+        mutedExporter.audioMix = mutedMix
+        try await mutedExporter.export(to: mutedURL, as: .mp4)
+        let mutedOutput = try await amplitude(AVURLAsset(url: mutedURL), mix: nil, at: 1)
+        print("muted export amplitude=\(mutedOutput)")
+        guard mutedOutput < 0.001 else { fatalError("Exported mute failed") }
         if CommandLine.arguments.count > 3 {
             let secondURL = URL(fileURLWithPath: CommandLine.arguments[3])
             let second = TimelineAudio(url: secondURL, sourceRange: CMTimeRange(start: .zero, duration: CMTime(seconds: 2, preferredTimescale: 600)), timelineStart: CMTime(seconds: 0.5, preferredTimescale: 600), mix: AudioClipMix(volume: 0.25, muted: false, fadeIn: 0.5, fadeOut: 0.5))
@@ -80,6 +88,6 @@ import Foundation
                 guard abs(measured - expected) <= 0.02 else { fatalError("Exported overlap gain or onset outside tolerance") }
             }
         }
-        print("PASS mixed PCM and decoded export gain/fades, mixed PCM mute; audible playback unverified")
+        print("PASS mixed PCM and decoded export gain/fades/mute; audible playback unverified")
     }
 }
