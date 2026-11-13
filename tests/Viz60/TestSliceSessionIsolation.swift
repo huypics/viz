@@ -61,6 +61,8 @@ import Darwin
         unsetenv(Viz60Storage.testKey)
         let legacy = try store.load()
         guard legacy.filename == "legacy.mp4", legacy.testProjectID == nil else { throw CocoaError(.fileReadCorruptFile) }
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy)) as? [String: Any]
+        guard encoded?["testProjectID"] == nil else { throw CocoaError(.fileWriteUnknown) }
         print("PASS single-clip test session rejects mismatched project ID")
     }
 }
