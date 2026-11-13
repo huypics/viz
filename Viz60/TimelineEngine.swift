@@ -11,6 +11,8 @@ struct TimelineVideoSegment {
 }
 struct TimelineResult {
     let asset: AVMutableComposition
+    /// One immutable unity-gain mix is shared by the player and exporter.
+    let audioMix: AVAudioMix?
     let duration: CMTime
     let segments: [TimelineVideoSegment]
     let canvas: CGSize
@@ -75,6 +77,7 @@ struct TimelineEngine {
         if !needsCanvas && shared == nil { throw TimelineError.missingVideo }
         shared?.preferredTransform = first.transform
         var cursor = CMTime.zero
+        var mixParameters: [AVAudioMixInputParameters] = []
         var segments: [TimelineVideoSegment] = []
         for entry in prepared {
             try Task.checkCancellation()
@@ -91,9 +94,12 @@ struct TimelineEngine {
                 try video.insertTimeRange(entry.clip.sourceRange, of: entry.track, at: cursor)
             }
             segments.append(TimelineVideoSegment(trackID: video.trackID, timeRange: CMTimeRange(start: cursor, duration: entry.clip.sourceRange.duration), transform: entry.transform))
-            if let sourceAudio = try await entry.asset.loadTracks(withMediaType: .audio).first,
-               let target = result.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+            if let sourceAudio = try await entry.asset.loadTracks(withMediaType: .audio).first {
+                guard let target = result.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw TimelineError.missingAudio }
                 try target.insertTimeRange(entry.clip.sourceRange, of: sourceAudio, at: cursor)
+                let parameters = AVMutableAudioMixInputParameters(track: target)
+                parameters.setVolume(1, at: .zero)
+                mixParameters.append(parameters)
             }
             cursor = CMTimeAdd(cursor, entry.clip.sourceRange.duration)
         }
@@ -109,7 +115,16 @@ struct TimelineEngine {
             guard let source = try await asset.loadTracks(withMediaType: .audio).first,
                   let target = result.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw TimelineError.missingAudio }
             try target.insertTimeRange(layer.sourceRange, of: source, at: layer.timelineStart)
+            let parameters = AVMutableAudioMixInputParameters(track: target)
+            parameters.setVolume(1, at: .zero)
+            mixParameters.append(parameters)
         }
+        let audioMix: AVAudioMix?
+        if mixParameters.count > 1 {
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = mixParameters
+            audioMix = mix
+        } else { audioMix = nil }
         let videos = prepared.filter { !$0.clip.isStill }
         let minimums = videos.map(\.minimumFrameDuration).filter { $0.isNumeric && CMTimeCompare($0, .zero) > 0 }
         let nominalRates = videos.map(\.nominalFrameRate).filter { $0.isFinite && $0 > 0 }
@@ -134,7 +149,7 @@ struct TimelineEngine {
             return CMTimeCompare(CMTimeSubtract(average, entry.minimumFrameDuration), tick) > 0
         }
         if variable { frameDuration = CMTimeMinimum(frameDuration, CMTime(value: 1, timescale: 30)) }
-        return TimelineResult(asset: result, duration: cursor, segments: segments, canvas: canvas,
+        return TimelineResult(asset: result, audioMix: audioMix, duration: cursor, segments: segments, canvas: canvas,
                               requiresCanvasComposition: needsCanvas, frameDuration: frameDuration)
     }
 }

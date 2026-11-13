@@ -8,6 +8,7 @@ import Foundation
 /// marker source. This checks encoded tracks, not audible AVPlayer output.
 @main struct OverlappingAudioInspection {
     static func main() async throws {
+        setbuf(stdout, nil)
         let dir = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let source = dir.appendingPathComponent("marker-source.mp4")
         let independent = dir.appendingPathComponent("independent-2khz.wav")
@@ -30,6 +31,7 @@ import Foundation
         let extra = TimelineAudio(url: independent, sourceRange: CMTimeRange(start: .zero, duration: CMTime(seconds: 2.5, preferredTimescale: 600)), timelineStart: .zero)
         let timeline = try await TimelineEngine.build(clips: clips, audio: [extra])
         guard let export = AVAssetExportSession(asset: timeline.asset, presetName: AVAssetExportPresetHighestQuality) else { fatalError("No exporter") }
+        export.audioMix = timeline.audioMix
         try await export.export(to: output, as: .mp4)
         let asset = AVURLAsset(url: output)
         let videoTrack = try await asset.loadTracks(withMediaType: .video)[0]
@@ -56,14 +58,16 @@ import Foundation
             let pcm = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1])
             reader.add(pcm); guard reader.startReading() else { throw reader.error! }
             var re1 = 0.0, im1 = 0.0, re2 = 0.0, im2 = 0.0, count = 0, onset = Double.infinity
+            var totalSamples = 0, clippedSamples = 0
             while let sample = pcm.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(sample) {
                 let start = CMSampleBufferGetPresentationTimeStamp(sample).seconds
                 let n = CMBlockBufferGetDataLength(block); var bytes = [UInt8](repeating: 0, count: n)
                 guard CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: n, destination: &bytes) == kCMBlockBufferNoErr else { fatalError("PCM read") }
                 for i in stride(from: 0, to: max(0,n-1), by: 2) {
                     let time = start + Double(i/2)/48000
-                    guard time >= 0.485 && time < 0.515 else { continue }
                     let value = Double(Int16(bitPattern: UInt16(bytes[i]) | (UInt16(bytes[i+1]) << 8))) / 32768
+                    totalSamples += 1; if abs(value) >= 0.999 { clippedSamples += 1 }
+                    guard time >= 0.485 && time < 0.515 else { continue }
                     if abs(value) > 0.03 { onset = min(onset,time) }
                     let phase1 = 2 * Double.pi * 1000 * time, phase2 = 2 * Double.pi * 2000 * time
                     re1 += value * cos(phase1); im1 += value * sin(phase1)
@@ -72,12 +76,15 @@ import Foundation
             }
             guard reader.status == .completed && count > 0 else { fatalError("No decoded audio") }
             let a1 = 2 * hypot(re1,im1) / Double(count), a2 = 2 * hypot(re2,im2) / Double(count)
+            print("clipped=\(clippedSamples)/\(totalSamples)")
+            guard clippedSamples == 0 else { fatalError("Clipped fixture audio") }
             let has1 = a1 > 0.02, has2 = a2 > 0.02
             contains1k = contains1k || has1; contains2k = contains2k || has2; sameTrack = sameTrack || (has1 && has2)
             print("track=\(track.trackID) 1k=\(a1) 2k=\(a2) onset_minus_flash_ms=\((onset - flash)*1000)")
             if has1 || has2 { guard onset.isFinite && abs(onset - flash) <= 1.0 / 30.0 else { fatalError("Marker onset outside tolerance") } }
         }
         guard contains1k && contains2k else { fatalError("Missing an encoded source marker") }
-        print(sameTrack ? "PASS both markers present in one decoded track; playback still not verified" : "INCONCLUSIVE markers are in separate tracks; audible playback not verified")
+        guard sameTrack && tracks.count == 1 else { fatalError("Overlapping markers were not exported as one mixed audio track") }
+        print("PASS both markers present in one decoded track; playback still not verified")
     }
 }

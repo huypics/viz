@@ -150,6 +150,7 @@ import CoreMedia
         if remember { history.append(project); redoHistory.removeAll() }
         let previousTime = playhead
         let item = AVPlayerItem(asset: built.asset)
+        item.audioMix = built.audioMix
         item.videoComposition = videoComposition
         player.pause()
         resumeAfterScrubbing = false
@@ -408,6 +409,7 @@ import CoreMedia
         do {
             let built = try await store.build(project)
             guard let session = AVAssetExportSession(asset: built.asset, presetName: AVAssetExportPresetHighestQuality) else { throw TimelineError.missingVideo }
+            session.audioMix = built.audioMix
             session.videoComposition = try await filteredComposition(for: project, built: built)
             guard !exportCancelled else { return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("timeline-\(UUID().uuidString).mp4")
