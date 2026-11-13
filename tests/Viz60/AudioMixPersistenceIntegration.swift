@@ -14,6 +14,14 @@ import CoreMedia
         let saved = try JSONEncoder().encode(edited)
         let reopened = try JSONDecoder().decode(ProjectAudio.self, from: saved)
         guard reopened == edited else { fatalError("Audio mix was not preserved") }
-        print("PASS legacy audio decoding and edited volume/mute/fade round-trip")
+        let oldClip = ProjectClip(id: UUID(), filename: "video.mp4", start: zero,
+                                  duration: ProjectTime(CMTime(seconds: 2, preferredTimescale: 600)))
+        let decodedClip = try JSONDecoder().decode(ProjectClip.self, from: JSONEncoder().encode(oldClip))
+        guard decodedClip.sourceAudioMix == nil else { fatalError("Legacy clip should retain default source audio") }
+        var editedClip = decodedClip
+        editedClip.sourceAudioMix = AudioClipMix(volume: 0.3, muted: false, fadeIn: 0.2, fadeOut: 0.4)
+        let reopenedClip = try JSONDecoder().decode(ProjectClip.self, from: JSONEncoder().encode(editedClip))
+        guard reopenedClip == editedClip else { fatalError("Source audio mix was not preserved") }
+        print("PASS legacy decoding and independent/source audio mix round-trips")
     }
 }

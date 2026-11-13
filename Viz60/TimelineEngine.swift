@@ -2,7 +2,7 @@ import Foundation
 import AVFoundation
 import CoreMedia
 
-struct TimelineClip { let url: URL; let sourceRange: CMTimeRange; var isStill = false }
+struct TimelineClip { let url: URL; let sourceRange: CMTimeRange; var isStill = false; var mix = AudioClipMix() }
 struct AudioClipMix: Codable, Equatable {
     var volume: Float = 1
     var muted = false
@@ -17,7 +17,7 @@ struct TimelineVideoSegment {
 }
 struct TimelineResult {
     let asset: AVMutableComposition
-    /// One immutable unity-gain mix is shared by the player and exporter.
+    /// One immutable mix, including clip envelopes, is shared by player and exporter.
     let audioMix: AVAudioMix?
     let duration: CMTime
     let segments: [TimelineVideoSegment]
@@ -40,6 +40,24 @@ enum TimelineError: LocalizedError {
     }
 }
 struct TimelineEngine {
+    private static func audioParameters(track: AVCompositionTrack, settings: AudioClipMix,
+                                        start: CMTime, duration: CMTime) throws -> AVAudioMixInputParameters {
+        guard settings.volume.isFinite, (0...1).contains(settings.volume), settings.fadeIn.isFinite, settings.fadeOut.isFinite,
+              settings.fadeIn >= 0, settings.fadeOut >= 0 else { throw TimelineError.invalidRange }
+        let parameters = AVMutableAudioMixInputParameters(track: track)
+        let volume: Float = settings.muted ? 0 : settings.volume
+        let half = duration.seconds / 2
+        let fadeIn = CMTime(seconds: min(settings.fadeIn, half), preferredTimescale: 60000)
+        let fadeOut = CMTime(seconds: min(settings.fadeOut, half), preferredTimescale: 60000)
+        if CMTimeCompare(fadeIn, .zero) > 0 {
+            parameters.setVolumeRamp(fromStartVolume: 0, toEndVolume: volume, timeRange: CMTimeRange(start: start, duration: fadeIn))
+        } else { parameters.setVolume(volume, at: start) }
+        if CMTimeCompare(fadeOut, .zero) > 0 {
+            parameters.setVolumeRamp(fromStartVolume: volume, toEndVolume: 0,
+                                     timeRange: CMTimeRange(start: CMTimeSubtract(CMTimeAdd(start, duration), fadeOut), duration: fadeOut))
+        }
+        return parameters
+    }
     private struct PreparedClip {
         let clip: TimelineClip
         // The source must outlive track insertion into the composition.
@@ -104,9 +122,8 @@ struct TimelineEngine {
             if let sourceAudio = try await entry.asset.loadTracks(withMediaType: .audio).first {
                 guard let target = result.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw TimelineError.missingAudio }
                 try target.insertTimeRange(entry.clip.sourceRange, of: sourceAudio, at: cursor)
-                let parameters = AVMutableAudioMixInputParameters(track: target)
-                parameters.setVolume(1, at: .zero)
-                mixParameters.append(parameters)
+                mixParameters.append(try audioParameters(track: target, settings: entry.clip.mix,
+                                                         start: cursor, duration: entry.clip.sourceRange.duration))
             }
             cursor = CMTimeAdd(cursor, entry.clip.sourceRange.duration)
         }
@@ -122,25 +139,11 @@ struct TimelineEngine {
             guard let source = try await asset.loadTracks(withMediaType: .audio).first,
                   let target = result.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw TimelineError.missingAudio }
             try target.insertTimeRange(layer.sourceRange, of: source, at: layer.timelineStart)
-            let parameters = AVMutableAudioMixInputParameters(track: target)
-            let settings = layer.mix
-            guard settings.volume.isFinite, (0...1).contains(settings.volume), settings.fadeIn.isFinite, settings.fadeOut.isFinite,
-                  settings.fadeIn >= 0, settings.fadeOut >= 0 else { throw TimelineError.invalidRange }
-            let volume: Float = settings.muted ? 0 : settings.volume
-            let half = layer.sourceRange.duration.seconds / 2
-            let fadeIn = CMTime(seconds: min(settings.fadeIn, half), preferredTimescale: 60000)
-            let fadeOut = CMTime(seconds: min(settings.fadeOut, half), preferredTimescale: 60000)
-            let end = CMTimeAdd(layer.timelineStart, layer.sourceRange.duration)
-            if CMTimeCompare(fadeIn, .zero) > 0 {
-                parameters.setVolumeRamp(fromStartVolume: 0, toEndVolume: volume, timeRange: CMTimeRange(start: layer.timelineStart, duration: fadeIn))
-            } else { parameters.setVolume(volume, at: layer.timelineStart) }
-            if CMTimeCompare(fadeOut, .zero) > 0 {
-                parameters.setVolumeRamp(fromStartVolume: volume, toEndVolume: 0, timeRange: CMTimeRange(start: CMTimeSubtract(end, fadeOut), duration: fadeOut))
-            }
-            mixParameters.append(parameters)
+            mixParameters.append(try audioParameters(track: target, settings: layer.mix,
+                                                     start: layer.timelineStart, duration: layer.sourceRange.duration))
         }
         let audioMix: AVAudioMix?
-        if mixParameters.count > 1 || audio.contains(where: { $0.mix != AudioClipMix() }) {
+        if mixParameters.count > 1 || audio.contains(where: { $0.mix != AudioClipMix() }) || clips.contains(where: { $0.mix != AudioClipMix() }) {
             let mix = AVMutableAudioMix()
             mix.inputParameters = mixParameters
             audioMix = mix

@@ -236,7 +236,7 @@ This matrix describes the current rewrite, not the historical statements at the 
 | Image/photo overlays | FAIL | Independent PNG/JPEG layers render in preview/export with timeline controls; on-canvas gestures, HEIC overlays and complete format/parity coverage remain missing. |
 | Video overlays / multiple visual tracks | FAIL | Multiple text/image/GIF overlay rows exist, but independent video overlay tracks are not implemented. |
 | Music and sound-effect import | NOT TESTED | Independent local audio import, movement and trimming tested; legacy bundled content and licensed providers are not migrated. |
-| Audio volume and fades | NOT TESTED | Independent audio clips now have persisted volume, mute and fade controls, undo/redo and a shared preview/export mix; narrow UI and decoded host export checks passed. Source-video audio controls, production-picker verification, audible playback and broader regression remain open. |
+| Audio volume and fades | NOT TESTED | Independent and source-video clips have persisted volume, mute and fade controls and a shared preview/export mix. Focused synthetic UI/reopen and decoded export checks passed; production-picker source-audio workflow, audible playback and broader regression remain open. |
 | Multiple overlapping audio tracks and audible mix | NOT TESTED | Composition supports multiple source tracks; normal-player mix and overlapping exported output are not proven. |
 | Filters and brightness/contrast/saturation | NOT TESTED | MetalPetal per-clip adjustment UI, persistence and export passed on simulator; live and device fidelity remain open. |
 | Legacy LUT filter catalog | FAIL | Legacy LUT library/catalog has not been migrated to `Viz60`. |

@@ -27,6 +27,15 @@ mkdir -p "$test_data/Documents"
 for name in fixture.mp4 timeline-a.mp4 timeline-b.mp4 timeline-audio.wav timeline-stress.mp4 timeline-portrait.mp4 hlg-fixture.mp4 rotated-mirror-fixture.mp4; do
     if [[ -f "$source_data/Documents/$name" ]]; then cp "$source_data/Documents/$name" "$test_data/Documents/$name"; fi
 done
+# This fixture is copied only from the named synthetic provider asset into
+# the dedicated test app, and cannot overwrite different existing content.
+if [[ $# -eq 0 || "$*" == *testSourceAudioFixtureControls* ]]; then
+    marker="$(find "$HOME/Library/Developer/CoreSimulator/Devices/$simulator/data/Containers/Shared/AppGroup" -name viz60-r3-marker-source.mp4 -print -quit)"
+    [[ -n "$marker" ]] || { echo 'Source-audio synthetic fixture is missing' >&2; exit 1; }
+    destination="$test_data/Documents/source-audio-fixture.mp4"
+    if [[ -e "$destination" ]]; then cmp -s "$marker" "$destination" || { echo 'Source-audio fixture name collision' >&2; exit 1; }
+    else cp "$marker" "$destination"; fi
+fi
 # The overlay picker tests require generated synthetic Files-provider assets.
 # Never overwrite an existing file: verify identical bytes or fail safely.
 if [[ $# -eq 0 || "$*" == *testImageAndGIFOverlayReopenExport* || "$*" == *testMultipleOverlayLayersReopenAndExport* || "$*" == *testPartialFrameGIFOverlayExport* || "$*" == *testFiniteLoopGIFOverlayExport* || "$*" == *testStaticOverlayRotationExport* || "$*" == *testStaticOverlayOpacityExport* || "$*" == *testHiddenOverlayReopenExport* || "$*" == *testCorruptOverlayImportPreservesProject* ]]; then

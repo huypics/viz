@@ -1282,6 +1282,98 @@ extension Viz60UITests {
 }
 
 extension Viz60UITests {
+    func testSilentVideoAudioControlsReportUnavailable() throws {
+        let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture"]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 60)
+        clips.element(boundBy: 0).tap()
+        let controls = app.buttons["timeline.audioControls"]
+        XCTAssertTrue(controls.waitForExistence(timeout: 10)); controls.tap()
+        let source = app.buttons["timeline.sourceAudio"]
+        XCTAssertTrue(source.waitForExistence(timeout: 10)); source.tap()
+        let alert = app.alerts["Unable to continue"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        XCTAssertTrue(alert.staticTexts["This clip has no source audio."].exists)
+    }
+    func testSourceAudioFixtureControls() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineFirstFixture", "source-audio-fixture.mp4"]
+        print("VIZ60_SOURCE_AUDIO_FIXTURE_NAMESPACE \(testNamespace)")
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 60)
+        clips.element(boundBy: 0).tap()
+        let controls = app.buttons["timeline.audioControls"]
+        XCTAssertTrue(controls.waitForExistence(timeout: 20)); controls.tap()
+        let source = app.buttons["timeline.sourceAudio"]
+        XCTAssertTrue(source.waitForExistence(timeout: 10)); source.tap()
+        let volume = app.sliders["audio.mix.volume"]
+        XCTAssertTrue(volume.waitForExistence(timeout: 10)); volume.adjust(toNormalizedSliderPosition: 0.5)
+        app.sliders["audio.mix.fadeIn"].adjust(toNormalizedSliderPosition: 0.5)
+        app.sliders["audio.mix.fadeOut"].adjust(toNormalizedSliderPosition: 0.5)
+        app.buttons["audio.mix.apply"].tap()
+        let undo = app.buttons["Undo"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: undo); waitForExpectations(timeout: 30)
+        undo.tap(); app.buttons["Redo"].tap()
+        app.terminate(); app.launch()
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 60)
+        clips.element(boundBy: 0).tap(); controls.tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 10)); source.tap()
+        XCTAssertTrue(volume.waitForExistence(timeout: 10))
+        guard let value = volume.value as? String else { XCTFail("Missing source volume"); return }
+        XCTAssertTrue(value.contains("50"), "Restored source volume: \(value)")
+        app.buttons["Cancel"].tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 90))
+    }
+    func testSourceVideoAudioMixPersistsAndExports() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineIsolated"]
+        print("VIZ60_SOURCE_AUDIO_NAMESPACE \(testNamespace)")
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let add = app.buttons["Add video"]
+        XCTAssertTrue(add.waitForExistence(timeout: 20)); add.tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 5) { phone.tap() }
+        let file = pickerCell(app, named: "viz60-r3-marker-source")
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 45)
+        clips.element(boundBy: 0).tap()
+        let controls = app.buttons["timeline.audioControls"]
+        XCTAssertTrue(controls.waitForExistence(timeout: 20)); controls.tap()
+        let source = app.buttons["timeline.sourceAudio"]
+        XCTAssertTrue(source.waitForExistence(timeout: 10)); source.tap()
+        let volume = app.sliders["audio.mix.volume"]
+        XCTAssertTrue(volume.waitForExistence(timeout: 10)); volume.adjust(toNormalizedSliderPosition: 0.5)
+        app.sliders["audio.mix.fadeIn"].adjust(toNormalizedSliderPosition: 0.5)
+        app.sliders["audio.mix.fadeOut"].adjust(toNormalizedSliderPosition: 0.5)
+        app.buttons["audio.mix.apply"].tap()
+        let undo = app.buttons["Undo"]; XCTAssertTrue(undo.waitForExistence(timeout: 10))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: undo); waitForExpectations(timeout: 30)
+        undo.tap(); app.buttons["Redo"].tap()
+        app.terminate(); app.launch()
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 45)
+        clips.element(boundBy: 0).tap(); controls.tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 10)); source.tap()
+        XCTAssertTrue(volume.waitForExistence(timeout: 10))
+        guard let value = volume.value as? String else { XCTFail("Missing source volume"); return }
+        XCTAssertTrue(value.contains("50"), "Restored source volume: \(value)")
+        app.buttons["Cancel"].tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 90))
+    }
     func testAudioMixControlsPersistAndExport() throws {
         let app = makeApp()
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]

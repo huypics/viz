@@ -13,6 +13,7 @@ struct TimelineEditorView: View {
     @State private var pointsPerSecond = 40.0
     @State private var adjusting = false
     @State private var editingAudio: ProjectAudio?
+    @State private var editingSourceAudio: ProjectClip?
     @State private var editingOverlay: ProjectOverlay?
     @State private var pickingOverlay = false
     var body: some View {
@@ -97,8 +98,19 @@ struct TimelineEditorView: View {
                     Button("Adjust selected clip") { model.focusSelectedClip(); adjusting = true }
                         .disabled(model.selected == nil || model.busy)
                         .accessibilityIdentifier("timeline.adjust")
-                    if !model.project.audio.isEmpty {
+                    if !model.project.audio.isEmpty || model.selected != nil {
                         Menu("Audio controls") {
+                            if let id = model.selected {
+                                Button("Selected video audio") {
+                                    Task {
+                                        if await model.sourceHasAudio(id) {
+                                            if model.selected == id { editingSourceAudio = model.project.clips.first(where: { $0.id == id }) }
+                                        } else if model.error == nil {
+                                            model.error = "This clip has no source audio."
+                                        }
+                                    }
+                                }.accessibilityIdentifier("timeline.sourceAudio")
+                            }
                             ForEach(Array(model.project.audio.enumerated()), id: \.element.id) { index, audio in
                                 Button("Audio \(index + 1)") { editingAudio = audio }
                             }
@@ -196,7 +208,10 @@ struct TimelineEditorView: View {
         }
         .onDisappear { photoImportTask?.cancel() }
         .sheet(item: $editingAudio) { audio in
-            AudioMixSheet(audio: audio) { mix in Task { await model.setAudioMix(audio.id, mix: mix) } }
+            AudioMixSheet(duration: audio.duration.time.seconds, mix: audio.mix) { mix in Task { await model.setAudioMix(audio.id, mix: mix) } }
+        }
+        .sheet(item: $editingSourceAudio) { clip in
+            AudioMixSheet(duration: clip.duration.time.seconds, mix: clip.sourceAudioMix) { mix in Task { await model.setSourceAudioMix(clip.id, mix: mix) } }
         }
         .sheet(item: $editingOverlay) { overlay in
             VisualOverlaySheet(overlay: overlay, timelineDuration: model.timelineDuration,
@@ -309,14 +324,14 @@ private struct VisualOverlaySheet: View {
 }
 
 private struct AudioMixSheet: View {
-    let audio: ProjectAudio
+    let duration: Double
     let apply: (AudioClipMix) -> Void
     @State private var draft: AudioClipMix
     @Environment(\.dismiss) private var dismiss
-    init(audio: ProjectAudio, apply: @escaping (AudioClipMix) -> Void) {
-        self.audio = audio; self.apply = apply
-        var initial = audio.mix ?? AudioClipMix()
-        let half = max(0, audio.duration.time.seconds / 2)
+    init(duration: Double, mix: AudioClipMix?, apply: @escaping (AudioClipMix) -> Void) {
+        self.duration = duration; self.apply = apply
+        var initial = mix ?? AudioClipMix()
+        let half = max(0, duration / 2)
         initial.fadeIn = min(initial.fadeIn, half)
         initial.fadeOut = min(initial.fadeOut, half)
         _draft = State(initialValue: initial)
@@ -326,11 +341,17 @@ private struct AudioMixSheet: View {
             Form {
                 Toggle("Mute", isOn: $draft.muted).accessibilityIdentifier("audio.mix.mute")
                 Text("Volume: \(Int(draft.volume * 100))%")
-                Slider(value: $draft.volume, in: 0...1).accessibilityIdentifier("audio.mix.volume")
+                TimelinePlayheadSlider(position: Double(draft.volume), duration: 1,
+                                       onSeek: { draft.volume = Float($0) }, onTrackingChanged: { _ in },
+                                       identifier: "audio.mix.volume").frame(height: 44)
                 Text("Fade in: \(draft.fadeIn, specifier: "%.1f") s")
-                Slider(value: $draft.fadeIn, in: 0...max(0.01, audio.duration.time.seconds / 2)).accessibilityIdentifier("audio.mix.fadeIn")
+                TimelinePlayheadSlider(position: draft.fadeIn, duration: max(0.01, duration / 2),
+                                       onSeek: { draft.fadeIn = $0 }, onTrackingChanged: { _ in },
+                                       identifier: "audio.mix.fadeIn").frame(height: 44)
                 Text("Fade out: \(draft.fadeOut, specifier: "%.1f") s")
-                Slider(value: $draft.fadeOut, in: 0...max(0.01, audio.duration.time.seconds / 2)).accessibilityIdentifier("audio.mix.fadeOut")
+                TimelinePlayheadSlider(position: draft.fadeOut, duration: max(0.01, duration / 2),
+                                       onSeek: { draft.fadeOut = $0 }, onTrackingChanged: { _ in },
+                                       identifier: "audio.mix.fadeOut").frame(height: 44)
             }
             .navigationTitle("Audio")
             .toolbar {

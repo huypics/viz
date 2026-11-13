@@ -440,6 +440,26 @@ import CoreMedia
         busy = true; defer { busy = false }
         do { try await install(next) } catch { self.error = error.localizedDescription }
     }
+    func sourceHasAudio(_ id: UUID) async -> Bool {
+        guard let clip = project.clips.first(where: { $0.id == id }), clip.originalImage == nil else { return false }
+        do {
+            let tracks = try await AVURLAsset(url: store.directory.appendingPathComponent(clip.filename)).loadTracks(withMediaType: .audio)
+            return !tracks.isEmpty && project.clips.contains(where: { $0.id == id })
+        } catch { self.error = error.localizedDescription; return false }
+    }
+    func setSourceAudioMix(_ id: UUID, mix: AudioClipMix) async {
+        guard !busy, mix.volume.isFinite, (0...1).contains(mix.volume), mix.fadeIn.isFinite, mix.fadeOut.isFinite,
+              mix.fadeIn >= 0, mix.fadeOut >= 0, let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
+        var next = project
+        let half = next.clips[index].duration.time.seconds / 2
+        var normalized = mix
+        normalized.fadeIn = min(mix.fadeIn, half)
+        normalized.fadeOut = min(mix.fadeOut, half)
+        next.clips[index].sourceAudioMix = normalized
+        guard next != project else { return }
+        busy = true; defer { busy = false }
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
     func moveAudio(_ id: UUID, delta: Double) async {
         guard !busy, delta.isFinite, let index = project.audio.firstIndex(where: { $0.id == id }) else { return }
         var next = project
