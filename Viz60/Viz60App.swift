@@ -4,7 +4,14 @@ import UniformTypeIdentifiers
 
 @main
 struct Viz60App: App {
-    var body: some Scene { WindowGroup { SliceView().preferredColorScheme(.dark) } }
+    var body: some Scene {
+        WindowGroup {
+            if Viz60Storage.invalidTestConfiguration {
+                Text("Invalid test configuration. No project was opened.")
+                    .accessibilityIdentifier("test.isolation.invalid")
+            } else { SliceView().preferredColorScheme(.dark) }
+        }
+    }
 }
 
 struct SliceView: View {

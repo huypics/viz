@@ -65,18 +65,7 @@ import CoreMedia
     var canMoveEarlier: Bool { selected.flatMap { id in project.clips.firstIndex { $0.id == id } }.map { $0 > 0 } ?? false }
     var canMoveLater: Bool { selected.flatMap { id in project.clips.firstIndex { $0.id == id } }.map { $0 + 1 < project.clips.count } ?? false }
     func mediaURL(for clip: ProjectClip) -> URL { store.directory.appendingPathComponent(clip.filename) }
-    private let store: TimelineProjectStore = {
-        var name = "Viz60Timeline"
-        #if DEBUG
-        let args = ProcessInfo.processInfo.arguments
-        if args.contains("-Viz60TimelineFixture") || args.contains("-Viz60TimelineIsolated") {
-            if let index = args.firstIndex(of: "-Viz60TimelineTestID"), args.indices.contains(index + 1), let id = UUID(uuidString: args[index + 1]) {
-                name = "Viz60TimelineUITest-" + id.uuidString
-            } else { name = "Viz60TimelineUITest" }
-        }
-        #endif
-        return TimelineProjectStore(directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(name, isDirectory: true))
-    }()
+    private let store = TimelineProjectStore(directory: Viz60Storage.directory("Viz60Timeline"))
     init() {
         previewObserver = stillPreview.$state.receive(on: DispatchQueue.main).sink { [weak self] state in
             if state == .failed { self?.resumeAfterScrubbing = false }

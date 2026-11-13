@@ -130,7 +130,15 @@ struct TimelineEditorView: View {
             guard !Task.isCancelled, model.project.clips.isEmpty else { return }
             let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             let arguments = ProcessInfo.processInfo.arguments
-            let first = (arguments.contains("-Viz60SeekStress") || arguments.contains("-Viz60TouchSeekFixture")) ? "timeline-stress.mp4" : (arguments.contains("-Viz60MixedTimelineFixture") ? "timeline-portrait.mp4" : "timeline-a.mp4")
+            var first = (arguments.contains("-Viz60SeekStress") || arguments.contains("-Viz60TouchSeekFixture")) ? "timeline-stress.mp4" : (arguments.contains("-Viz60MixedTimelineFixture") ? "timeline-portrait.mp4" : "timeline-a.mp4")
+            if let index = arguments.firstIndex(of: "-Viz60TimelineFirstFixture"), arguments.indices.contains(index + 1) {
+                first = arguments[index + 1]
+            }
+            let fixtures = [first, "timeline-b.mp4", "timeline-audio.wav"].map { docs.appendingPathComponent($0) }
+            guard fixtures.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else {
+                model.error = "Test fixture is missing; no project was created."
+                return
+            }
             await model.add(.success(docs.appendingPathComponent(first)), audio: false)
             await model.add(.success(docs.appendingPathComponent("timeline-b.mp4")), audio: false)
             await model.add(.success(docs.appendingPathComponent("timeline-audio.wav")), audio: true)

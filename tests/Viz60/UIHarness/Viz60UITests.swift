@@ -1,6 +1,13 @@
 import XCTest
 
 final class Viz60UITests: XCTestCase {
+    private let testNamespace = UUID().uuidString
+    private func makeApp() -> XCUIApplication {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite.uitest")
+        app.launchEnvironment["VIZ60_UI_TEST_NAMESPACE"] = testNamespace
+        return app
+    }
+
     /// Files lazily materializes grid cells; search the visible collection rather than
     /// assuming every named fixture is already on screen. The caller still asserts selection.
     private func pickerCell(_ app: XCUIApplication, named name: String) -> XCUIElement {
@@ -13,7 +20,7 @@ final class Viz60UITests: XCTestCase {
         return cell
     }
     func testVFRPreviewViaFiles() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
@@ -52,7 +59,7 @@ final class Viz60UITests: XCTestCase {
 
     /// Screen pixels are checked separately against independently decoded source frames.
     func testAlternatingVFRDisplayedFrames() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         let open = app.buttons["Open timeline editor"]
@@ -85,7 +92,7 @@ final class Viz60UITests: XCTestCase {
     }
 
     func testOverlappingVFRScreenRequests() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60PreviewTrace", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
@@ -128,7 +135,7 @@ final class Viz60UITests: XCTestCase {
     func testThirtyCycleEditorMemory() throws { try exerciseEditorLifecycle(cycles: 30) }
 
     private func exerciseEditorLifecycle(cycles: Int) throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         print("VIZ60_MEMORY_MARK launch \(Date().timeIntervalSince1970)")
@@ -156,7 +163,7 @@ final class Viz60UITests: XCTestCase {
     }
 
     func testPausedPreviewAfterTouchSeek() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         let open = app.buttons["Open timeline editor"]
@@ -188,7 +195,7 @@ final class Viz60UITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["timeline.preview.failed"].exists)
     }
     func testPickerCancelAndTouchTrim() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60Fixture"]
         app.launch()
         let preview = app.descendants(matching: .any)["preview"]
@@ -220,7 +227,7 @@ final class Viz60UITests: XCTestCase {
 
 extension Viz60UITests {
     func testRealFilesPickerSelection() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launch()
         let button = app.buttons["import"]
         XCTAssertTrue(button.waitForExistence(timeout: 20))
@@ -255,7 +262,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testCancelExportKeepsProject() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60Fixture", "-Viz60ControlledCancel"]
         app.launch()
         let preview = app.descendants(matching: .any)["preview"]
@@ -291,7 +298,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testTimelineReorderUndoReopenAndExport() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         let testID = UUID().uuidString
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testID]
         app.launch()
@@ -322,7 +329,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testTimelineDirectDragAndTrim() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         let testID = UUID().uuidString
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testID]
         app.launch()
@@ -413,7 +420,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testTimelineDragBothDirections() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         let testID = UUID().uuidString
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testID]
         app.launch()
@@ -443,7 +450,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testTimelineSelfDropRepeated() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         let open = app.buttons["Open timeline editor"]
@@ -467,7 +474,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testTimelineTwoFilesPickerImport() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         let testID = UUID().uuidString
         app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60TimelineTestID", testID]
         app.launch()
@@ -505,7 +512,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testProductionFilterPreviewAndExport() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60Fixture"]
         app.launch()
         let preview = app.descendants(matching: .any)["preview"]
@@ -532,7 +539,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testTimelineClipAdjustmentsPersistAndExport() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         let testID = UUID().uuidString
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testID]
         app.launch()
@@ -581,7 +588,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testRotatedMirrorEffectExports() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60Fixture", "-Viz60FixtureName", "rotated-mirror-fixture.mp4"]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 30))
@@ -599,7 +606,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testMixedGeometryReorderExportAndReopen() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         let id = UUID().uuidString
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60CapturePreviewParity", "-Viz60TimelineTestID", id]
         app.launch()
@@ -634,7 +641,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testAdjustmentDraftCancelPreservesProject() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         let id = UUID().uuidString
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60TimelineTestID", id]
         app.launch()
@@ -665,7 +672,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testTimelineSequentialSeekStress() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60SeekStress", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         let open = app.buttons["Open timeline editor"]
@@ -679,7 +686,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testProductionPickerOverlappingAudio() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
@@ -719,7 +726,7 @@ extension Viz60UITests {
     }
 
     func testLandscapeCanvasExportAndReopen() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         let id = UUID().uuidString
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60TimelineTestID", id]
         app.launch()
@@ -740,7 +747,7 @@ extension Viz60UITests {
     }
 
     func testSquareCanvasExportAndReopen() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         let id = UUID().uuidString
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60TimelineTestID", id]
         app.launch()
@@ -763,7 +770,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testThreeVideoPhotoAudioProductionJourney() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         let id = UUID().uuidString
         app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60CapturePreviewParity", "-Viz60TimelineTestID", id]
         app.launch()
@@ -878,7 +885,7 @@ extension Viz60UITests {
     }
 
     func testPhotosStillBetweenVideos() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60CapturePreviewParity", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         let open = app.buttons["Open timeline editor"]
@@ -987,7 +994,7 @@ extension Viz60UITests {
     }
 
     func testPhotosVideoImportPersists() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         let id = UUID().uuidString
         app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60TimelineTestID", id]
         app.launch()
@@ -1010,7 +1017,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testTimelineCoordinateTapMatrix() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TouchSeekFixture", "-Viz60SeekTrace", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         let open = app.buttons["Open timeline editor"]
@@ -1039,7 +1046,7 @@ extension Viz60UITests {
     }
 
     func testTimelineSeekDirectTouch() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TouchSeekFixture", "-Viz60SeekTrace", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         let open = app.buttons["Open timeline editor"]
@@ -1060,7 +1067,7 @@ extension Viz60UITests {
     }
 
     func testTimelineSeekTargetPosition() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TouchSeekFixture", "-Viz60SeekTrace", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         let open = app.buttons["Open timeline editor"]
@@ -1082,7 +1089,7 @@ extension Viz60UITests {
     }
 
     func testTimelineTouchSeekStress() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TouchSeekFixture", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         let open = app.buttons["Open timeline editor"]
@@ -1110,7 +1117,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testTaggedHDRImportDoesNotReplaceProject() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60Fixture"]
         app.launch()
         let importButton = app.buttons["import"]
@@ -1133,7 +1140,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testPhotosPickerCancelKeepsTimeline() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         let open = app.buttons["Open timeline editor"]
@@ -1151,7 +1158,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testTimelineRealExportCancellation() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TouchSeekFixture", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         let open = app.buttons["Open timeline editor"]
@@ -1191,7 +1198,7 @@ extension Viz60UITests {
     }
 
     func testPhotosOrderedVideoSelection() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         let id = UUID().uuidString
         app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60TimelineTestID", id]
         app.launch()
@@ -1221,7 +1228,7 @@ extension Viz60UITests {
 
 extension Viz60UITests {
     func testAudioMixControlsPersistAndExport() throws {
-        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        let app = makeApp()
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         let open = app.buttons["Open timeline editor"]
@@ -1256,5 +1263,37 @@ extension Viz60UITests {
         XCTAssertEqual(app.sliders["audio.mix.fadeOut"].value as? String, savedOut)
         app.buttons["Cancel"].tap(); export.tap()
         XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 90))
+    }
+}
+
+extension Viz60UITests {
+    func testMissingOrInvalidTestNamespaceCannotOpenEditor() throws {
+        // Deliberately bypass makeApp to verify the application's fail-closed boundary.
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite.uitest")
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(app.staticTexts["test.isolation.invalid"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["Open timeline editor"].exists)
+        app.terminate()
+        app.launchArguments = ["-Viz60TimelineFixture"]
+        app.launchEnvironment["VIZ60_UI_TEST_NAMESPACE"] = "not-a-uuid"
+        app.launch()
+        XCTAssertTrue(app.staticTexts["test.isolation.invalid"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["Open timeline editor"].exists)
+    }
+}
+
+extension Viz60UITests {
+    func testMissingTimelineFixtureDoesNotCreateProject() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineFirstFixture", "missing-viz60-isolation-fixture.mp4"]
+        print("VIZ60_ISOLATION_NAMESPACE \(testNamespace)")
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let alert = app.alerts["Unable to continue"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 20))
+        XCTAssertTrue(alert.staticTexts["Test fixture is missing; no project was created."].exists)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip.")).count, 0)
     }
 }

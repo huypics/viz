@@ -71,3 +71,7 @@ The output grid derives from non-still source timing metadata and applies a mini
 ### Round 4 independent-audio envelopes
 
 Each independent timeline audio clip may persist an optional volume, mute and fade setting; absence means the legacy unity/no-fade behavior. The composition builder clamps each fade to half the current clip duration and configures AVAudioMix ramps in timeline time. The same built mix is assigned to preview and export; an explicit mix is also created for a single adjusted track. The audio controls sheet commits through the existing atomic project install and undo history. Source-video gain, live audio-adjustment preview, limiting and full user-workflow validation are not implemented. `tests/Viz60/generate_envelope_tone.py` and `AudioEnvelopeIntegration.swift` exercise synthetic mix/encoded-output gain; they do not measure speaker output.
+
+### Round 5 test storage
+
+The UI harness targets a separate simulator bundle and passes a unique UUID namespace per test. DEBUG fixture launches fail closed without a valid namespace; test timeline and single-clip storage live below that namespace. Fixture seeding verifies all timeline source files before import. `tests/Viz60/run_isolated_ui_tests.sh` builds the separate bundle, copies an explicit set of synthetic fixtures and serializes runs on the same simulator. Production launches retain their existing storage paths. Full-suite verification of the changed harness is still pending.

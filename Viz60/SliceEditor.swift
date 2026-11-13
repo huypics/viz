@@ -59,7 +59,7 @@ final class SliceEditor: ObservableObject {
     private var usedControlledExport = false
 #endif
     private var mediaDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Viz60Media", isDirectory: true)
+        Viz60Storage.directory("Viz60Media")
     }
     private var sessionURL: URL { mediaDirectory.appendingPathComponent("session.json") }
     private struct Session: Codable, Equatable { let filename: String; let start: Double; let end: Double }
