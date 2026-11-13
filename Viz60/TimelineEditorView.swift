@@ -184,6 +184,12 @@ private struct TimelineStillPreviewOverlay: View {
                     .accessibilityValue(preview.submittedTime.map { String(format: "%.3f", $0) } ?? "")
                     .accessibilityIdentifier("timeline.preview.frame")
             }
+#if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-Viz60PreviewTrace") {
+                Text("\(preview.inFlightSupersessions)").font(.system(size: 1)).opacity(0.01)
+                    .accessibilityIdentifier("timeline.preview.supersessions")
+            }
+#endif
             if !isPlaying && preview.state == .pending {
                 Text("Seeking…").font(.caption).padding(6)
                     .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 6))

@@ -7,13 +7,15 @@ import Foundation
     static func main() async throws {
         let url = URL(fileURLWithPath: CommandLine.arguments[1])
         guard !FileManager.default.fileExists(atPath: url.path) else { fatalError("Output already exists") }
+        let dimension = CommandLine.arguments.count > 3 ? (Int(CommandLine.arguments[3]) ?? 64) : 64
+        guard dimension >= 64 && dimension <= 2048 && dimension.isMultiple(of: 2) else { fatalError("Invalid dimension") }
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: dimension, AVVideoHeightKey: dimension
         ])
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: 64, kCVPixelBufferHeightKey as String: 64
+            kCVPixelBufferWidthKey as String: dimension, kCVPixelBufferHeightKey as String: dimension
         ])
         guard writer.canAdd(input) else { fatalError("Cannot add writer input") }
         writer.add(input)
@@ -27,7 +29,7 @@ import Foundation
         }
         for (index, time) in frameTimes.enumerated() {
             var buffer: CVPixelBuffer?
-            guard CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_32BGRA, nil, &buffer) == kCVReturnSuccess,
+            guard CVPixelBufferCreate(nil, dimension, dimension, kCVPixelFormatType_32BGRA, nil, &buffer) == kCVReturnSuccess,
                   let buffer else { fatalError("Cannot allocate frame") }
             CVPixelBufferLockBaseAddress(buffer, [])
             memset(CVPixelBufferGetBaseAddress(buffer)!, Int32(index * 35), CVPixelBufferGetDataSize(buffer))

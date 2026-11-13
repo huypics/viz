@@ -73,6 +73,45 @@ final class Viz60UITests: XCTestCase {
         }
     }
 
+    func testOverlappingVFRScreenRequests() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60PreviewTrace", "-Viz60TimelineTestID", UUID().uuidString]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let add = app.buttons["Add video"]; XCTAssertTrue(add.waitForExistence(timeout: 20)); add.tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+        let file = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "viz60-overlap-vfr")).firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 45)
+        let slider = app.sliders["timeline.playhead"], preview = app.images["timeline.preview.frame"]
+        let label = app.staticTexts["timeline.time"], counter = app.staticTexts["timeline.preview.supersessions"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 10)); XCTAssertTrue(counter.waitForExistence(timeout: 10))
+        for index in 0..<150 {
+            let left = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+            let right = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+            if index.isMultiple(of: 2) { left.press(forDuration: 0.05, thenDragTo: right) }
+            else { right.press(forDuration: 0.05, thenDragTo: left) }
+            if index % 10 == 4 || index % 10 == 9 {
+                let ready = NSPredicate { _, _ in
+                    guard preview.exists, !app.staticTexts["timeline.preview.pending"].exists,
+                          !app.staticTexts["timeline.preview.failed"].exists,
+                          let requested = Double(label.label.replacingOccurrences(of: ",", with: ".").components(separatedBy: " ").first ?? ""),
+                          let submitted = Double((preview.value as? String ?? "").replacingOccurrences(of: ",", with: ".")) else { return false }
+                    return abs(requested - submitted) <= 0.1
+                }
+                expectation(for: ready, evaluatedWith: nil); waitForExpectations(timeout: 20)
+                print("VIZ60_OVERLAP_SCREEN index=\(index) requested=\(label.label) submitted=\(preview.value ?? "nil") rect=\(preview.frame) superseded=\(counter.label)")
+                let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                capture.name = "overlap-vfr-\(index)"; capture.lifetime = .keepAlways; self.add(capture)
+            }
+        }
+        let count = Int(counter.label) ?? -1
+        print("VIZ60_INFLIGHT_SUPERSESSIONS \(count)")
+        XCTAssertGreaterThanOrEqual(count, 100, "The test must exercise 100 supersessions while decode is in flight")
+    }
+
     func testRepeatedEditorLifecycle() throws { try exerciseEditorLifecycle(cycles: 5) }
 
     func testThirtyCycleEditorMemory() throws { try exerciseEditorLifecycle(cycles: 30) }

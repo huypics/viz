@@ -27,7 +27,7 @@ import ImageIO
             let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: arguments[i]) as CFURL, nil)!
             let screenshot = CGImageSourceCreateImageAtIndex(source, 0, nil)!
             guard let display = screenshot.cropping(to: CGRect(x: 183, y: 479, width: 840, height: 630)),
-                  let reference = frame.image.cropping(to: CGRect(x: 0, y: 0, width: 64, height: 48)) else { fatalError("crop") }
+                  let reference = frame.image.cropping(to: CGRect(x: 0, y: 0, width: frame.image.width, height: frame.image.height * 3 / 4)) else { fatalError("crop") }
             let a = pixels(display), b = pixels(reference)
             var histogram = [Int](repeating: 0, count: 256), total = 0
             for offset in stride(from: 0, to: a.count, by: 4) { for channel in 0..<3 {

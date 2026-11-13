@@ -11,6 +11,10 @@ import Foundation
     @Published private(set) var state: State = .idle
     @Published private(set) var submittedTime: Double?
     @Published private(set) var submittedClip: UUID?
+#if DEBUG
+    @Published private(set) var inFlightSupersessions = 0
+    private var decodingGeneration: UInt64?
+#endif
     private var generation: UInt64 = 0
     private var generator: AVAssetImageGenerator?
     private weak var generatorItem: AVPlayerItem?
@@ -30,6 +34,10 @@ import Foundation
     func request(item: AVPlayerItem, time: CMTime, segment: CMTimeRange, clip: UUID,
                  sourceURL: URL, sourceStart: CMTime, isStill: Bool) {
         guard time.isNumeric, segment.isValid, segment.containsTime(time) else { reset(); state = .failed; return }
+#if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-Viz60PreviewTrace"),
+           state == .pending, decodingGeneration == generation { inFlightSupersessions += 1 }
+#endif
         generation &+= 1
         let requestGeneration = generation
         worker?.cancel()
@@ -54,6 +62,10 @@ import Foundation
         }
         worker = Task { [weak self, weak item] in
             do {
+#if DEBUG
+                self?.decodingGeneration = requestGeneration
+                defer { if self?.decodingGeneration == requestGeneration { self?.decodingGeneration = nil } }
+#endif
                 let result = try await next.image(at: time)
                 guard let self, let item, !Task.isCancelled, self.generation == requestGeneration,
                       self.generator === next, self.generatorItem === item,
