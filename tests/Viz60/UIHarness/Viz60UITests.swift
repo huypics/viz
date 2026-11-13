@@ -1454,20 +1454,30 @@ extension Viz60UITests {
         let open = app.buttons["Open timeline editor"]
         XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
         let menu = app.buttons["timeline.overlays"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap()
         let addButton = app.buttons["Add text"]; XCTAssertTrue(addButton.waitForExistence(timeout: 10)); addButton.tap()
         let text = app.textFields["overlay.text"]
         XCTAssertTrue(text.waitForExistence(timeout: 10)); text.tap()
         let value = text.value as? String ?? ""
         text.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count) + "VIZ MARK")
+        XCTAssertEqual(text.value as? String, "VIZ MARK", "Text must match immediately after typing")
+        let done = app.buttons["overlay.text.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10)); done.tap()
+        expectation(for: NSPredicate { _, _ in !app.keyboards.firstMatch.exists }, evaluatedWith: nil); waitForExpectations(timeout: 10)
         let font = app.buttons["overlay.font"]
         XCTAssertTrue(font.waitForExistence(timeout: 10)); font.tap(); app.buttons["Serif"].tap()
+        XCTAssertEqual(text.value as? String, "VIZ MARK", "Text must remain exact after changing focus")
         let weight = app.buttons["overlay.weight"]
         XCTAssertTrue(weight.waitForExistence(timeout: 10)); weight.tap(); app.buttons["Bold"].tap()
+        XCTAssertEqual(text.value as? String, "VIZ MARK", "Text must remain exact after weight change")
         let color = app.buttons["overlay.color"]
         XCTAssertTrue(color.waitForExistence(timeout: 10)); color.tap(); app.buttons["Yellow"].tap()
+        XCTAssertEqual(text.value as? String, "VIZ MARK", "Text must remain exact after color change")
         let alignment = app.buttons["overlay.alignment"]
         XCTAssertTrue(alignment.waitForExistence(timeout: 10)); alignment.tap(); app.buttons["Right"].tap()
+        XCTAssertEqual(text.value as? String, "VIZ MARK", "Text must remain exact after alignment change")
         let size = app.sliders["overlay.textsize"]
         for _ in 0..<3 where !size.exists { app.swipeUp() }
         XCTAssertTrue(size.waitForExistence(timeout: 10)); size.adjust(toNormalizedSliderPosition: 0.4)
@@ -1476,6 +1486,9 @@ extension Viz60UITests {
         for _ in 0..<4 where !fade.exists { app.swipeUp() }
         XCTAssertTrue(fade.waitForExistence(timeout: 10)); fade.adjust(toNormalizedSliderPosition: 0.5)
         let savedFade = fade.value as? String; XCTAssertNotNil(savedFade)
+        for _ in 0..<6 where !text.exists { app.swipeDown() }
+        XCTAssertTrue(text.waitForExistence(timeout: 10))
+        XCTAssertEqual(text.value as? String, "VIZ MARK", "Text must remain exact before applying")
         app.buttons["overlay.apply"].tap()
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
         let track = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.overlay.")).firstMatch
@@ -1522,7 +1535,9 @@ extension Viz60UITests {
         expectation(for: NSPredicate { _, _ in !app.staticTexts["timeline.preview.pending"].exists && !app.staticTexts["timeline.preview.failed"].exists }, evaluatedWith: nil); waitForExpectations(timeout: 30)
         let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); capture.name = "overlay-text-preview"; capture.lifetime = .keepAlways; add(capture)
         app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
-        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap()
         let edit = app.buttons["Edit overlay 1"]; XCTAssertTrue(edit.waitForExistence(timeout: 10)); edit.tap()
         XCTAssertEqual(app.textFields["overlay.text"].value as? String, "VIZ MARK")
         for _ in 0..<3 where !app.sliders["overlay.textsize"].exists { app.swipeUp() }
@@ -1569,7 +1584,9 @@ extension Viz60UITests {
         menu.tap(); XCTAssertTrue(app.buttons["Edit overlay 2"].waitForExistence(timeout: 20))
         app.navigationBars["Timeline"].tap()
         app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
-        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap()
         XCTAssertTrue(app.buttons["Edit overlay 1"].exists); XCTAssertTrue(app.buttons["Edit overlay 2"].exists)
         app.navigationBars["Timeline"].tap()
         let export = app.buttons["Export timeline"]
@@ -1612,6 +1629,9 @@ extension Viz60UITests {
         func addText(_ value: String, vertical: Double, startFraction: Double) {
             openMenu(); app.buttons["Add text"].tap()
             let field = app.textFields["overlay.text"]; XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap(); field.typeText(value)
+            let done = app.buttons["overlay.text.done"]
+            XCTAssertTrue(done.waitForExistence(timeout: 10)); done.tap()
+            expectation(for: NSPredicate { _, _ in !app.keyboards.firstMatch.exists }, evaluatedWith: nil); waitForExpectations(timeout: 10)
             let horizontal = app.sliders["overlay.horizontalposition"], y = app.sliders["overlay.verticalposition"]
             for _ in 0..<5 where !horizontal.exists || !y.exists { app.swipeUp() }
             XCTAssertTrue(horizontal.waitForExistence(timeout: 10)); horizontal.adjust(toNormalizedSliderPosition: 0.8)
@@ -1645,7 +1665,9 @@ extension Viz60UITests {
         let open = app.buttons["Open timeline editor"]
         XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
         let menu = app.buttons["timeline.overlays"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap(); app.buttons["Import image or GIF"].tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); app.buttons["Import image or GIF"].tap()
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
         let file = pickerCell(app, named: "viz-r5-overlay-delta")
@@ -1653,7 +1675,9 @@ extension Viz60UITests {
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
         menu.tap(); XCTAssertTrue(app.buttons["Edit overlay 1"].waitForExistence(timeout: 20)); app.navigationBars["Timeline"].tap()
         app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
-        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap(); XCTAssertTrue(app.buttons["Edit overlay 1"].waitForExistence(timeout: 20)); app.navigationBars["Timeline"].tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); XCTAssertTrue(app.buttons["Edit overlay 1"].waitForExistence(timeout: 20)); app.navigationBars["Timeline"].tap()
         let export = app.buttons["Export timeline"]
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 40)
         export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
@@ -1669,7 +1693,9 @@ extension Viz60UITests {
         let open = app.buttons["Open timeline editor"]
         XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
         let menu = app.buttons["timeline.overlays"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap(); app.buttons["Import image or GIF"].tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); app.buttons["Import image or GIF"].tap()
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
         let file = pickerCell(app, named: "viz-r5-overlay-finite")
@@ -1691,7 +1717,9 @@ extension Viz60UITests {
         let open = app.buttons["Open timeline editor"]
         XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
         let menu = app.buttons["timeline.overlays"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap(); app.buttons["Import image or GIF"].tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); app.buttons["Import image or GIF"].tap()
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
         let file = pickerCell(app, named: "viz-r5-overlay-static")
@@ -1747,7 +1775,9 @@ extension Viz60UITests {
         let open = app.buttons["Open timeline editor"]
         XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
         let menu = app.buttons["timeline.overlays"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap(); app.buttons["Import image or GIF"].tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); app.buttons["Import image or GIF"].tap()
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
         let file = pickerCell(app, named: "viz-r5-overlay-static")
@@ -1776,7 +1806,9 @@ extension Viz60UITests {
         let open = app.buttons["Open timeline editor"]
         XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
         let menu = app.buttons["timeline.overlays"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap(); app.buttons["Import image or GIF"].tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); app.buttons["Import image or GIF"].tap()
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
         let file = pickerCell(app, named: "viz-r5-overlay-static")
@@ -1788,7 +1820,9 @@ extension Viz60UITests {
         app.buttons["overlay.apply"].tap()
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
         app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
-        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap(); XCTAssertTrue(edit.waitForExistence(timeout: 10)); edit.tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); XCTAssertTrue(edit.waitForExistence(timeout: 10)); edit.tap()
         XCTAssertEqual(visible.value as? String, "0")
         app.buttons["Cancel"].tap()
         let export = app.buttons["Export timeline"]

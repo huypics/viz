@@ -251,6 +251,7 @@ private struct VisualOverlaySheet: View {
     @State private var draft: ProjectOverlay
     @State private var start: Double
     @State private var length: Double
+    @FocusState private var editingText: Bool
     @Environment(\.dismiss) private var dismiss
     init(overlay: ProjectOverlay, timelineDuration: Double, existing: Bool, canMoveBackward: Bool, canMoveForward: Bool, apply: @escaping (ProjectOverlay) -> Void, delete: @escaping () -> Void, duplicate: @escaping () -> Void, reorder: @escaping (Int) -> Void) {
         self.timelineDuration = timelineDuration; self.existing = existing; self.canMoveBackward = canMoveBackward; self.canMoveForward = canMoveForward; self.apply = apply; self.delete = delete; self.duplicate = duplicate; self.reorder = reorder
@@ -266,7 +267,12 @@ private struct VisualOverlaySheet: View {
                         .labelsHidden().accessibilityIdentifier("overlay.visible")
                 }
                 if draft.content == .text {
-                    TextField("Text", text: $draft.value, axis: .vertical).lineLimit(1...6).accessibilityIdentifier("overlay.text")
+                    TextField("Text", text: $draft.value, axis: .vertical)
+                        .autocorrectionDisabled()
+                        .focused($editingText)
+                        .lineLimit(1...6).accessibilityIdentifier("overlay.text")
+                    Button("Done editing text") { editingText = false }
+                        .disabled(!editingText).accessibilityIdentifier("overlay.text.done")
                     Picker("Font", selection: Binding(get: { draft.font ?? "system" }, set: { draft.font = $0 })) {
                         Text("System").tag("system"); Text("Serif").tag("serif"); Text("Monospaced").tag("monospaced")
                     }.accessibilityIdentifier("overlay.font")
@@ -297,6 +303,7 @@ private struct VisualOverlaySheet: View {
                     Button("Delete", role: .destructive) { delete(); dismiss() }
                 }
             }
+            .scrollDismissesKeyboard(.immediately)
             .navigationTitle("Overlay")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
