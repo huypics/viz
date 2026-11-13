@@ -13,11 +13,31 @@ import Darwin
             let project = TimelineProject(id: own)
             try ownStore.save(project)
             guard try ownStore.load() == project else { fatalError("Own project changed") }
+            let originalBytes = try Data(contentsOf: ownStore.metadata)
+            do {
+                try ownStore.save(TimelineProject(id: other))
+                throw NSError(domain: "VizIsolationTest", code: 1, userInfo: [NSLocalizedDescriptionKey: "Mismatched project ID was saved"])
+            } catch {
+                guard (error as NSError).code == CocoaError.fileWriteNoPermission.rawValue else { throw error }
+            }
+            guard try Data(contentsOf: ownStore.metadata) == originalBytes else { fatalError("Mismatched ID changed the project") }
             let ownDir = Viz60Storage.directory("Viz60Timeline")
             let otherDir = ownDir.deletingLastPathComponent().deletingLastPathComponent()
                 .appendingPathComponent(other.uuidString, isDirectory: true).appendingPathComponent("Viz60Timeline", isDirectory: true)
             do { try TimelineProjectStore(directory: otherDir).save(TimelineProject()); fatalError("Wrote another test's project") }
             catch { guard (error as NSError).code == CocoaError.fileWriteNoPermission.rawValue else { throw error } }
+            // Simulate an unexpected existing fixture inside this test-owned
+            // directory. Reads, replacement and media copies must all fail.
+            try JSONEncoder().encode(TimelineProject(id: other)).write(to: ownStore.metadata, options: .atomic)
+            let unexpectedBytes = try Data(contentsOf: ownStore.metadata)
+            do { _ = try ownStore.load(); fatalError("Loaded an unexpected project") }
+            catch { guard (error as NSError).code == CocoaError.fileWriteNoPermission.rawValue else { throw error } }
+            do { try ownStore.save(project); fatalError("Replaced an unexpected project") }
+            catch { guard (error as NSError).code == CocoaError.fileWriteNoPermission.rawValue else { throw error } }
+            do { _ = try ownStore.copyMedia(ownStore.directory.appendingPathComponent("missing.mov")); fatalError("Copied into an unexpected project") }
+            catch { guard (error as NSError).code == CocoaError.fileWriteNoPermission.rawValue else { throw error } }
+            guard try Data(contentsOf: ownStore.metadata) == unexpectedBytes else { fatalError("Unexpected project bytes changed") }
+            try originalBytes.write(to: ownStore.metadata, options: .atomic)
             print("PASS child \(own.uuidString)")
             return
         }
@@ -55,7 +75,10 @@ import Darwin
             return process
         }
         for child in children { try child.run() }
-        for child in children { child.waitUntilExit(); guard child.terminationStatus == 0 else { fatalError("Child failed") } }
+        for child in children { child.waitUntilExit() }
+        guard children.allSatisfy({ $0.terminationStatus == 0 }) else {
+            throw NSError(domain: "VizIsolationTest", code: 2, userInfo: [NSLocalizedDescriptionKey: "A test child failed"])
+        }
         for (id, directory) in zip(ids, reserved) {
             let metadata = directory.appendingPathComponent("Viz60Timeline/timeline.json")
             let loaded = try JSONDecoder().decode(TimelineProject.self, from: Data(contentsOf: metadata))

@@ -15,6 +15,8 @@ import CoreMedia
         let store = TimelineProjectStore(directory: root)
         for namespace in [UUID().uuidString, "invalid-namespace"] {
             setenv(Viz60Storage.testKey, namespace, 1)
+            do { _ = try store.load(); fatalError("Unexpectedly opened a non-test project") }
+            catch { guard (error as NSError).code == CocoaError.fileWriteNoPermission.rawValue else { throw error } }
             do { try store.save(TimelineProject()); fatalError("Unexpectedly wrote non-test project") }
             catch { guard (error as NSError).code == CocoaError.fileWriteNoPermission.rawValue else { throw error } }
             do { _ = try store.copyMedia(input); fatalError("Unexpectedly copied into non-test project") }
@@ -23,6 +25,6 @@ import CoreMedia
             guard try FileManager.default.contentsOfDirectory(atPath: root.path).count == 2 else { fatalError("Unexpected test-owned file") }
         }
         unsetenv(Viz60Storage.testKey)
-        print("PASS valid and malformed test namespaces refuse writes to a non-test directory; existing bytes unchanged")
+        print("PASS valid and malformed test namespaces refuse reads and writes to a non-test directory; existing bytes unchanged")
     }
 }

@@ -78,21 +78,33 @@ struct TimelineProject: Codable, Equatable {
 struct TimelineProjectStore {
     let directory: URL
     var metadata: URL { directory.appendingPathComponent("timeline.json") }
-    func prepare() throws {
+    /// In UI-test builds, the namespace also identifies the one project that
+    /// the test may modify. Never fall back to or overwrite another project.
+    func verifyTestOwnership(_ projectID: UUID? = nil) throws {
 #if DEBUG
-        if ProcessInfo.processInfo.environment[Viz60Storage.testKey] != nil {
-            guard !Viz60Storage.invalidTestConfiguration,
-                  directory.standardizedFileURL == Viz60Storage.directory("Viz60Timeline").standardizedFileURL else {
-                throw CocoaError(.fileWriteNoPermission)
+        if let namespace = ProcessInfo.processInfo.environment[Viz60Storage.testKey] {
+            guard !Viz60Storage.invalidTestConfiguration, let expected = UUID(uuidString: namespace),
+                  directory.standardizedFileURL == Viz60Storage.directory("Viz60Timeline").standardizedFileURL,
+                  projectID == nil || projectID == expected else { throw CocoaError(.fileWriteNoPermission) }
+            if FileManager.default.fileExists(atPath: metadata.path) {
+                let saved = try JSONDecoder().decode(TimelineProject.self, from: Data(contentsOf: metadata))
+                guard saved.id == expected else { throw CocoaError(.fileWriteNoPermission) }
             }
         }
 #endif
+    }
+    func prepare() throws {
+        try verifyTestOwnership()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
     func load() throws -> TimelineProject {
-        try JSONDecoder().decode(TimelineProject.self, from: Data(contentsOf: metadata))
+        try verifyTestOwnership()
+        let project = try JSONDecoder().decode(TimelineProject.self, from: Data(contentsOf: metadata))
+        try verifyTestOwnership(project.id)
+        return project
     }
     func save(_ project: TimelineProject) throws {
+        try verifyTestOwnership(project.id)
         try prepare()
         let data = try JSONEncoder().encode(project)
         try data.write(to: metadata, options: .atomic)

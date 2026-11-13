@@ -67,6 +67,11 @@ import CoreMedia
     func mediaURL(for clip: ProjectClip) -> URL { store.directory.appendingPathComponent(clip.filename) }
     private let store = TimelineProjectStore(directory: Viz60Storage.directory("Viz60Timeline"))
     init() {
+#if DEBUG
+        if let namespace = ProcessInfo.processInfo.environment[Viz60Storage.testKey], let id = UUID(uuidString: namespace) {
+            project.id = id
+        }
+#endif
         previewObserver = stillPreview.$state.receive(on: DispatchQueue.main).sink { [weak self] state in
             if state == .failed { self?.resumeAfterScrubbing = false }
             self?.resumePlaybackIfReady()
@@ -129,6 +134,7 @@ import CoreMedia
         catch { self.error = error.localizedDescription }
     }
     private func install(_ next: TimelineProject, remember: Bool = true) async throws {
+        try store.verifyTestOwnership(next.id)
         guard !next.clips.isEmpty else { throw TimelineError.empty }
         let proposedDuration = next.clips.reduce(CMTime.zero) { CMTimeAdd($0, $1.duration.time) }
         for overlay in next.overlays ?? [] {

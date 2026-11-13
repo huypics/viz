@@ -41,6 +41,13 @@ final class Viz60UITests: XCTestCase {
         XCTFail("The dedicated Files fixture \(name) could not be brought fully into view")
         return cell
     }
+    private func tapPickerThumbnail(_ cell: XCUIElement) {
+        let thumbnail = cell.images.firstMatch
+        XCTAssertTrue(thumbnail.waitForExistence(timeout: 10), "Files must expose the selected fixture thumbnail")
+        XCTAssertTrue(cell.isHittable, "The containing Files cell must be hittable")
+        XCTAssertTrue(cell.frame.contains(thumbnail.frame), "The thumbnail must lie within its cell")
+        thumbnail.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
     func testVFRPreviewViaFiles() throws {
         let app = makeApp()
         app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60TimelineTestID", UUID().uuidString]
@@ -50,7 +57,7 @@ final class Viz60UITests: XCTestCase {
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
         let file = pickerCell(app, named: "viz60-vfr-source")
-        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
         let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 45)
         let slider = app.sliders["timeline.playhead"]
@@ -91,7 +98,7 @@ final class Viz60UITests: XCTestCase {
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
         let file = pickerCell(app, named: "viz60-vfr-source")
-        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
         let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 45)
         let slider = app.sliders["timeline.playhead"], preview = app.images["timeline.preview.frame"]
@@ -122,7 +129,7 @@ final class Viz60UITests: XCTestCase {
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
         let file = pickerCell(app, named: "viz60-overlap-vfr")
-        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
         let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 45)
         let slider = app.sliders["timeline.playhead"], preview = app.images["timeline.preview.frame"]
@@ -264,8 +271,11 @@ extension Viz60UITests {
         print("VIZ60_PICKER_THUMBNAIL_TREE \(cell.debugDescription)")
         let thumbnail = cell.images.firstMatch
         XCTAssertTrue(thumbnail.waitForExistence(timeout: 10), "Files must expose a thumbnail target")
-        XCTAssertTrue(thumbnail.isHittable, "The thumbnail must be visible and hittable")
-        thumbnail.tap()
+        XCTAssertTrue(cell.isHittable, "The containing Files cell must be hittable")
+        XCTAssertTrue(cell.frame.contains(thumbnail.frame), "The thumbnail must lie within its cell")
+        // The image is a passive accessibility child, so target its actual
+        // visible center without requiring it to be independently actionable.
+        thumbnail.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         expectation(for: NSPredicate(format: "value CONTAINS %@", "|completed"), evaluatedWith: button)
         waitForExpectations(timeout: 20)
         XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
@@ -281,9 +291,11 @@ extension Viz60UITests {
         if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]
         if phone.waitForExistence(timeout: 5) { phone.tap() }
-        _ = pickerCell(app, named: "viz60-picker-fixture")
+        let cell = pickerCell(app, named: "viz60-picker-fixture")
         let filename = app.staticTexts["viz60-picker-fixture"]
-        XCTAssertTrue(filename.waitForExistence(timeout: 10)); filename.tap()
+        XCTAssertTrue(filename.waitForExistence(timeout: 10))
+        XCTAssertTrue(cell.frame.contains(filename.frame), "The filename must lie within its cell")
+        filename.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         expectation(for: NSPredicate(format: "value CONTAINS %@", "|completed"), evaluatedWith: button)
         waitForExpectations(timeout: 20)
         XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
@@ -299,7 +311,7 @@ extension Viz60UITests {
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 5) { phone.tap() }
         let file = pickerCell(app, named: "viz60-picker-fixture")
-        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
         let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips)
         waitForExpectations(timeout: 45)
@@ -311,7 +323,7 @@ extension Viz60UITests {
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 5) { phone.tap() }
         let file = pickerCell(app, named: "viz60-overlap-vfr")
-        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
         expectation(for: NSPredicate(format: "value CONTAINS %@", "|completed"), evaluatedWith: button)
         waitForExpectations(timeout: 20)
         XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
@@ -333,7 +345,7 @@ extension Viz60UITests {
         if !file.waitForExistence(timeout: 8) { print("VIZ60_PICKER_HIERARCHY \(app.debugDescription)") }
         XCTAssertTrue(file.exists, "Synthetic fixture must be selectable in Files")
         XCTAssertTrue(cell.exists)
-        cell.tap()
+        tapPickerThumbnail(cell)
         sleep(2)
         print("VIZ60_IMPORT_TRACE \(button.value ?? "nil")")
         let changed = NSPredicate(format: "value CONTAINS %@", "|completed")
@@ -579,7 +591,7 @@ extension Viz60UITests {
             if phone.waitForExistence(timeout: 3) { phone.tap() }
             let file = pickerCell(app, named: name)
             XCTAssertTrue(file.waitForExistence(timeout: 15), "Expected synthetic file in the actual Files provider")
-            file.tap()
+            tapPickerThumbnail(file)
         }
         let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
         pick("viz60-import-A")
@@ -785,7 +797,7 @@ extension Viz60UITests {
             let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
             let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
             let file = pickerCell(app, named: name)
-            XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+            XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
         }
         pick("Add video", "viz60-r3-marker-source")
         let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
@@ -885,7 +897,7 @@ extension Viz60UITests {
             let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
             let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
             let cell = pickerCell(app, named: name)
-            XCTAssertTrue(cell.waitForExistence(timeout: 20), "Dedicated Files fixture \(name) must exist"); cell.tap()
+            XCTAssertTrue(cell.waitForExistence(timeout: 20), "Dedicated Files fixture \(name) must exist"); tapPickerThumbnail(cell)
         }
         pickFile(button: "Add video", name: "viz60-import-AudioPortrait")
         expectation(for: NSPredicate(format: "count == 4"), evaluatedWith: clips); waitForExpectations(timeout: 90)
@@ -1005,7 +1017,7 @@ extension Viz60UITests {
         let phone = app.staticTexts["On My iPhone"]
         if phone.waitForExistence(timeout: 3) { phone.tap() }
         let audioFile = pickerCell(app, named: "viz60-audio-marker")
-        XCTAssertTrue(audioFile.waitForExistence(timeout: 20)); audioFile.tap()
+        XCTAssertTrue(audioFile.waitForExistence(timeout: 20)); tapPickerThumbnail(audioFile)
         let audio = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.audio.")).firstMatch
         XCTAssertTrue(audio.waitForExistence(timeout: 40))
         let audioInitial = audio.value as? String ?? ""
@@ -1478,7 +1490,7 @@ extension Viz60UITests {
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 5) { phone.tap() }
         let file = pickerCell(app, named: "viz60-r3-marker-source")
-        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
         let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 45)
         clips.element(boundBy: 0).tap()
@@ -1700,7 +1712,7 @@ extension Viz60UITests {
             let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
             let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
             let file = pickerCell(app, named: name)
-            XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+            XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
         }
         importFixture("viz-r5-overlay-static")
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
@@ -1747,7 +1759,7 @@ extension Viz60UITests {
             let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
             let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
             let file = pickerCell(app, named: name)
-            XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+            XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
         }
         importFixture("viz-r5-overlay-static")
         openMenu(); let first = app.buttons["Edit overlay 1"]; XCTAssertTrue(first.waitForExistence(timeout: 15)); first.tap()
@@ -1804,7 +1816,7 @@ extension Viz60UITests {
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
         let file = pickerCell(app, named: "viz-r5-overlay-delta")
-        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
         menu.tap(); XCTAssertTrue(app.buttons["Edit overlay 1"].waitForExistence(timeout: 20)); app.navigationBars["Timeline"].tap()
         app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
@@ -1832,7 +1844,7 @@ extension Viz60UITests {
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
         let file = pickerCell(app, named: "viz-r5-overlay-finite")
-        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
         menu.tap(); XCTAssertTrue(app.buttons["Edit overlay 1"].waitForExistence(timeout: 20)); app.navigationBars["Timeline"].tap()
         let export = app.buttons["Export timeline"]
@@ -1856,7 +1868,7 @@ extension Viz60UITests {
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
         let file = pickerCell(app, named: "viz-r5-overlay-static")
-        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
         menu.tap(); let edit = app.buttons["Edit overlay 1"]; XCTAssertTrue(edit.waitForExistence(timeout: 20)); edit.tap()
         let rotation = app.sliders["overlay.rotation"]
@@ -1888,7 +1900,7 @@ extension Viz60UITests {
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
         let file = pickerCell(app, named: "viz-r5-overlay-corrupt")
-        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
         let alert = app.alerts["Unable to continue"]
         XCTAssertTrue(alert.waitForExistence(timeout: 30)); alert.buttons["OK"].tap()
         XCTAssertEqual(clips.allElementsBoundByIndex.map(\.identifier), before)
@@ -1914,7 +1926,7 @@ extension Viz60UITests {
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
         let file = pickerCell(app, named: "viz-r5-overlay-static")
-        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
         menu.tap(); let edit = app.buttons["Edit overlay 1"]; XCTAssertTrue(edit.waitForExistence(timeout: 20)); edit.tap()
         let opacity = app.sliders["overlay.opacity"]
@@ -1945,7 +1957,7 @@ extension Viz60UITests {
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
         let file = pickerCell(app, named: "viz-r5-overlay-static")
-        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
         menu.tap(); let edit = app.buttons["Edit overlay 1"]; XCTAssertTrue(edit.waitForExistence(timeout: 20)); edit.tap()
         let visible = app.switches["overlay.visible"]
