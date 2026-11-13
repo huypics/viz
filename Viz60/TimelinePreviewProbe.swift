@@ -27,14 +27,21 @@ import UniformTypeIdentifiers
             var result: CVPixelBuffer?
             var presented = CMTime.invalid
             var staleFrames = 0
+            var staleReportedNew = 0
+            var staleReportedOld = 0
             for _ in 0..<30 {
+                let hasNewFrame = output.hasNewPixelBuffer(forItemTime: requested)
                 result = output.copyPixelBuffer(forItemTime: requested, itemTimeForDisplay: &presented)
                 if result != nil, presented.isNumeric, abs(presented.seconds - seconds) <= 1.0 / 30.0 + 0.002 { break }
-                if result != nil { staleFrames += 1 }
+                if result != nil {
+                    staleFrames += 1
+                    if hasNewFrame { staleReportedNew += 1 } else { staleReportedOld += 1 }
+                }
                 result = nil
                 try? await Task.sleep(for: .milliseconds(50))
             }
-            var row: [String: Any] = ["requested": seconds, "seekCompleted": completed, "staleFrames": staleFrames]
+            var row: [String: Any] = ["requested": seconds, "seekCompleted": completed, "staleFrames": staleFrames,
+                                      "staleReportedNew": staleReportedNew, "staleReportedOld": staleReportedOld]
             if let result, presented.isNumeric,
                let cg = context.createCGImage(CIImage(cvPixelBuffer: result), from: CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(result), height: CVPixelBufferGetHeight(result))) {
                 let name = "parity-player-\(index).png"
