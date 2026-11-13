@@ -55,6 +55,8 @@ final class SliceEditor: ObservableObject {
     @Published private(set) var importing = false
 #if DEBUG
     @Published var importTrace = "idle"
+    @Published private(set) var controlledExportStatus = "idle"
+    private var usedControlledExport = false
 #endif
     private var mediaDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Viz60Media", isDirectory: true)
@@ -199,8 +201,20 @@ final class SliceEditor: ObservableObject {
         let report = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("export-diagnostic.txt")
         try? "source=\(source.lastPathComponent) outputFile=\(url.lastPathComponent) requested=\(start.seconds),\(end.seconds) session=\(session.timeRange.start.seconds),\(session.timeRange.duration.seconds) effect=\(effectEnabled)".write(to: report, atomically: true, encoding: .utf8)
 #endif
-        let success = await exportLifecycle.run(operation: AVExportOperation(session: session), destination: url)
+        var operation: ExportOperation = AVExportOperation(session: session)
 #if DEBUG
+        let controlled = ProcessInfo.processInfo.arguments.contains("-Viz60ControlledCancel") && !usedControlledExport
+        if controlled {
+            usedControlledExport = true
+            operation = HeldTestExportOperation { [weak self] in self?.controlledExportStatus = "held-with-partial" }
+        }
+#endif
+        let success = await exportLifecycle.run(operation: operation, destination: url)
+#if DEBUG
+        if controlled {
+            let removed = !FileManager.default.fileExists(atPath: url.path)
+            controlledExportStatus = !success && exportLifecycle.state == .cancelled && removed ? "cancelled-clean" : "unexpected-result"
+        }
         if success, let length = try? await AVURLAsset(url: url).load(.duration) {
             if let old = try? String(contentsOf: report, encoding: .utf8) { try? (old + " output=\(length.seconds)").write(to: report, atomically: true, encoding: .utf8) }
         }

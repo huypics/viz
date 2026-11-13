@@ -39,13 +39,51 @@ final class Viz60UITests: XCTestCase {
         export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 60))
     }
 
-    func testRepeatedEditorLifecycle() throws {
+    /// Screen pixels are checked separately against independently decoded source frames.
+    func testAlternatingVFRDisplayedFrames() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60TimelineTestID", UUID().uuidString]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let addVideo = app.buttons["Add video"]
+        XCTAssertTrue(addVideo.waitForExistence(timeout: 20)); addVideo.tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+        let file = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "viz60-vfr-source")).firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 45)
+        let slider = app.sliders["timeline.playhead"], preview = app.images["timeline.preview.frame"]
+        let label = app.staticTexts["timeline.time"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 10))
+        for (index, fraction) in [0.1, 0.9, 0.25, 0.75, 0.1, 0.9, 0.25, 0.75, 0.1, 0.9].enumerated() {
+            slider.adjust(toNormalizedSliderPosition: fraction)
+            let ready = NSPredicate { _, _ in
+                guard preview.exists, !app.staticTexts["timeline.preview.pending"].exists,
+                      !app.staticTexts["timeline.preview.failed"].exists,
+                      let requested = Double(label.label.replacingOccurrences(of: ",", with: ".").components(separatedBy: " ").first ?? ""),
+                      let submitted = Double((preview.value as? String ?? "").replacingOccurrences(of: ",", with: ".")) else { return false }
+                return abs(requested - submitted) <= 0.1
+            }
+            expectation(for: ready, evaluatedWith: nil); waitForExpectations(timeout: 20)
+            print("VIZ60_SCREEN_SAMPLE index=\(index) fraction=\(fraction) requested=\(label.label) submitted=\(preview.value ?? "nil") rect=\(preview.frame)")
+            let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            capture.name = "alternating-vfr-\(index)"; capture.lifetime = .keepAlways; self.add(capture)
+        }
+    }
+
+    func testRepeatedEditorLifecycle() throws { try exerciseEditorLifecycle(cycles: 5) }
+
+    func testThirtyCycleEditorMemory() throws { try exerciseEditorLifecycle(cycles: 30) }
+
+    private func exerciseEditorLifecycle(cycles: Int) throws {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         print("VIZ60_MEMORY_MARK launch \(Date().timeIntervalSince1970)")
         let open = app.buttons["Open timeline editor"]
-        for cycle in 0..<5 {
+        for cycle in 0..<cycles {
             XCTAssertTrue(open.waitForExistence(timeout: 30)); open.tap()
             let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
             expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 60)
@@ -168,28 +206,36 @@ extension Viz60UITests {
 extension Viz60UITests {
     func testCancelExportKeepsProject() throws {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
-        app.launchArguments = ["-Viz60Fixture"]
+        app.launchArguments = ["-Viz60Fixture", "-Viz60ControlledCancel"]
         app.launch()
         let preview = app.descendants(matching: .any)["preview"]
         XCTAssertTrue(preview.waitForExistence(timeout: 30))
-        let loaded = NSPredicate(format: "value CONTAINS %@", "|completed")
-        expectation(for: loaded, evaluatedWith: app.buttons["import"])
+        let imported = app.buttons["import"]
+        expectation(for: NSPredicate(format: "value CONTAINS %@", "|completed"), evaluatedWith: imported)
         waitForExpectations(timeout: 30)
+        let beforeMedia = imported.value as? String
+        let beforeStart = app.sliders["trim.start"].value as? String
+        let beforeEnd = app.sliders["trim.end"].value as? String
         app.buttons["export"].tap()
+        let status = app.staticTexts["export.test.status"]
+        expectation(for: NSPredicate(format: "label == %@", "held-with-partial"), evaluatedWith: status)
+        waitForExpectations(timeout: 20)
         let cancel = app.buttons["export.cancel"]
-        if !cancel.waitForExistence(timeout: 10) {
-            if app.buttons["Share export"].exists { throw XCTSkip("Export completed before the cancellation control could be exercised; in-flight cancellation remains unverified.") }
-            XCTFail("Neither active export nor completed output became visible")
-            return
-        }
-        cancel.tap()
-        XCTAssertTrue(app.buttons["import"].waitForExistence(timeout: 20))
-        let enabled = NSPredicate(format: "isEnabled == true")
-        expectation(for: enabled, evaluatedWith: app.buttons["import"])
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10)); cancel.tap()
+        expectation(for: NSPredicate(format: "label == %@", "cancelled-clean"), evaluatedWith: status)
+        waitForExpectations(timeout: 30)
+        expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: imported)
         waitForExpectations(timeout: 30)
         XCTAssertFalse(app.buttons["Share export"].exists, "Cancelled output must not be presented")
+        XCTAssertEqual(imported.value as? String, beforeMedia)
+        XCTAssertEqual(app.sliders["trim.start"].value as? String, beforeStart)
+        XCTAssertEqual(app.sliders["trim.end"].value as? String, beforeEnd)
         app.terminate(); app.launchArguments = []; app.launch()
         XCTAssertTrue(preview.waitForExistence(timeout: 20), "Cancellation must not remove the project")
+        XCTAssertEqual(app.sliders["trim.start"].value as? String, beforeStart)
+        XCTAssertEqual(app.sliders["trim.end"].value as? String, beforeEnd)
+        app.buttons["export"].tap()
+        XCTAssertTrue(app.buttons["Share export"].waitForExistence(timeout: 60), "A subsequent real export must finish")
     }
 }
 
@@ -337,6 +383,35 @@ extension Viz60UITests {
         right.press(forDuration: 1, thenDragTo: left)
         expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == before }, evaluatedWith: nil)
         waitForExpectations(timeout: 20)
+        // The order must survive a real process restart, not merely appear in the current view.
+        app.terminate(); app.launch()
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == before }, evaluatedWith: nil)
+        waitForExpectations(timeout: 30)
+    }
+}
+
+extension Viz60UITests {
+    func testTimelineSelfDropRepeated() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let initial = clips.allElementsBoundByIndex.map(\.identifier)
+        for index in 0..<50 {
+            let clip = clips.element(boundBy: 0)
+            let from = clip.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
+            let to = clip.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5))
+            from.press(forDuration: 1, thenDragTo: to)
+            XCTAssertEqual(clips.allElementsBoundByIndex.map(\.identifier), initial, "Self-drop changed order at iteration \(index)")
+        }
+        app.terminate(); app.launch()
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == initial }, evaluatedWith: nil)
+        waitForExpectations(timeout: 30)
     }
 }
 

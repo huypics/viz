@@ -45,3 +45,25 @@ import AVFoundation
         operation?.cancel()
     }
 }
+
+#if DEBUG
+/// A test-only in-flight export: creates a partial output and waits for cancellation.
+/// The production AVFoundation operation is never delayed or replaced in release builds.
+@MainActor final class HeldTestExportOperation: ExportOperation {
+    private let started: () -> Void
+    private var continuation: CheckedContinuation<Void, Error>?
+    init(started: @escaping () -> Void) { self.started = started }
+    func run(to url: URL) async throws {
+        try Data("partial test output".utf8).write(to: url)
+        try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+            started()
+        }
+    }
+    func cancel() {
+        let pending = continuation
+        continuation = nil
+        pending?.resume(throwing: CancellationError())
+    }
+}
+#endif

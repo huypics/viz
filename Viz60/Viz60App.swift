@@ -48,6 +48,11 @@ struct SliceView: View {
                         Button("Cancel export") { editor.cancelExport() }.accessibilityIdentifier("export.cancel")
                     }
                     if let output = editor.output { ShareLink("Share export", item: output) }
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("-Viz60ControlledCancel") {
+                        Text(editor.controlledExportStatus).accessibilityIdentifier("export.test.status")
+                    }
+                    #endif
                 } else {
                     Spacer()
                     Image(systemName: "film.stack").font(.system(size: 45)).foregroundStyle(.mint)
