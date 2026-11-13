@@ -62,8 +62,7 @@ final class SliceEditor: ObservableObject {
     private var mediaDirectory: URL {
         Viz60Storage.directory("Viz60Media")
     }
-    private var sessionURL: URL { mediaDirectory.appendingPathComponent("session.json") }
-    private struct Session: Codable, Equatable { let filename: String; let start: Double; let end: Double }
+    private var sessionStore: SliceSessionStore { SliceSessionStore(directory: mediaDirectory) }
 
     init() {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
@@ -85,11 +84,15 @@ final class SliceEditor: ObservableObject {
     deinit { if let timeObserver { player.removeTimeObserver(timeObserver) } }
     @discardableResult private func persist(verify: Bool = false) -> Bool {
         guard let source, duration.seconds > 0 else { return false }
-        let value = Session(filename: source.lastPathComponent, start: startSeconds, end: endSeconds)
+        var testProjectID: UUID? = nil
+#if DEBUG
+        if let namespace = ProcessInfo.processInfo.environment[Viz60Storage.testKey] { testProjectID = UUID(uuidString: namespace) }
+#endif
+        let value = SliceSession(filename: source.lastPathComponent, start: startSeconds, end: endSeconds, testProjectID: testProjectID)
         do {
-            try JSONEncoder().encode(value).write(to: sessionURL, options: .atomic)
+            try sessionStore.save(value)
             if verify {
-                guard try JSONDecoder().decode(Session.self, from: Data(contentsOf: sessionURL)) == value else {
+                guard try sessionStore.load() == value else {
                     throw CocoaError(.fileWriteUnknown)
                 }
             }
@@ -99,8 +102,9 @@ final class SliceEditor: ObservableObject {
     }
     private func restore(generation: Int) async {
         guard generation == loadGeneration else { return }
-        guard let data = try? Data(contentsOf: sessionURL), let session = try? JSONDecoder().decode(Session.self, from: data) else { return }
+        guard FileManager.default.fileExists(atPath: sessionStore.metadata.path) else { return }
         do {
+            let session = try sessionStore.load()
             let url = mediaDirectory.appendingPathComponent(session.filename)
             let asset = AVURLAsset(url: url)
             try await install(asset: asset, url: url, start: session.start, end: session.end, generation: generation)
@@ -159,6 +163,7 @@ final class SliceEditor: ObservableObject {
             // saved edit. Finish restoration before a new import owns the player.
             await restoreTask?.value
             try Task.checkCancellation()
+            try sessionStore.verifyTestOwnership()
             loadGeneration += 1
             let generation = loadGeneration
 #if DEBUG
