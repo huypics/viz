@@ -64,9 +64,11 @@ import Foundation
             do {
 #if DEBUG
                 self?.decodingGeneration = requestGeneration
-                defer { if self?.decodingGeneration == requestGeneration { self?.decodingGeneration = nil } }
 #endif
                 let result = try await next.image(at: time)
+#if DEBUG
+                if self?.decodingGeneration == requestGeneration { self?.decodingGeneration = nil }
+#endif
                 guard let self, let item, !Task.isCancelled, self.generation == requestGeneration,
                       self.generator === next, self.generatorItem === item,
                       item.videoComposition === self.generatorComposition else { return }
@@ -92,6 +94,9 @@ import Foundation
                 self.deadline?.cancel()
                 self.state = .submitted
             } catch {
+#if DEBUG
+                if self?.decodingGeneration == requestGeneration { self?.decodingGeneration = nil }
+#endif
                 guard let self, !Task.isCancelled, self.generation == requestGeneration else { return }
                 self.deadline?.cancel(); self.state = .failed
             }
