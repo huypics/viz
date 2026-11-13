@@ -62,6 +62,27 @@ import Foundation
         let audible = try await amplitude(sequence.asset, mix: sequenceMix, at: 1.5)
         print("sequence muted=\(silent) second=\(audible)")
         guard silent < 0.001 && abs(audible - 0.1) < 0.025 else { fatalError("source clip isolation") }
+        // A split outside the two fades must preserve the original envelope,
+        // including both sides of the cut, in the mix and decoded export.
+        var whole = TimelineClip(url: sourceURL, sourceRange: range)
+        whole.mix = AudioClipMix(volume: 0.5, fadeIn: 0.4, fadeOut: 0.4)
+        let unsplit = try await TimelineEngine.build(clips: [whole], audio: [])
+        var left = TimelineClip(url: sourceURL, sourceRange: CMTimeRange(start: range.start, duration: CMTime(seconds: 1, preferredTimescale: 600)))
+        left.mix = AudioClipMix(volume: 0.5, fadeIn: 0.4)
+        var right = TimelineClip(url: sourceURL, sourceRange: CMTimeRange(start: CMTimeAdd(range.start, left.sourceRange.duration), duration: left.sourceRange.duration))
+        right.mix = AudioClipMix(volume: 0.5, fadeOut: 0.4)
+        let split = try await TimelineEngine.build(clips: [left, right], audio: [])
+        guard let splitExport = AVAssetExportSession(asset: split.asset, presetName: AVAssetExportPresetHighestQuality) else { fatalError("split export") }
+        let splitURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("viz-source-split-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: splitURL) }
+        splitExport.audioMix = split.audioMix; try await splitExport.export(to: splitURL, as: .mp4)
+        for time in [0.1, 0.6, 0.98, 1.02, 1.4, 1.9] {
+            let expected = try await amplitude(unsplit.asset, mix: unsplit.audioMix, at: time)
+            let preview = try await amplitude(split.asset, mix: split.audioMix, at: time)
+            let exported = try await amplitude(AVURLAsset(url: splitURL), mix: nil, at: time)
+            print("split source time=\(time) original=\(expected) mix=\(preview) export=\(exported)")
+            guard abs(preview - expected) < 0.012 && abs(exported - expected) < 0.012 else { fatalError("split changed source envelope") }
+        }
         print("PASS source audio mix and decoded export; acoustic playback unverified")
     }
 }

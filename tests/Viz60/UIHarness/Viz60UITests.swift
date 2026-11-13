@@ -13,15 +13,32 @@ final class Viz60UITests: XCTestCase {
         return app
     }
 
-    /// Files lazily materializes grid cells; search the visible collection rather than
-    /// assuming every named fixture is already on screen. The caller still asserts selection.
+    /// Files can report an off-screen cell as existing. Bring the entire cell
+    /// into the collection viewport before returning it; callers still assert
+    /// both the target and the resulting import.
     private func pickerCell(_ app: XCUIApplication, named name: String) -> XCUIElement {
         let cell = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", name)).firstMatch
-        if cell.exists { return cell }
         let grid = app.collectionViews["File View"]
-        guard grid.waitForExistence(timeout: 10) else { return cell }
-        for _ in 0..<6 { if cell.exists { return cell }; grid.swipeUp() }
-        for _ in 0..<6 { if cell.exists { return cell }; grid.swipeDown() }
+        guard grid.waitForExistence(timeout: 10) else {
+            XCTFail("The Files collection is unavailable; refusing to select a fixture")
+            return cell
+        }
+        for _ in 0..<12 {
+            if cell.exists {
+                let viewport = grid.frame.intersection(app.windows.firstMatch.frame)
+                let bounds = cell.frame
+                if !viewport.isNull, viewport.contains(bounds), cell.isHittable { return cell }
+                if bounds.minY < viewport.minY { grid.swipeDown() }
+                else { grid.swipeUp() }
+            } else {
+                grid.swipeUp()
+            }
+        }
+        for _ in 0..<6 {
+            if cell.exists, grid.frame.intersection(app.windows.firstMatch.frame).contains(cell.frame), cell.isHittable { return cell }
+            grid.swipeDown()
+        }
+        XCTFail("The dedicated Files fixture \(name) could not be brought fully into view")
         return cell
     }
     func testVFRPreviewViaFiles() throws {
@@ -231,6 +248,28 @@ final class Viz60UITests: XCTestCase {
 }
 
 extension Viz60UITests {
+    // Compare Files' thumbnail accessibility target with its cell and filename
+    // targets. This diagnostic must still complete the production import.
+    func testFilesPickerThumbnailTarget() throws {
+        let app = makeApp()
+        app.launch()
+        let button = app.buttons["import"]
+        XCTAssertTrue(button.waitForExistence(timeout: 20)); button.tap()
+        let browse = app.buttons["Browse"]
+        if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]
+        if phone.waitForExistence(timeout: 5) { phone.tap() }
+        let cell = pickerCell(app, named: "viz60-picker-fixture")
+        XCTAssertTrue(cell.waitForExistence(timeout: 20))
+        print("VIZ60_PICKER_THUMBNAIL_TREE \(cell.debugDescription)")
+        let thumbnail = cell.images.firstMatch
+        XCTAssertTrue(thumbnail.waitForExistence(timeout: 10), "Files must expose a thumbnail target")
+        XCTAssertTrue(thumbnail.isHittable, "The thumbnail must be visible and hittable")
+        thumbnail.tap()
+        expectation(for: NSPredicate(format: "value CONTAINS %@", "|completed"), evaluatedWith: button)
+        waitForExpectations(timeout: 20)
+        XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
+    }
     // Diagnostic companion: exercise the visible filename's accessibility target
     // independently of the enclosing Files cell's computed hit point.
     func testFilesPickerFilenameTarget() throws {
@@ -1282,6 +1321,100 @@ extension Viz60UITests {
 }
 
 extension Viz60UITests {
+    func testSplitPreservesSourceFadeBoundaries() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineFirstFixture", "source-audio-fixture.mp4"]
+        print("VIZ60_SPLIT_FADE_NAMESPACE \(testNamespace)")
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 60)
+        clips.element(boundBy: 0).tap()
+        let controls = app.buttons["timeline.audioControls"], source = app.buttons["timeline.sourceAudio"]
+        XCTAssertTrue(controls.waitForExistence(timeout: 20)); controls.tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 10)); source.tap()
+        let fadeIn = app.sliders["audio.mix.fadeIn"], fadeOut = app.sliders["audio.mix.fadeOut"]
+        XCTAssertTrue(fadeIn.waitForExistence(timeout: 10)); fadeIn.adjust(toNormalizedSliderPosition: 0.2)
+        fadeOut.adjust(toNormalizedSliderPosition: 0.2)
+        app.buttons["audio.mix.apply"].tap()
+        let playhead = app.sliders["timeline.playhead"], split = app.buttons["Split"]
+        XCTAssertTrue(playhead.waitForExistence(timeout: 10)); playhead.adjust(toNormalizedSliderPosition: 0.25)
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: split); waitForExpectations(timeout: 30)
+        split.tap(); expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 90))
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: clips); waitForExpectations(timeout: 60)
+    }
+    func testSplitRejectsUnrepresentableSourceFade() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineFirstFixture", "source-audio-fixture.mp4"]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 60)
+        clips.element(boundBy: 0).tap()
+        let controls = app.buttons["timeline.audioControls"], source = app.buttons["timeline.sourceAudio"]
+        XCTAssertTrue(controls.waitForExistence(timeout: 20)); controls.tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 10)); source.tap()
+        let fadeIn = app.sliders["audio.mix.fadeIn"]
+        XCTAssertTrue(fadeIn.waitForExistence(timeout: 10)); fadeIn.adjust(toNormalizedSliderPosition: 0.9)
+        app.buttons["audio.mix.apply"].tap()
+        let playhead = app.sliders["timeline.playhead"], split = app.buttons["Split"]
+        XCTAssertTrue(playhead.waitForExistence(timeout: 10)); playhead.adjust(toNormalizedSliderPosition: 0.25)
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: split); waitForExpectations(timeout: 30)
+        split.tap()
+        let alert = app.alerts["Unable to continue"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        XCTAssertTrue(alert.staticTexts["This split would change an audio fade. Shorten the fade or choose another split point."].exists)
+        alert.buttons["OK"].tap()
+        XCTAssertEqual(clips.count, 2, "Rejected split must leave the project intact")
+    }
+    func testSplitPreservesSourceAudioGain() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineFirstFixture", "source-audio-fixture.mp4"]
+        print("VIZ60_SPLIT_AUDIO_NAMESPACE \(testNamespace)")
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 60)
+        clips.element(boundBy: 0).tap()
+        let controls = app.buttons["timeline.audioControls"], source = app.buttons["timeline.sourceAudio"]
+        XCTAssertTrue(controls.waitForExistence(timeout: 20)); controls.tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 10)); source.tap()
+        let volume = app.sliders["audio.mix.volume"]
+        XCTAssertTrue(volume.waitForExistence(timeout: 10)); volume.adjust(toNormalizedSliderPosition: 0.5)
+        app.buttons["audio.mix.apply"].tap()
+        let split = app.buttons["Split"]
+        let playhead = app.sliders["timeline.playhead"]
+        XCTAssertTrue(playhead.waitForExistence(timeout: 10)); playhead.adjust(toNormalizedSliderPosition: 0.25)
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: split); waitForExpectations(timeout: 30)
+        split.tap()
+        expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        clips.element(boundBy: 1).tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: controls); waitForExpectations(timeout: 30)
+        controls.tap(); XCTAssertTrue(source.waitForExistence(timeout: 10)); source.tap()
+        XCTAssertTrue(volume.waitForExistence(timeout: 10))
+        XCTAssertTrue((volume.value as? String ?? "").contains("50"), "The second segment must retain the 50% source gain; got \(volume.value ?? "nil")")
+        app.buttons["Cancel"].tap()
+        let undo = app.buttons["Undo"], redo = app.buttons["Redo"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: undo); waitForExpectations(timeout: 20)
+        undo.tap(); expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        redo.tap(); expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: clips); waitForExpectations(timeout: 60)
+        clips.element(boundBy: 1).tap(); controls.tap(); XCTAssertTrue(source.waitForExistence(timeout: 10)); source.tap()
+        XCTAssertTrue(volume.waitForExistence(timeout: 10))
+        XCTAssertTrue((volume.value as? String ?? "").contains("50"), "The split gain must survive reopening")
+        app.buttons["Cancel"].tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 90))
+    }
     func testSilentVideoAudioControlsReportUnavailable() throws {
         let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture"]
         app.launch()

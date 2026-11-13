@@ -500,9 +500,34 @@ import CoreMedia
         let beginning = project.clips.prefix(index).reduce(0.0) { $0 + $1.duration.time.seconds }
         let offset = CMTime(seconds: playhead - beginning, preferredTimescale: 60000)
         let old = project.clips[index]
+        let remaining = CMTimeSubtract(old.duration.time, offset)
+        if let mix = old.sourceAudioMix {
+            // The current mix representation anchors fades to each segment.
+            // It cannot represent a split through a fade without changing its
+            // envelope. Reject that edit rather than silently changing audio.
+            let half = old.duration.time.seconds / 2
+            let fadeIn = min(mix.fadeIn, half), fadeOut = min(mix.fadeOut, half)
+            let tick = 1.0 / 60000.0
+            guard offset.seconds + tick >= 2 * fadeIn, remaining.seconds + tick >= 2 * fadeOut else {
+                error = "This split would change an audio fade. Shorten the fade or choose another split point."
+                return
+            }
+        }
         var next = project
         next.clips[index].duration = ProjectTime(offset)
-        next.clips.insert(ProjectClip(id: UUID(), filename: old.filename, start: ProjectTime(CMTimeAdd(old.start.time, offset)), duration: ProjectTime(CMTimeSubtract(old.duration.time, offset)), adjustments: old.adjustments, originalImage: old.originalImage), at: index + 1)
+        // Preserve every clip setting when splitting; only identity and source
+        // range differ in the new segment.
+        var second = old
+        second.id = UUID()
+        second.start = ProjectTime(CMTimeAdd(old.start.time, offset))
+        second.duration = ProjectTime(remaining)
+        if let mix = old.sourceAudioMix {
+            var firstMix = mix; firstMix.fadeOut = 0
+            var secondMix = mix; secondMix.fadeIn = 0
+            next.clips[index].sourceAudioMix = firstMix
+            second.sourceAudioMix = secondMix
+        }
+        next.clips.insert(second, at: index + 1)
         busy = true; defer { busy = false }
         do { try await install(next) } catch { self.error = error.localizedDescription }
     }

@@ -29,7 +29,7 @@ for name in fixture.mp4 timeline-a.mp4 timeline-b.mp4 timeline-audio.wav timelin
 done
 # This fixture is copied only from the named synthetic provider asset into
 # the dedicated test app, and cannot overwrite different existing content.
-if [[ $# -eq 0 || "$*" == *testSourceAudioFixtureControls* ]]; then
+if [[ $# -eq 0 || "$*" == *testSourceAudioFixtureControls* || "$*" == *testSplitPreservesSourceAudioGain* || "$*" == *testSplitPreservesSourceFadeBoundaries* || "$*" == *testSplitRejectsUnrepresentableSourceFade* ]]; then
     marker="$(find "$HOME/Library/Developer/CoreSimulator/Devices/$simulator/data/Containers/Shared/AppGroup" -name viz60-r3-marker-source.mp4 -print -quit)"
     [[ -n "$marker" ]] || { echo 'Source-audio synthetic fixture is missing' >&2; exit 1; }
     destination="$test_data/Documents/source-audio-fixture.mp4"
