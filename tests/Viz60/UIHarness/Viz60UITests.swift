@@ -950,7 +950,7 @@ extension Viz60UITests {
         XCTAssertTrue(photos.firstMatch.waitForExistence(timeout: 10))
         let first = videos.element(boundBy: 0), third = videos.element(boundBy: 2), photo = photos.firstMatch
         guard first.label.contains("17:51"), third.label.contains("14:58"), photo.label.contains("22:12") else {
-            XCTFail("The seeded synthetic photo/video fixtures are not identifiable; no media was selected")
+            XCTFail("The seeded synthetic photo/video fixtures are not identifiable; no media was selected. First: \(first.label); third: \(third.label); photo: \(photo.label)")
             return
         }
         first.tap(); photo.tap(); third.tap()
@@ -1267,7 +1267,7 @@ extension Viz60UITests {
         // simulator library; index 1 is a duplicate. Refuse an unknown library.
         let first = images.element(boundBy: 0), second = images.element(boundBy: 2)
         guard first.label.contains("17:51"), second.label.contains("14:58") else {
-            XCTFail("The two explicitly seeded synthetic Photos fixtures are not at the expected positions; no media was selected")
+            XCTFail("The two explicitly seeded synthetic Photos fixtures are not at the expected positions; no media was selected. First: \(first.label); second: \(second.label)")
             return
         }
         first.tap(); second.tap()
