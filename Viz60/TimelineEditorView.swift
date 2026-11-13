@@ -91,7 +91,7 @@ struct TimelineEditorView: View {
                             ForEach(Array(model.project.audio.enumerated()), id: \.element.id) { index, audio in
                                 Button("Audio \(index + 1)") { editingAudio = audio }
                             }
-                        }.disabled(model.busy).accessibilityIdentifier("timeline.audio.controls")
+                        }.disabled(model.busy).accessibilityIdentifier("timeline.audioControls")
                     }
                 }
                 Button("Export timeline") { Task { await model.export() } }.disabled(model.busy)

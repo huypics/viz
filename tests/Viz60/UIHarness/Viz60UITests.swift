@@ -1226,7 +1226,7 @@ extension Viz60UITests {
         app.launch()
         let open = app.buttons["Open timeline editor"]
         XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
-        let controls = app.buttons["timeline.audio.controls"]
+        let controls = app.buttons["timeline.audioControls"]
         XCTAssertTrue(controls.waitForExistence(timeout: 40)); controls.tap()
         app.buttons["Audio 1"].tap()
         let volume = app.sliders["audio.mix.volume"]
