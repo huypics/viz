@@ -229,12 +229,12 @@ This matrix describes the current rewrite, not the historical statements at the 
 | Split, delete, duplicate | NOT TESTED | Photo split/duplicate and visual-clip deletion covered narrowly; arbitrary operation sequences open. |
 | Clip reorder | NOT TESTED | Bidirectional touch and saved project tested; historical reliability threshold and all cases open. |
 | Timeline scrub/playback | NOT TESTED | 100 touch adjustments completed; actual displayed-frame freshness and handoff remain P0. |
-| Text, fonts, style, alignment | FAIL | No production text-layer implementation in `Viz60`; legacy `TextBrowser`/`TextRenderer` exist at checkpoint. |
-| Text timing and animation | FAIL | No production text timeline layer or animation in `Viz60`. |
-| Stickers / licensed content provider | FAIL | No production sticker layer or provider abstraction in `Viz60`; licensed catalog rights and availability unverified. |
-| Animated GIF/sticker | FAIL | No production GIF layer or animated-frame decoding path in `Viz60`. |
-| Image/photo overlays | FAIL | Still images exist as sequential clips; independent image-overlay tracks are not implemented. |
-| Video overlays / multiple visual tracks | FAIL | Timeline visual clips are sequential; independent visual-overlay tracks are not implemented. |
+| Text, fonts, style, alignment | FAIL | Timed text layers, limited fonts/weights/colors/alignment and sheet-based transforms exist; direct canvas gestures and full legacy controls remain missing. Focused UI reopen/export passed in Round 5. |
+| Text timing and animation | FAIL | Timeline start/duration, trimming and fade-in/out exist; broader legacy animations and full real-user workflow remain incomplete. |
+| Stickers / licensed content provider | FAIL | Locally imported transparent images render as layers; direct canvas manipulation and licensed catalog/provider are missing. |
+| Animated GIF/sticker | FAIL | Imported GIF layers use bounded decoding and focused exports covered irregular timing and a partial-frame fixture; full GIF behavior and direct manipulation remain unverified. |
+| Image/photo overlays | FAIL | Independent PNG/JPEG layers render in preview/export with timeline controls; on-canvas gestures, HEIC overlays and complete format/parity coverage remain missing. |
+| Video overlays / multiple visual tracks | FAIL | Multiple text/image/GIF overlay rows exist, but independent video overlay tracks are not implemented. |
 | Music and sound-effect import | NOT TESTED | Independent local audio import, movement and trimming tested; legacy bundled content and licensed providers are not migrated. |
 | Audio volume and fades | NOT TESTED | Independent audio clips now have persisted volume, mute and fade controls, undo/redo and a shared preview/export mix; narrow UI and decoded host export checks passed. Source-video audio controls, production-picker verification, audible playback and broader regression remain open. |
 | Multiple overlapping audio tracks and audible mix | NOT TESTED | Composition supports multiple source tracks; normal-player mix and overlapping exported output are not proven. |
