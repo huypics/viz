@@ -120,12 +120,11 @@ final class VideoEffects {
         guard MTLCreateSystemDefaultDevice() != nil else { throw EffectError.noDevice }
     }
     func timelineComposition(_ built: TimelineResult, settings: [VideoEffectSettings]) async throws -> AVVideoComposition {
-        guard settings.count == built.segments.count, let track = try await built.asset.loadTracks(withMediaType: .video).first else { throw EffectError.noSource }
-        let rate = try await track.load(.nominalFrameRate)
+        guard settings.count == built.segments.count, !built.segments.isEmpty else { throw EffectError.noSource }
         let composition = AVMutableVideoComposition()
         composition.customVideoCompositorClass = EffectCompositor.self
         composition.renderSize = built.canvas
-        composition.frameDuration = rate > 0 ? CMTime(seconds: 1 / Double(rate), preferredTimescale: 60000) : CMTime(value: 1, timescale: 30)
+        composition.frameDuration = built.frameDuration
         composition.instructions = zip(built.segments, settings).map { segment, setting in
             EffectInstruction(trackID: segment.trackID, timeRange: segment.timeRange, settings: setting, transform: segment.transform, canvas: built.canvas)
         }

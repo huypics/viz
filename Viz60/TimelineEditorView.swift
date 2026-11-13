@@ -198,6 +198,7 @@ private struct TimelineStillPreviewOverlay: View {
             .overlay(alignment: .bottom) {
                 if !isPlaying, preview.image != nil {
                     Button { player.play() } label: { Image(systemName: "play.fill").padding(10).background(.black.opacity(0.75), in: Circle()) }
+                        .disabled(preview.state == .pending)
                         .accessibilityLabel("Play")
                         .accessibilityIdentifier("timeline.preview.play")
                 }

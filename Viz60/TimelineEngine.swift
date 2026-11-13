@@ -15,6 +15,8 @@ struct TimelineResult {
     let segments: [TimelineVideoSegment]
     let canvas: CGSize
     let requiresCanvasComposition: Bool
+    /// Chosen from original video sources, before still-image time scaling.
+    let frameDuration: CMTime
 }
 enum TimelineError: LocalizedError {
     case empty, invalidRange, missingVideo, missingAudio, incompatibleGeometry
@@ -37,6 +39,8 @@ struct TimelineEngine {
         let size: CGSize
         let transform: CGAffineTransform
         let bounds: CGRect
+        let minimumFrameDuration: CMTime
+        let nominalFrameRate: Float
     }
     static func build(clips: [TimelineClip], audio: [TimelineAudio], canvas requestedCanvas: CGSize? = nil) async throws -> TimelineResult {
         guard !clips.isEmpty else { throw TimelineError.empty }
@@ -52,10 +56,13 @@ struct TimelineEngine {
             try await MediaColorPolicy.validate(track)
             let size = try await track.load(.naturalSize)
             let transform = try await track.load(.preferredTransform)
+            let rate = (try? await track.load(.nominalFrameRate)) ?? 0
+            let minimumFrameDuration = (try? await track.load(.minFrameDuration)) ?? .invalid
             let bounds = CGRect(origin: .zero, size: size).applying(transform).standardized
             guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0,
                   abs(transform.a * transform.d - transform.b * transform.c) > 0.000001 else { throw TimelineError.incompatibleGeometry }
-            prepared.append(PreparedClip(clip: clip, asset: asset, track: track, size: size, transform: transform, bounds: bounds))
+            prepared.append(PreparedClip(clip: clip, asset: asset, track: track, size: size, transform: transform, bounds: bounds,
+                                         minimumFrameDuration: minimumFrameDuration, nominalFrameRate: rate))
         }
         let first = prepared[0]
         let canvas = requestedCanvas ?? CGSize(width: first.bounds.width.rounded(), height: first.bounds.height.rounded())
@@ -103,6 +110,31 @@ struct TimelineEngine {
                   let target = result.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw TimelineError.missingAudio }
             try target.insertTimeRange(layer.sourceRange, of: source, at: layer.timelineStart)
         }
-        return TimelineResult(asset: result, duration: cursor, segments: segments, canvas: canvas, requiresCanvasComposition: needsCanvas)
+        let videos = prepared.filter { !$0.clip.isStill }
+        let minimums = videos.map(\.minimumFrameDuration).filter { $0.isNumeric && CMTimeCompare($0, .zero) > 0 }
+        let nominalRates = videos.map(\.nominalFrameRate).filter { $0.isFinite && $0 > 0 }
+        let nominalDuration = nominalRates.max().map { CMTime(seconds: 1 / Double($0), preferredTimescale: 60000) }
+        let shortestSourceFrame = minimums.min(by: { CMTimeCompare($0, $1) < 0 })
+        var frameDuration: CMTime
+        if let shortestSourceFrame, let nominalDuration, CMTimeCompare(nominalDuration, .zero) > 0 {
+            frameDuration = CMTimeMinimum(shortestSourceFrame, nominalDuration)
+        } else if let shortestSourceFrame { frameDuration = shortestSourceFrame }
+        else if let nominalDuration, CMTimeCompare(nominalDuration, .zero) > 0 { frameDuration = nominalDuration }
+        else { frameDuration = CMTime(value: 1, timescale: 30) }
+        // A VFR average can be much slower than an individual frame. Keep a
+        // 30 fps minimum grid for those sources so their changes are not
+        // quantized to the slow average. One 1/60000 s tick accounts for
+        // nominal-rate conversion rounding when identifying a variable source.
+        let tick = CMTime(value: 1, timescale: 60000)
+        let variable = videos.contains { entry in
+            guard entry.nominalFrameRate.isFinite, entry.nominalFrameRate > 0,
+                  entry.minimumFrameDuration.isNumeric,
+                  CMTimeCompare(entry.minimumFrameDuration, .zero) > 0 else { return false }
+            let average = CMTime(seconds: 1 / Double(entry.nominalFrameRate), preferredTimescale: 60000)
+            return CMTimeCompare(CMTimeSubtract(average, entry.minimumFrameDuration), tick) > 0
+        }
+        if variable { frameDuration = CMTimeMinimum(frameDuration, CMTime(value: 1, timescale: 30)) }
+        return TimelineResult(asset: result, duration: cursor, segments: segments, canvas: canvas,
+                              requiresCanvasComposition: needsCanvas, frameDuration: frameDuration)
     }
 }

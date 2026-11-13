@@ -119,7 +119,9 @@ import CoreMedia
             if let index = built.segments.firstIndex(where: { $0.timeRange.containsTime(frameTime) }),
                project.clips.indices.contains(index) {
                 stillPreview.request(item: item, time: frameTime, segment: built.segments[index].timeRange,
-                                     clip: project.clips[index].id)
+                                     clip: project.clips[index].id, sourceURL: mediaURL(for: project.clips[index]),
+                                     sourceStart: project.clips[index].start.time,
+                                     isStill: project.clips[index].originalImage != nil)
             }
         }
     }

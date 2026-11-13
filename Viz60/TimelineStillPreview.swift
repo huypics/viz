@@ -27,7 +27,8 @@ import Foundation
         image = nil; submittedTime = nil; submittedClip = nil; state = .idle
     }
 
-    func request(item: AVPlayerItem, time: CMTime, segment: CMTimeRange, clip: UUID) {
+    func request(item: AVPlayerItem, time: CMTime, segment: CMTimeRange, clip: UUID,
+                 sourceURL: URL, sourceStart: CMTime, isStill: Bool) {
         guard time.isNumeric, segment.isValid, segment.containsTime(time) else { reset(); state = .failed; return }
         generation &+= 1
         let requestGeneration = generation
@@ -57,15 +58,22 @@ import Foundation
                 guard let self, let item, !Task.isCancelled, self.generation == requestGeneration,
                       self.generator === next, self.generatorItem === item,
                       item.videoComposition === self.generatorComposition else { return }
-                // Zero tolerance requests a frame at the requested composition
-                // time. Reject frames from another segment or more than one
-                // nominal 30-fps frame earlier instead of guessing for VFR.
-                let delta = CMTimeSubtract(time, result.actualTime)
                 guard result.actualTime.isNumeric, segment.containsTime(result.actualTime),
-                      CMTimeCompare(delta, .zero) >= 0,
-                      CMTimeCompare(delta, CMTime(value: 1, timescale: 30)) <= 0 else {
+                      CMTimeCompare(result.actualTime, time) <= 0 else {
                     self.deadline?.cancel(); self.state = .failed; return
                 }
+                if !isStill && CMTimeCompare(result.actualTime, time) != 0 {
+                    let candidate = CMTimeAdd(sourceStart, CMTimeSubtract(result.actualTime, segment.start))
+                    let target = CMTimeAdd(sourceStart, CMTimeSubtract(time, segment.start))
+                    let sourceEnd = CMTimeAdd(sourceStart, segment.duration)
+                    guard try await TimelineSampleInterval.contains(url: sourceURL, candidate: candidate,
+                                                                    target: target, sourceEnd: sourceEnd) else {
+                        guard !Task.isCancelled, self.generation == requestGeneration else { return }
+                        self.deadline?.cancel(); self.state = .failed; return
+                    }
+                }
+                guard !Task.isCancelled, self.generation == requestGeneration, self.generator === next,
+                      self.generatorItem === item, item.videoComposition === self.generatorComposition else { return }
                 self.image = result.image
                 self.submittedTime = result.actualTime.seconds
                 self.submittedClip = clip
