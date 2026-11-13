@@ -16,6 +16,7 @@ final class SliceEditor: ObservableObject {
     private let scale: CMTimeScale = 60000
     private var timeObserver: Any?
     private var loadGeneration = 0
+    private var restoreTask: Task<Void, Never>?
     private var exportCancelled = false
     let exportLifecycle = ExportLifecycle()
     private var effects: VideoEffects?
@@ -76,7 +77,10 @@ final class SliceEditor: ObservableObject {
         }
         // Capture before scheduling: an import may begin before the task runs.
         let restoreGeneration = loadGeneration
-        Task { await restore(generation: restoreGeneration) }
+        restoreTask = Task { [weak self] in
+            guard let self else { return }
+            await self.restore(generation: restoreGeneration)
+        }
     }
     deinit { if let timeObserver { player.removeTimeObserver(timeObserver) } }
     @discardableResult private func persist(verify: Bool = false) -> Bool {
@@ -151,6 +155,10 @@ final class SliceEditor: ObservableObject {
         var copy: URL?
         do {
             let url = try result.get()
+            // A failed replacement must not cancel the only restoration of the
+            // saved edit. Finish restoration before a new import owns the player.
+            await restoreTask?.value
+            try Task.checkCancellation()
             loadGeneration += 1
             let generation = loadGeneration
 #if DEBUG

@@ -231,6 +231,24 @@ final class Viz60UITests: XCTestCase {
 }
 
 extension Viz60UITests {
+    // Diagnostic companion: exercise the visible filename's accessibility target
+    // independently of the enclosing Files cell's computed hit point.
+    func testFilesPickerFilenameTarget() throws {
+        let app = makeApp()
+        app.launch()
+        let button = app.buttons["import"]
+        XCTAssertTrue(button.waitForExistence(timeout: 20)); button.tap()
+        let browse = app.buttons["Browse"]
+        if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]
+        if phone.waitForExistence(timeout: 5) { phone.tap() }
+        _ = pickerCell(app, named: "viz60-picker-fixture")
+        let filename = app.staticTexts["viz60-picker-fixture"]
+        XCTAssertTrue(filename.waitForExistence(timeout: 10)); filename.tap()
+        expectation(for: NSPredicate(format: "value CONTAINS %@", "|completed"), evaluatedWith: button)
+        waitForExpectations(timeout: 20)
+        XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
+    }
     func testRealFilesPickerSelection() throws {
         let app = makeApp()
         app.launch()
@@ -1136,6 +1154,10 @@ extension Viz60UITests {
         XCTAssertTrue(alert.waitForExistence(timeout: 30), "Tagged HDR must show an explicit error")
         XCTAssertTrue(alert.staticTexts["HDR and wide-gamut video are not supported yet. Choose an SDR video."].exists)
         alert.buttons["OK"].tap()
+        // A rejected replacement must leave the restored edit usable immediately,
+        // without relying on a second app relaunch to restore it.
+        XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
+        XCTAssertTrue((importButton.value as? String ?? "").hasPrefix(original))
         app.terminate(); app.launchArguments = []; app.launch()
         XCTAssertTrue(importButton.waitForExistence(timeout: 20))
         expectation(for: NSPredicate(format: "value BEGINSWITH %@", original), evaluatedWith: importButton); waitForExpectations(timeout: 30)
