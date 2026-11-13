@@ -1,6 +1,17 @@
 import XCTest
 
 final class Viz60UITests: XCTestCase {
+    /// Files lazily materializes grid cells; search the visible collection rather than
+    /// assuming every named fixture is already on screen. The caller still asserts selection.
+    private func pickerCell(_ app: XCUIApplication, named name: String) -> XCUIElement {
+        let cell = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", name)).firstMatch
+        if cell.exists { return cell }
+        let grid = app.collectionViews["File View"]
+        guard grid.waitForExistence(timeout: 10) else { return cell }
+        for _ in 0..<6 { if cell.exists { return cell }; grid.swipeUp() }
+        for _ in 0..<6 { if cell.exists { return cell }; grid.swipeDown() }
+        return cell
+    }
     func testVFRPreviewViaFiles() throws {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
         app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60TimelineTestID", UUID().uuidString]
@@ -9,7 +20,7 @@ final class Viz60UITests: XCTestCase {
         let add = app.buttons["Add video"]; XCTAssertTrue(add.waitForExistence(timeout: 20)); add.tap()
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
-        let file = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "viz60-vfr-source")).firstMatch
+        let file = pickerCell(app, named: "viz60-vfr-source")
         XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
         let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 45)
@@ -50,7 +61,7 @@ final class Viz60UITests: XCTestCase {
         XCTAssertTrue(addVideo.waitForExistence(timeout: 20)); addVideo.tap()
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
-        let file = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "viz60-vfr-source")).firstMatch
+        let file = pickerCell(app, named: "viz60-vfr-source")
         XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
         let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 45)
@@ -81,7 +92,7 @@ final class Viz60UITests: XCTestCase {
         let add = app.buttons["Add video"]; XCTAssertTrue(add.waitForExistence(timeout: 20)); add.tap()
         let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
-        let file = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "viz60-overlap-vfr")).firstMatch
+        let file = pickerCell(app, named: "viz60-overlap-vfr")
         XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
         let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 45)
@@ -220,10 +231,10 @@ extension Viz60UITests {
         if phone.waitForExistence(timeout: 5) { phone.tap() }
         let folder = app.staticTexts["Viz 6 Preview"]
         if folder.waitForExistence(timeout: 5) { folder.tap() }
+        let cell = pickerCell(app, named: "viz60-picker-fixture")
         let file = app.staticTexts["viz60-picker-fixture"]
         if !file.waitForExistence(timeout: 8) { print("VIZ60_PICKER_HIERARCHY \(app.debugDescription)") }
         XCTAssertTrue(file.exists, "Synthetic fixture must be selectable in Files")
-        let cell = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "viz60-picker-fixture")).firstMatch
         XCTAssertTrue(cell.exists)
         cell.tap()
         sleep(2)
@@ -469,7 +480,7 @@ extension Viz60UITests {
             if browse.waitForExistence(timeout: 3) { browse.tap() }
             let phone = app.staticTexts["On My iPhone"]
             if phone.waitForExistence(timeout: 3) { phone.tap() }
-            let file = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", name)).firstMatch
+            let file = pickerCell(app, named: name)
             XCTAssertTrue(file.waitForExistence(timeout: 15), "Expected synthetic file in the actual Files provider")
             file.tap()
         }
@@ -676,7 +687,7 @@ extension Viz60UITests {
             let control = app.buttons[button]; XCTAssertTrue(control.waitForExistence(timeout: 20)); control.tap()
             let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
             let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
-            let file = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", name)).firstMatch
+            let file = pickerCell(app, named: name)
             XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
         }
         pick("Add video", "viz60-r3-marker-source")
@@ -776,7 +787,7 @@ extension Viz60UITests {
             let control = app.buttons[button]; XCTAssertTrue(control.waitForExistence(timeout: 20)); control.tap()
             let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
             let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
-            let cell = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", name)).firstMatch
+            let cell = pickerCell(app, named: name)
             XCTAssertTrue(cell.waitForExistence(timeout: 20), "Dedicated Files fixture \(name) must exist"); cell.tap()
         }
         pickFile(button: "Add video", name: "viz60-import-AudioPortrait")
@@ -896,7 +907,7 @@ extension Viz60UITests {
         if browse.waitForExistence(timeout: 3) { browse.tap() }
         let phone = app.staticTexts["On My iPhone"]
         if phone.waitForExistence(timeout: 3) { phone.tap() }
-        let audioFile = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "viz60-audio-marker")).firstMatch
+        let audioFile = pickerCell(app, named: "viz60-audio-marker")
         XCTAssertTrue(audioFile.waitForExistence(timeout: 20)); audioFile.tap()
         let audio = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.audio.")).firstMatch
         XCTAssertTrue(audio.waitForExistence(timeout: 40))
