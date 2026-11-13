@@ -13,6 +13,8 @@ struct TimelineEditorView: View {
     @State private var pointsPerSecond = 40.0
     @State private var adjusting = false
     @State private var editingAudio: ProjectAudio?
+    @State private var editingOverlay: ProjectOverlay?
+    @State private var pickingOverlay = false
     var body: some View {
         VStack(spacing: 12) {
             if !model.project.clips.isEmpty {
@@ -42,7 +44,7 @@ struct TimelineEditorView: View {
                         Button("1:1") { Task { await model.setCanvasAspect(width: 1, height: 1) } }
                     }.disabled(model.busy).accessibilityIdentifier("timeline.canvas")
                 }
-                ScrollView(.horizontal) {
+                ScrollView((model.project.overlays ?? []).count > 2 ? [.horizontal, .vertical] : .horizontal) {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 0) {
                             ForEach(Array(model.project.clips.enumerated()), id: \.element.id) { index, clip in
@@ -60,8 +62,17 @@ struct TimelineEditorView: View {
                                 TimelineAudioView(audio: audio, pointsPerSecond: pointsPerSecond, move: { delta in await model.moveAudio(audio.id, delta: delta) }, trim: { start, delta in await model.trimAudio(audio.id, startEdge: start, delta: delta) })
                             }
                         }
+                        ForEach(model.project.overlays ?? []) { overlay in
+                            HStack(spacing: 0) {
+                                Color.clear.frame(width: max(0, overlay.start.time.seconds * pointsPerSecond))
+                                TimelineOverlayTrack(overlay: overlay, pointsPerSecond: pointsPerSecond,
+                                    select: { editingOverlay = overlay },
+                                    move: { delta in await model.shiftOverlayTime(overlay.id, delta: delta) },
+                                    trim: { start, delta in await model.trimOverlayTime(overlay.id, startEdge: start, delta: delta) })
+                            }
+                        }
                     }
-                }.frame(height: model.project.audio.isEmpty ? 80 : 125)
+                }.frame(height: min(220, (model.project.audio.isEmpty ? 80 : 125) + CGFloat((model.project.overlays ?? []).count * 40)))
                 HStack {
                     Button("Move earlier") { if let id = model.selected { Task { await model.move(id, by: -1) } } }.disabled(!model.canMoveEarlier || model.busy)
                     Button("Move later") { if let id = model.selected { Task { await model.move(id, by: 1) } } }.disabled(!model.canMoveLater || model.busy)
@@ -93,6 +104,15 @@ struct TimelineEditorView: View {
                             }
                         }.disabled(model.busy).accessibilityIdentifier("timeline.audioControls")
                     }
+                    Menu("Overlays") {
+                        Button("Add text") {
+                            editingOverlay = ProjectOverlay(id: UUID(), content: .text, value: "", start: ProjectTime(.zero), duration: ProjectTime(CMTime(seconds: min(3, model.timelineDuration), preferredTimescale: 60000)))
+                        }
+                        Button("Import image or GIF") { pickingOverlay = true }
+                        ForEach(Array((model.project.overlays ?? []).enumerated()), id: \.element.id) { index, overlay in
+                            Button("Edit overlay \(index + 1)") { editingOverlay = overlay }
+                        }
+                    }.disabled(model.busy).accessibilityIdentifier("timeline.overlays")
                 }
                 Button("Export timeline") { Task { await model.export() } }.disabled(model.busy)
                 if model.exporting {
@@ -178,6 +198,16 @@ struct TimelineEditorView: View {
         .sheet(item: $editingAudio) { audio in
             AudioMixSheet(audio: audio) { mix in Task { await model.setAudioMix(audio.id, mix: mix) } }
         }
+        .sheet(item: $editingOverlay) { overlay in
+            VisualOverlaySheet(overlay: overlay, timelineDuration: model.timelineDuration,
+                existing: model.project.overlays?.contains(where: { $0.id == overlay.id }) == true,
+                canMoveBackward: (model.project.overlays?.firstIndex(where: { $0.id == overlay.id }) ?? 0) > 0,
+                canMoveForward: (model.project.overlays?.firstIndex(where: { $0.id == overlay.id }) ?? (model.project.overlays?.count ?? 0)) + 1 < (model.project.overlays?.count ?? 0),
+                apply: { value in Task { await model.setOverlay(value) } },
+                delete: { Task { await model.removeOverlay(overlay.id) } },
+                duplicate: { Task { await model.duplicateOverlay(overlay.id) } },
+                reorder: { delta in Task { await model.moveOverlay(overlay.id, by: delta) } })
+        }
         .sheet(isPresented: $adjusting) {
             if let clip = model.project.clips.first(where: { $0.id == model.selected }) {
                 ClipAdjustmentsSheet(clip: clip,
@@ -189,7 +219,92 @@ struct TimelineEditorView: View {
         }
         .fileImporter(isPresented: $pickingVideo, allowedContentTypes: [.movie]) { result in Task { await model.add(result, audio: false) } }
         .fileImporter(isPresented: $pickingAudio, allowedContentTypes: [.audio]) { result in Task { await model.add(result, audio: true) } }
+        .fileImporter(isPresented: $pickingOverlay, allowedContentTypes: [.image]) { result in Task { await model.importOverlay(result) } }
         .alert("Unable to continue", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK") { model.error = nil } } message: { Text(model.error ?? "") }
+    }
+}
+
+private struct VisualOverlaySheet: View {
+    let timelineDuration: Double
+    let existing: Bool
+    let canMoveBackward: Bool
+    let canMoveForward: Bool
+    let apply: (ProjectOverlay) -> Void
+    let delete: () -> Void
+    let duplicate: () -> Void
+    let reorder: (Int) -> Void
+    @State private var draft: ProjectOverlay
+    @State private var start: Double
+    @State private var length: Double
+    @Environment(\.dismiss) private var dismiss
+    init(overlay: ProjectOverlay, timelineDuration: Double, existing: Bool, canMoveBackward: Bool, canMoveForward: Bool, apply: @escaping (ProjectOverlay) -> Void, delete: @escaping () -> Void, duplicate: @escaping () -> Void, reorder: @escaping (Int) -> Void) {
+        self.timelineDuration = timelineDuration; self.existing = existing; self.canMoveBackward = canMoveBackward; self.canMoveForward = canMoveForward; self.apply = apply; self.delete = delete; self.duplicate = duplicate; self.reorder = reorder
+        _draft = State(initialValue: overlay); _start = State(initialValue: overlay.start.time.seconds); _length = State(initialValue: overlay.duration.time.seconds)
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                HStack {
+                    Text("Visible")
+                    Spacer()
+                    Toggle("Visible", isOn: Binding(get: { draft.visible ?? true }, set: { draft.visible = $0 }))
+                        .labelsHidden().accessibilityIdentifier("overlay.visible")
+                }
+                if draft.content == .text {
+                    TextField("Text", text: $draft.value, axis: .vertical).lineLimit(1...6).accessibilityIdentifier("overlay.text")
+                    Picker("Font", selection: Binding(get: { draft.font ?? "system" }, set: { draft.font = $0 })) {
+                        Text("System").tag("system"); Text("Serif").tag("serif"); Text("Monospaced").tag("monospaced")
+                    }.accessibilityIdentifier("overlay.font")
+                    Picker("Weight", selection: Binding(get: { draft.weight ?? "semibold" }, set: { draft.weight = $0 })) {
+                        Text("Regular").tag("regular"); Text("Semibold").tag("semibold"); Text("Bold").tag("bold")
+                    }.accessibilityIdentifier("overlay.weight")
+                    Picker("Color", selection: Binding(get: { draft.color ?? "white" }, set: { draft.color = $0 })) {
+                        Text("White").tag("white"); Text("Black").tag("black"); Text("Red").tag("red"); Text("Yellow").tag("yellow"); Text("Blue").tag("blue")
+                    }.accessibilityIdentifier("overlay.color")
+                    Picker("Alignment", selection: Binding(get: { draft.alignment ?? "center" }, set: { draft.alignment = $0 })) {
+                        Text("Left").tag("left"); Text("Center").tag("center"); Text("Right").tag("right")
+                    }.accessibilityIdentifier("overlay.alignment")
+                    control("Text size", value: Binding(get: { draft.textScale ?? 1 }, set: { draft.textScale = $0 }), range: 0.5...2)
+                }
+                control("Horizontal position", value: $draft.x, range: 0...1)
+                control("Vertical position", value: $draft.y, range: 0...1)
+                control("Width", value: $draft.width, range: 0.05...1)
+                control("Rotation", value: $draft.rotation, range: -Double.pi...Double.pi)
+                control("Opacity", value: $draft.opacity, range: 0...1)
+                control("Start", value: $start, range: 0...max(0.01, timelineDuration - 0.1))
+                control("Duration", value: $length, range: 0.1...max(0.1, timelineDuration - start))
+                control("Fade in", value: Binding(get: { min(draft.fadeIn ?? 0, length / 2) }, set: { draft.fadeIn = $0 }), range: 0...max(0.01, length / 2))
+                control("Fade out", value: Binding(get: { min(draft.fadeOut ?? 0, length / 2) }, set: { draft.fadeOut = $0 }), range: 0...max(0.01, length / 2))
+                if existing {
+                    Button("Duplicate") { duplicate(); dismiss() }
+                    Button("Move forward") { reorder(1); dismiss() }.disabled(!canMoveForward)
+                    Button("Move backward") { reorder(-1); dismiss() }.disabled(!canMoveBackward)
+                    Button("Delete", role: .destructive) { delete(); dismiss() }
+                }
+            }
+            .navigationTitle("Overlay")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Apply") {
+                        draft.start = ProjectTime(CMTime(seconds: start, preferredTimescale: 60000))
+                        draft.duration = ProjectTime(CMTime(seconds: min(length, timelineDuration - start), preferredTimescale: 60000))
+                        apply(draft); dismiss()
+                    }.disabled(draft.content == .text && draft.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("overlay.apply")
+                }
+            }
+            .onChange(of: start) { _, value in length = min(length, max(0.1, timelineDuration - value)) }
+        }
+    }
+    private func control(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        VStack(alignment: .leading) {
+            Text("\(title): \(value.wrappedValue, specifier: "%.2f")")
+            TimelinePlayheadSlider(position: value.wrappedValue - range.lowerBound, duration: range.upperBound - range.lowerBound,
+                                   onSeek: { value.wrappedValue = $0 + range.lowerBound }, onTrackingChanged: { _ in },
+                                   identifier: "overlay." + title.replacingOccurrences(of: " ", with: "").lowercased())
+                .frame(height: 44)
+        }
     }
 }
 

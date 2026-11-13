@@ -51,11 +51,12 @@ struct TimelinePlayheadSlider: UIViewRepresentable {
     let duration: Double
     let onSeek: (Double) -> Void
     let onTrackingChanged: (Bool) -> Void
+    var identifier = "timeline.playhead"
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UISlider {
         let slider = PlayheadControl()
         slider.minimumValue = 0; slider.maximumValue = 1
-        slider.accessibilityIdentifier = "timeline.playhead"
+        slider.accessibilityIdentifier = identifier
         slider.touchChanged = { [weak coordinator = context.coordinator] value in coordinator?.touchChanged(value) }
         slider.didRelease = { [weak slider, weak coordinator = context.coordinator] in
             guard let slider, let coordinator else { return }

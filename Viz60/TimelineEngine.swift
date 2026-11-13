@@ -27,7 +27,7 @@ struct TimelineResult {
     let frameDuration: CMTime
 }
 enum TimelineError: LocalizedError {
-    case empty, invalidRange, missingVideo, missingAudio, incompatibleGeometry
+    case empty, invalidRange, missingVideo, missingAudio, incompatibleGeometry, overlayOutOfBounds
     var errorDescription: String? {
         switch self {
         case .empty: return "Add at least one video."
@@ -35,6 +35,7 @@ enum TimelineError: LocalizedError {
         case .missingVideo: return "A clip has no video track."
         case .missingAudio: return "The audio file has no audio track."
         case .incompatibleGeometry: return "The video has invalid geometry."
+        case .overlayOutOfBounds: return "Move or shorten overlays before shortening the timeline."
         }
     }
 }

@@ -75,3 +75,7 @@ Each independent timeline audio clip may persist an optional volume, mute and fa
 ### Round 5 test storage
 
 The UI harness targets a separate simulator bundle and passes a unique UUID namespace per test. DEBUG fixture launches fail closed without a valid namespace; test timeline and single-clip storage live below that namespace. Fixture seeding verifies all timeline source files before import. `tests/Viz60/run_isolated_ui_tests.sh` builds the separate bundle, copies an explicit set of synthetic fixtures and serializes runs on the same simulator. Production launches retain their existing storage paths. Full-suite verification of the changed harness is still pending.
+
+## Round 5 timeline visual layers
+
+`ProjectOverlay` persists rational-time text and imported image/GIF layers in the existing timeline. Layer geometry is normalized to the project canvas. `VisualOverlayResource` prepares reusable images and a bounded GIF-frame cache; `VideoEffects` applies active layers through the existing MetalPetal compositor in project order for both preview and export. Timeline row gestures commit model commands through the existing undo history. This implementation does not yet provide direct canvas gestures, broad GIF-format validation, or a complete feature-parity workflow. The shared pipeline does not by itself establish displayed-pixel parity or hardware performance.

@@ -2,6 +2,11 @@ import XCTest
 
 final class Viz60UITests: XCTestCase {
     private let testNamespace = UUID().uuidString
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        // A failed fixture/target assertion must stop the test before later taps.
+        continueAfterFailure = false
+    }
     private func makeApp() -> XCUIApplication {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite.uitest")
         app.launchEnvironment["VIZ60_UI_TEST_NAMESPACE"] = testNamespace
@@ -1295,5 +1300,357 @@ extension Viz60UITests {
         XCTAssertTrue(alert.waitForExistence(timeout: 20))
         XCTAssertTrue(alert.staticTexts["Test fixture is missing; no project was created."].exists)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip.")).count, 0)
+    }
+}
+
+extension Viz60UITests {
+    func testTextOverlayPreviewReopenExport() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60OverlayTrace", "-Viz60TimelineTestID", UUID().uuidString]
+        print("VIZ60_OVERLAY_NAMESPACE \(testNamespace)")
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let menu = app.buttons["timeline.overlays"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap()
+        let addButton = app.buttons["Add text"]; XCTAssertTrue(addButton.waitForExistence(timeout: 10)); addButton.tap()
+        let text = app.textFields["overlay.text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10)); text.tap()
+        let value = text.value as? String ?? ""
+        text.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count) + "VIZ MARK")
+        let font = app.buttons["overlay.font"]
+        XCTAssertTrue(font.waitForExistence(timeout: 10)); font.tap(); app.buttons["Serif"].tap()
+        let weight = app.buttons["overlay.weight"]
+        XCTAssertTrue(weight.waitForExistence(timeout: 10)); weight.tap(); app.buttons["Bold"].tap()
+        let color = app.buttons["overlay.color"]
+        XCTAssertTrue(color.waitForExistence(timeout: 10)); color.tap(); app.buttons["Yellow"].tap()
+        let alignment = app.buttons["overlay.alignment"]
+        XCTAssertTrue(alignment.waitForExistence(timeout: 10)); alignment.tap(); app.buttons["Right"].tap()
+        let size = app.sliders["overlay.textsize"]
+        for _ in 0..<3 where !size.exists { app.swipeUp() }
+        XCTAssertTrue(size.waitForExistence(timeout: 10)); size.adjust(toNormalizedSliderPosition: 0.4)
+        let savedSize = size.value as? String; XCTAssertNotNil(savedSize)
+        let fade = app.sliders["overlay.fadein"]
+        for _ in 0..<4 where !fade.exists { app.swipeUp() }
+        XCTAssertTrue(fade.waitForExistence(timeout: 10)); fade.adjust(toNormalizedSliderPosition: 0.5)
+        let savedFade = fade.value as? String; XCTAssertNotNil(savedFade)
+        app.buttons["overlay.apply"].tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        let track = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.overlay.")).firstMatch
+        XCTAssertTrue(track.waitForExistence(timeout: 20))
+        let initialTiming = track.value as? String ?? ""
+        XCTAssertFalse(initialTiming.isEmpty)
+        print("VIZ60_OVERLAY_TRACK frame=\(track.frame) initial=\(initialTiming)")
+        track.tap()
+        XCTAssertTrue(app.textFields["overlay.text"].waitForExistence(timeout: 10), "Tapping a layer must open its editor")
+        app.buttons["Cancel"].tap()
+        func timing(_ value: String) -> [Double] {
+            let pattern = try! NSRegularExpression(pattern: "-?[0-9]+[.,][0-9]+")
+            let range = NSRange(value.startIndex..., in: value)
+            return pattern.matches(in: value, range: range).compactMap { match in
+                guard let span = Range(match.range, in: value) else { return nil }
+                return Double(value[span].replacingOccurrences(of: ",", with: "."))
+            }
+        }
+        let point = track.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: 40, dy: 0)))
+        expectation(for: NSPredicate { _, _ in (track.value as? String ?? "") != initialTiming }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let movedTiming = track.value as? String ?? ""
+        let initialValues = timing(initialTiming), movedValues = timing(movedTiming)
+        XCTAssertEqual(initialValues.count, 2); XCTAssertEqual(movedValues.count, 2)
+        if initialValues.count == 2 && movedValues.count == 2 { XCTAssertEqual(movedValues[0] - initialValues[0], 1.0, accuracy: 0.15) }
+        let trim = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "overlay.trim.end.")).firstMatch
+        XCTAssertTrue(trim.waitForExistence(timeout: 10))
+        let edge = trim.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        edge.press(forDuration: 0.1, thenDragTo: edge.withOffset(CGVector(dx: -20, dy: 0)))
+        print("VIZ60_OVERLAY_TRIM_TRACE \(app.staticTexts["overlay.gesture.trace"].label) frame=\(trim.frame)")
+        expectation(for: NSPredicate { _, _ in (track.value as? String ?? "") != movedTiming }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let trimmedValues = timing(track.value as? String ?? "")
+        XCTAssertEqual(trimmedValues.count, 2)
+        if movedValues.count == 2 && trimmedValues.count == 2 { XCTAssertEqual(movedValues[1] - trimmedValues[1], 0.5, accuracy: 0.15) }
+        let undo = app.buttons["Undo"], redo = app.buttons["Redo"]
+        undo.tap(); expectation(for: NSPredicate { _, _ in (track.value as? String ?? "") == movedTiming }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        undo.tap(); expectation(for: NSPredicate { _, _ in (track.value as? String ?? "") == initialTiming }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        redo.tap(); expectation(for: NSPredicate { _, _ in (track.value as? String ?? "") == movedTiming }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        undo.tap(); expectation(for: NSPredicate { _, _ in (track.value as? String ?? "") == initialTiming }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let slider = app.sliders["timeline.playhead"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 10)); slider.adjust(toNormalizedSliderPosition: 0.2)
+        let preview = app.images["timeline.preview.frame"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 20))
+        expectation(for: NSPredicate { _, _ in !app.staticTexts["timeline.preview.pending"].exists && !app.staticTexts["timeline.preview.failed"].exists }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); capture.name = "overlay-text-preview"; capture.lifetime = .keepAlways; add(capture)
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap()
+        let edit = app.buttons["Edit overlay 1"]; XCTAssertTrue(edit.waitForExistence(timeout: 10)); edit.tap()
+        XCTAssertEqual(app.textFields["overlay.text"].value as? String, "VIZ MARK")
+        for _ in 0..<3 where !app.sliders["overlay.textsize"].exists { app.swipeUp() }
+        XCTAssertEqual(app.sliders["overlay.textsize"].value as? String, savedSize)
+        for _ in 0..<4 where !app.sliders["overlay.fadein"].exists { app.swipeUp() }
+        XCTAssertEqual(app.sliders["overlay.fadein"].value as? String, savedFade)
+        app.buttons["Cancel"].tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 40)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
+    }
+}
+
+extension Viz60UITests {
+    func testImageAndGIFOverlayReopenExport() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        print("VIZ60_OVERLAY_IMAGE_NAMESPACE \(testNamespace)")
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let menu = app.buttons["timeline.overlays"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        func importFixture(_ name: String) {
+            expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+            menu.tap(); app.buttons["Import image or GIF"].tap()
+            let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+            let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+            let file = pickerCell(app, named: name)
+            XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        }
+        importFixture("viz-r5-overlay-static")
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); let edit = app.buttons["Edit overlay 1"]; XCTAssertTrue(edit.waitForExistence(timeout: 15)); edit.tap()
+        let position = app.sliders["overlay.horizontalposition"]
+        XCTAssertTrue(position.waitForExistence(timeout: 10)); position.adjust(toNormalizedSliderPosition: 0.25)
+        let positionLabel = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Horizontal position:")).firstMatch
+        let labelValue = Double(positionLabel.label.components(separatedBy: ":").last?.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".") ?? "")
+        XCTAssertNotNil(labelValue)
+        if let labelValue { XCTAssertLessThanOrEqual(abs(labelValue - 0.25), 0.03, "Position must follow the requested touch within 3% of canvas width") }
+        app.buttons["overlay.apply"].tap()
+        importFixture("viz-r5-overlay-animation")
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); XCTAssertTrue(app.buttons["Edit overlay 2"].waitForExistence(timeout: 20))
+        app.navigationBars["Timeline"].tap()
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap()
+        XCTAssertTrue(app.buttons["Edit overlay 1"].exists); XCTAssertTrue(app.buttons["Edit overlay 2"].exists)
+        app.navigationBars["Timeline"].tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 40)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
+    }
+}
+
+extension Viz60UITests {
+    func testMultipleOverlayLayersReopenAndExport() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        print("VIZ60_MULTI_OVERLAY_NAMESPACE \(testNamespace)")
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let menu = app.buttons["timeline.overlays"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        func openMenu() {
+            expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+            menu.tap()
+        }
+        func importFixture(_ name: String) {
+            openMenu(); app.buttons["Import image or GIF"].tap()
+            let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+            let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+            let file = pickerCell(app, named: name)
+            XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        }
+        importFixture("viz-r5-overlay-static")
+        openMenu(); let first = app.buttons["Edit overlay 1"]; XCTAssertTrue(first.waitForExistence(timeout: 15)); first.tap()
+        let x = app.sliders["overlay.horizontalposition"]
+        XCTAssertTrue(x.waitForExistence(timeout: 10)); x.adjust(toNormalizedSliderPosition: 0.25)
+        app.buttons["overlay.apply"].tap()
+        importFixture("viz-r5-overlay-animation")
+        openMenu(); XCTAssertTrue(first.waitForExistence(timeout: 15)); first.tap()
+        let duplicate = app.buttons["Duplicate"]
+        for _ in 0..<6 where !duplicate.exists { app.swipeUp() }
+        XCTAssertTrue(duplicate.waitForExistence(timeout: 10)); duplicate.tap()
+        func addText(_ value: String, vertical: Double, startFraction: Double) {
+            openMenu(); app.buttons["Add text"].tap()
+            let field = app.textFields["overlay.text"]; XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap(); field.typeText(value)
+            let horizontal = app.sliders["overlay.horizontalposition"], y = app.sliders["overlay.verticalposition"]
+            for _ in 0..<5 where !horizontal.exists || !y.exists { app.swipeUp() }
+            XCTAssertTrue(horizontal.waitForExistence(timeout: 10)); horizontal.adjust(toNormalizedSliderPosition: 0.8)
+            XCTAssertTrue(y.waitForExistence(timeout: 10)); y.adjust(toNormalizedSliderPosition: vertical)
+            if startFraction > 0 {
+                let start = app.sliders["overlay.start"]
+                for _ in 0..<5 where !start.exists { app.swipeUp() }
+                XCTAssertTrue(start.waitForExistence(timeout: 10)); start.adjust(toNormalizedSliderPosition: startFraction)
+            }
+            app.buttons["overlay.apply"].tap()
+        }
+        addText("FIRST", vertical: 0.2, startFraction: 0)
+        addText("SECOND", vertical: 0.8, startFraction: 0.17)
+        openMenu(); XCTAssertTrue(app.buttons["Edit overlay 5"].waitForExistence(timeout: 20))
+        app.navigationBars["Timeline"].tap()
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        openMenu(); XCTAssertTrue(app.buttons["Edit overlay 5"].waitForExistence(timeout: 30))
+        app.navigationBars["Timeline"].tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 40)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
+    }
+}
+
+extension Viz60UITests {
+    func testPartialFrameGIFOverlayExport() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        print("VIZ60_DELTA_GIF_NAMESPACE \(testNamespace)")
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let menu = app.buttons["timeline.overlays"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap(); app.buttons["Import image or GIF"].tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+        let file = pickerCell(app, named: "viz-r5-overlay-delta")
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); XCTAssertTrue(app.buttons["Edit overlay 1"].waitForExistence(timeout: 20)); app.navigationBars["Timeline"].tap()
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap(); XCTAssertTrue(app.buttons["Edit overlay 1"].waitForExistence(timeout: 20)); app.navigationBars["Timeline"].tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 40)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
+    }
+}
+
+extension Viz60UITests {
+    func testFiniteLoopGIFOverlayExport() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        print("VIZ60_FINITE_GIF_NAMESPACE \(testNamespace)")
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let menu = app.buttons["timeline.overlays"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap(); app.buttons["Import image or GIF"].tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+        let file = pickerCell(app, named: "viz-r5-overlay-finite")
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); XCTAssertTrue(app.buttons["Edit overlay 1"].waitForExistence(timeout: 20)); app.navigationBars["Timeline"].tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 40)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
+    }
+}
+
+extension Viz60UITests {
+    func testStaticOverlayRotationExport() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        print("VIZ60_ROTATED_OVERLAY_NAMESPACE \(testNamespace)")
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let menu = app.buttons["timeline.overlays"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap(); app.buttons["Import image or GIF"].tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+        let file = pickerCell(app, named: "viz-r5-overlay-static")
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); let edit = app.buttons["Edit overlay 1"]; XCTAssertTrue(edit.waitForExistence(timeout: 20)); edit.tap()
+        let rotation = app.sliders["overlay.rotation"]
+        for _ in 0..<4 where !rotation.exists { app.swipeUp() }
+        XCTAssertTrue(rotation.waitForExistence(timeout: 10)); rotation.adjust(toNormalizedSliderPosition: 0.375)
+        let label = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Rotation:")).firstMatch
+        let value = Double(label.label.components(separatedBy: ":").last?.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".") ?? "")
+        XCTAssertNotNil(value); if let value { XCTAssertEqual(value, -Double.pi / 4, accuracy: 0.2) }
+        app.buttons["overlay.apply"].tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 40)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
+    }
+}
+
+extension Viz60UITests {
+    func testCorruptOverlayImportPreservesProject() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        print("VIZ60_CORRUPT_OVERLAY_NAMESPACE \(testNamespace)")
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 40)
+        let before = clips.allElementsBoundByIndex.map(\.identifier)
+        let menu = app.buttons["timeline.overlays"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10)); menu.tap(); app.buttons["Import image or GIF"].tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+        let file = pickerCell(app, named: "viz-r5-overlay-corrupt")
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        let alert = app.alerts["Unable to continue"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 30)); alert.buttons["OK"].tap()
+        XCTAssertEqual(clips.allElementsBoundByIndex.map(\.identifier), before)
+        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.overlay.")).count, 0)
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        XCTAssertEqual(clips.allElementsBoundByIndex.map(\.identifier), before)
+    }
+}
+
+extension Viz60UITests {
+    func testStaticOverlayOpacityExport() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        print("VIZ60_OPACITY_OVERLAY_NAMESPACE \(testNamespace)")
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let menu = app.buttons["timeline.overlays"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap(); app.buttons["Import image or GIF"].tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+        let file = pickerCell(app, named: "viz-r5-overlay-static")
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); let edit = app.buttons["Edit overlay 1"]; XCTAssertTrue(edit.waitForExistence(timeout: 20)); edit.tap()
+        let opacity = app.sliders["overlay.opacity"]
+        for _ in 0..<5 where !opacity.exists { app.swipeUp() }
+        XCTAssertTrue(opacity.waitForExistence(timeout: 10)); opacity.adjust(toNormalizedSliderPosition: 0.5)
+        let label = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Opacity:")).firstMatch
+        let value = Double(label.label.components(separatedBy: ":").last?.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".") ?? "")
+        XCTAssertNotNil(value); if let value { XCTAssertEqual(value, 0.5, accuracy: 0.03) }
+        app.buttons["overlay.apply"].tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 40)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
+    }
+}
+
+extension Viz60UITests {
+    func testHiddenOverlayReopenExport() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        print("VIZ60_HIDDEN_OVERLAY_NAMESPACE \(testNamespace)")
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let menu = app.buttons["timeline.overlays"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap(); app.buttons["Import image or GIF"].tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+        let file = pickerCell(app, named: "viz-r5-overlay-static")
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); file.tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); let edit = app.buttons["Edit overlay 1"]; XCTAssertTrue(edit.waitForExistence(timeout: 20)); edit.tap()
+        let visible = app.switches["overlay.visible"]
+        XCTAssertTrue(visible.waitForExistence(timeout: 10)); visible.tap(); XCTAssertEqual(visible.value as? String, "0")
+        app.buttons["overlay.apply"].tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 40)); menu.tap(); XCTAssertTrue(edit.waitForExistence(timeout: 10)); edit.tap()
+        XCTAssertEqual(visible.value as? String, "0")
+        app.buttons["Cancel"].tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 40)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
     }
 }

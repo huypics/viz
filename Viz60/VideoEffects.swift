@@ -17,12 +17,14 @@ private final class EffectInstruction: NSObject, AVVideoCompositionInstructionPr
     let settings: VideoEffectSettings
     let transform: CGAffineTransform
     let canvas: CGSize?
+    let overlays: [VisualOverlayResource]
     let enablePostProcessing = false
-    let containsTweening = false
+    var containsTweening: Bool { !overlays.isEmpty }
     let passthroughTrackID = kCMPersistentTrackID_Invalid
     var requiredSourceTrackIDs: [NSValue]? { [NSNumber(value: trackID)] }
-    init(trackID: CMPersistentTrackID, timeRange: CMTimeRange, settings: VideoEffectSettings, transform: CGAffineTransform, canvas: CGSize? = nil) {
+    init(trackID: CMPersistentTrackID, timeRange: CMTimeRange, settings: VideoEffectSettings, transform: CGAffineTransform, canvas: CGSize? = nil, overlays: [VisualOverlayResource] = []) {
         self.trackID = trackID; self.settings = settings; self.transform = transform; self.canvas = canvas
+        self.overlays = overlays
         self.timeRange = timeRange
     }
 }
@@ -92,7 +94,28 @@ final class EffectCompositor: NSObject, AVVideoCompositing {
                     guard let result = fit.outputImage else { throw VideoEffects.EffectError.noSource }
                     image = result
                 } else { image = adjusted }
-                try context.render(image, to: output)
+                let finalImage: MTIImage
+                let active = instruction.overlays.filter {
+                    CMTimeRangeContainsTime(CMTimeRange(start: $0.layer.start.time, duration: $0.layer.duration.time), time: request.compositionTime)
+                }
+                if active.isEmpty { finalImage = image }
+                else {
+                    let compositor = MultilayerCompositingFilter()
+                    compositor.inputBackgroundImage = image
+                    compositor.layers = try active.map { resource in
+                        let overlay = try resource.image(at: request.compositionTime)
+                        let textScale = resource.layer.content == .text ? (resource.layer.textScale ?? 1) : 1
+                        let width = image.size.width * resource.layer.width * textScale
+                        let height = width * overlay.size.height / overlay.size.width
+                        return MultilayerCompositingFilter.Layer(content: overlay)
+                            .frame(center: CGPoint(x: image.size.width * resource.layer.x, y: image.size.height * resource.layer.y), size: CGSize(width: width, height: height), layoutUnit: .pixel)
+                            .rotation(Float(resource.layer.rotation))
+                            .opacity(resource.opacity(at: request.compositionTime))
+                    }
+                    guard let composed = compositor.outputImage else { throw VideoEffects.EffectError.noSource }
+                    finalImage = composed
+                }
+                try context.render(finalImage, to: output)
                 self.cancellationLock.lock(); let cancelled = requestGeneration != self.generation; self.cancellationLock.unlock()
                 if cancelled { request.finishCancelledRequest() } else { request.finish(withComposedVideoFrame: output) }
             } catch { request.finish(with: error) }
@@ -119,14 +142,14 @@ final class VideoEffects {
     init() throws {
         guard MTLCreateSystemDefaultDevice() != nil else { throw EffectError.noDevice }
     }
-    func timelineComposition(_ built: TimelineResult, settings: [VideoEffectSettings]) async throws -> AVVideoComposition {
+    func timelineComposition(_ built: TimelineResult, settings: [VideoEffectSettings], overlays: [VisualOverlayResource] = []) async throws -> AVVideoComposition {
         guard settings.count == built.segments.count, !built.segments.isEmpty else { throw EffectError.noSource }
         let composition = AVMutableVideoComposition()
         composition.customVideoCompositorClass = EffectCompositor.self
         composition.renderSize = built.canvas
         composition.frameDuration = built.frameDuration
         composition.instructions = zip(built.segments, settings).map { segment, setting in
-            EffectInstruction(trackID: segment.trackID, timeRange: segment.timeRange, settings: setting, transform: segment.transform, canvas: built.canvas)
+            EffectInstruction(trackID: segment.trackID, timeRange: segment.timeRange, settings: setting, transform: segment.transform, canvas: built.canvas, overlays: overlays)
         }
         return composition
     }

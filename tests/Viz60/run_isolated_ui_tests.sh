@@ -7,7 +7,8 @@ simulator="$1"; result="$2"; shift 2
 [[ ! -e "$result" ]] || { echo 'Result bundle already exists' >&2; exit 2; }
 lock="${TMPDIR:-/tmp}/viz60-ui-${simulator}.lock"
 mkdir "$lock" 2>/dev/null || { echo 'Another isolated UI run holds the simulator lock' >&2; exit 1; }
-trap 'rmdir "$lock"' EXIT
+fixture_tmp="$(mktemp -d "${TMPDIR:-/tmp}/viz60-test-fixtures.XXXXXX")"
+trap 'rm -rf "$fixture_tmp"; rmdir "$lock"' EXIT
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 derived="${VIZ60_ISOLATED_DERIVED:-/tmp/Viz60IsolatedDerived}"
@@ -26,4 +27,20 @@ mkdir -p "$test_data/Documents"
 for name in fixture.mp4 timeline-a.mp4 timeline-b.mp4 timeline-audio.wav timeline-stress.mp4 timeline-portrait.mp4 hlg-fixture.mp4 rotated-mirror-fixture.mp4; do
     if [[ -f "$source_data/Documents/$name" ]]; then cp "$source_data/Documents/$name" "$test_data/Documents/$name"; fi
 done
+# The overlay picker tests require generated synthetic Files-provider assets.
+# Never overwrite an existing file: verify identical bytes or fail safely.
+if [[ $# -eq 0 || "$*" == *testImageAndGIFOverlayReopenExport* || "$*" == *testMultipleOverlayLayersReopenAndExport* || "$*" == *testPartialFrameGIFOverlayExport* || "$*" == *testFiniteLoopGIFOverlayExport* || "$*" == *testStaticOverlayRotationExport* || "$*" == *testStaticOverlayOpacityExport* || "$*" == *testHiddenOverlayReopenExport* || "$*" == *testCorruptOverlayImportPreservesProject* ]]; then
+    marker="$(find "$HOME/Library/Developer/CoreSimulator/Devices/$simulator/data/Containers/Shared/AppGroup" -name viz60-r3-marker-source.mp4 -print -quit)"
+    [[ -n "$marker" ]] || { echo 'Seeded synthetic Files provider marker is missing' >&2; exit 1; }
+    provider="$(dirname "$marker")"
+    xcrun swiftc tests/Viz60/GenerateOverlayFixtures.swift -o "$fixture_tmp/generate"
+    "$fixture_tmp/generate" "$fixture_tmp"
+    python3 tests/Viz60/generate_delta_gif.py "$fixture_tmp/viz-r5-overlay-delta.gif"
+    python3 tests/Viz60/generate_delta_gif.py "$fixture_tmp/viz-r5-overlay-finite.gif" 1
+    printf 'not an image\n' > "$fixture_tmp/viz-r5-overlay-corrupt.png"
+    for name in viz-r5-overlay-static.png viz-r5-overlay-animation.gif viz-r5-overlay-delta.gif viz-r5-overlay-finite.gif viz-r5-overlay-corrupt.png; do
+        if [[ -e "$provider/$name" ]]; then cmp -s "$fixture_tmp/$name" "$provider/$name" || { echo "Fixture name already belongs to different content: $name" >&2; exit 1; }
+        else cp "$fixture_tmp/$name" "$provider/$name"; fi
+    done
+fi
 xcodebuild -project tests/Viz60/UIHarness/VizUIHarness.xcodeproj -scheme VizInteractionUITests -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath /tmp/Viz60HarnessDerived -resultBundlePath "$result" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO "$@" test

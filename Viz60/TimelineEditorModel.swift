@@ -130,6 +130,12 @@ import CoreMedia
     }
     private func install(_ next: TimelineProject, remember: Bool = true) async throws {
         guard !next.clips.isEmpty else { throw TimelineError.empty }
+        let proposedDuration = next.clips.reduce(CMTime.zero) { CMTimeAdd($0, $1.duration.time) }
+        for overlay in next.overlays ?? [] {
+            guard overlay.start.time.isNumeric, overlay.duration.time.isNumeric,
+                  CMTimeCompare(overlay.start.time, .zero) >= 0, CMTimeCompare(overlay.duration.time, .zero) > 0,
+                  CMTimeCompare(CMTimeAdd(overlay.start.time, overlay.duration.time), proposedDuration) <= 0 else { throw TimelineError.overlayOutOfBounds }
+        }
         draftGeneration += 1; draftTask?.cancel(); draftTask = nil
         let built = try await store.build(next)
         let videoComposition = try await filteredComposition(for: next, built: built)
@@ -152,14 +158,17 @@ import CoreMedia
     }
     private func filteredComposition(for project: TimelineProject, built: TimelineResult) async throws -> AVVideoComposition? {
         let hasEffects = project.clips.contains { $0.adjustments?.enabled == true }
-        guard hasEffects || built.requiresCanvasComposition else { return nil }
+        guard (project.overlays ?? []).count <= 16 else { throw VisualOverlayResource.OverlayError.limits }
+        let overlays = (project.overlays ?? []).filter { $0.visible ?? true }
+        guard hasEffects || built.requiresCanvasComposition || !overlays.isEmpty else { return nil }
         let settings = project.clips.map { clip in
             let adjustment = clip.adjustments ?? ClipAdjustments()
             return adjustment.enabled
                 ? VideoEffectSettings(brightness: adjustment.brightness, contrast: adjustment.contrast, saturation: adjustment.saturation)
                 : VideoEffectSettings(brightness: 0, contrast: 1, saturation: 1)
         }
-        return try await VideoEffects().timelineComposition(built, settings: settings)
+        let resources = try overlays.map { try VisualOverlayResource($0, directory: store.directory) }
+        return try await VideoEffects().timelineComposition(built, settings: settings, overlays: resources)
     }
     /// A draft changes only presentation. The stored project and history are untouched.
     func previewAdjustments(_ id: UUID, _ adjustments: ClipAdjustments) {
@@ -207,6 +216,98 @@ import CoreMedia
         busy = true; defer { busy = false }
         var next = project; next.clips[index].adjustments = adjustments
         do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
+    func setOverlay(_ overlay: ProjectOverlay) async {
+        guard !busy, !project.clips.isEmpty else { return }
+        let total = project.clips.reduce(CMTime.zero) { CMTimeAdd($0, $1.duration.time) }
+        guard overlay.start.time.isNumeric, overlay.duration.time.isNumeric,
+              CMTimeCompare(overlay.start.time, .zero) >= 0, CMTimeCompare(overlay.duration.time, .zero) > 0,
+              CMTimeCompare(CMTimeAdd(overlay.start.time, overlay.duration.time), total) <= 0 else {
+            error = "The overlay must fit within the timeline."; return
+        }
+        var next = project
+        var layers = next.overlays ?? []
+        if let index = layers.firstIndex(where: { $0.id == overlay.id }) { layers[index] = overlay }
+        else {
+            guard layers.count < 16 else { error = "A project can contain at most 16 overlays."; return }
+            layers.append(overlay)
+        }
+        next.overlays = layers
+        guard next != project else { return }
+        busy = true; defer { busy = false }
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
+    func removeOverlay(_ id: UUID) async {
+        guard !busy, var layers = project.overlays, layers.contains(where: { $0.id == id }) else { return }
+        layers.removeAll { $0.id == id }
+        var next = project; next.overlays = layers.isEmpty ? nil : layers
+        busy = true; defer { busy = false }
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
+    func duplicateOverlay(_ id: UUID) async {
+        guard let original = project.overlays?.first(where: { $0.id == id }) else { return }
+        var copy = original; copy.id = UUID()
+        await setOverlay(copy)
+    }
+    func moveOverlay(_ id: UUID, by delta: Int) async {
+        guard !busy, var layers = project.overlays, let index = layers.firstIndex(where: { $0.id == id }) else { return }
+        let target = index + delta
+        guard layers.indices.contains(target) else { return }
+        layers.swapAt(index, target)
+        var next = project; next.overlays = layers
+        busy = true; defer { busy = false }
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
+    func shiftOverlayTime(_ id: UUID, delta: Double) async {
+        guard !busy, delta.isFinite, let original = project.overlays?.first(where: { $0.id == id }) else { return }
+        let duration = original.duration.time.seconds
+        let position = max(0, min(timelineDuration - duration, original.start.time.seconds + delta))
+        var next = original; next.start = ProjectTime(CMTime(seconds: position, preferredTimescale: 60000))
+        await setOverlay(next)
+    }
+    func trimOverlayTime(_ id: UUID, startEdge: Bool, delta: Double) async {
+        guard !busy, delta.isFinite, let original = project.overlays?.first(where: { $0.id == id }) else { return }
+        let start = original.start.time.seconds, length = original.duration.time.seconds
+        var next = original
+        if startEdge {
+            let shift = max(-start, min(length - 0.1, delta))
+            next.start = ProjectTime(CMTime(seconds: start + shift, preferredTimescale: 60000))
+            next.duration = ProjectTime(CMTime(seconds: length - shift, preferredTimescale: 60000))
+            if original.content == .image {
+                let offset = (original.sourceOffset?.time ?? .zero).seconds + shift
+                next.sourceOffset = ProjectTime(CMTime(seconds: offset, preferredTimescale: 60000))
+            }
+        } else {
+            next.duration = ProjectTime(CMTime(seconds: max(0.1, min(timelineDuration - start, length + delta)), preferredTimescale: 60000))
+        }
+        await setOverlay(next)
+    }
+    func importOverlay(_ result: Result<URL, Error>) async {
+        guard !busy, timelineDuration > 0 else { return }
+        guard (project.overlays ?? []).count < 16 else { error = "A project can contain at most 16 overlays."; return }
+        busy = true; defer { busy = false }
+        var copied: String?
+        do {
+            let url = try result.get()
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            let store = self.store
+            let name = try await Task.detached { try store.copyMedia(url) }.value
+            copied = name
+            try Task.checkCancellation()
+            let length = min(3, timelineDuration)
+            let overlay = ProjectOverlay(id: UUID(), content: .image, value: name, start: ProjectTime(.zero), duration: ProjectTime(CMTime(seconds: length, preferredTimescale: 60000)))
+            var next = project; next.overlays = (next.overlays ?? []) + [overlay]
+            try await install(next)
+        } catch {
+            if let copied {
+                let saved = try? store.load()
+                if !FileManager.default.fileExists(atPath: store.metadata.path) || (saved != nil && !(saved?.overlays ?? []).contains(where: { $0.content == .image && $0.value == copied })) {
+                    try? FileManager.default.removeItem(at: store.directory.appendingPathComponent(copied))
+                }
+            }
+            if !(error is CancellationError) && (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription }
+        }
     }
     func add(_ result: Result<URL, Error>, audio: Bool) async {
         guard !busy else { return }; busy = true; defer { busy = false }

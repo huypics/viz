@@ -39,18 +39,54 @@ struct ProjectCanvas: Codable, Equatable {
     var size: CGSize { CGSize(width: width, height: height) }
     init(_ size: CGSize) { width = size.width; height = size.height }
 }
+/// Positions and sizes are fractions of the persisted output canvas. Overlay
+/// time ranges are expressed in the same rational timeline time as clips.
+struct ProjectOverlay: Codable, Identifiable, Equatable {
+    enum Content: String, Codable { case text, image }
+    var id: UUID
+    var content: Content
+    var value: String
+    var start: ProjectTime
+    var duration: ProjectTime
+    var x: Double = 0.5
+    var y: Double = 0.5
+    var width: Double = 0.4
+    var rotation: Double = 0
+    var opacity: Double = 1
+    var fadeIn: Double? = nil
+    var fadeOut: Double? = nil
+    var font: String? = nil
+    var weight: String? = nil
+    var color: String? = nil
+    var alignment: String? = nil
+    var textScale: Double? = nil
+    /// Offset into animated media retained when the leading edge is trimmed.
+    var sourceOffset: ProjectTime? = nil
+    var visible: Bool? = nil
+}
 struct TimelineProject: Codable, Equatable {
     var id = UUID()
     var clips: [ProjectClip] = []
     var audio: [ProjectAudio] = []
     var canvas: ProjectCanvas? = nil
+    var overlays: [ProjectOverlay]? = nil
 }
 
 /// Single project store for the new timeline. Imported assets are owned, not temporary URLs.
 struct TimelineProjectStore {
     let directory: URL
     var metadata: URL { directory.appendingPathComponent("timeline.json") }
-    func prepare() throws { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+    func prepare() throws {
+#if DEBUG
+        if ProcessInfo.processInfo.environment[Viz60Storage.testKey] != nil {
+            guard !Viz60Storage.invalidTestConfiguration,
+                  directory.standardizedFileURL == Viz60Storage.directory("Viz60Timeline").standardizedFileURL else {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+        }
+#endif
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
     func load() throws -> TimelineProject {
         try JSONDecoder().decode(TimelineProject.self, from: Data(contentsOf: metadata))
     }

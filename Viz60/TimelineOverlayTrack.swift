@@ -1,0 +1,82 @@
+import SwiftUI
+
+/// A visual layer's timeline gesture commits a single project edit at release.
+struct TimelineOverlayTrack: View {
+    let overlay: ProjectOverlay
+    let pointsPerSecond: Double
+    let select: () -> Void
+    let move: (Double) async -> Void
+    let trim: (Bool, Double) async -> Void
+    @State private var offset: CGFloat = 0
+    @State private var startOffset: CGFloat = 0
+    @State private var endOffset: CGFloat = 0
+#if DEBUG
+    @State private var trace = "idle"
+#endif
+    private var trackWidth: CGFloat { max(1, overlay.duration.time.seconds * pointsPerSecond) }
+    private var handleWidth: CGFloat { min(44, max(1, trackWidth / 3)) }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 7).fill(.teal.opacity(0.5))
+            Text(overlay.content == .text ? overlay.value : "Image")
+                .font(.caption).lineLimit(1).allowsHitTesting(false)
+            HStack(spacing: 0) {
+                handle(start: true).offset(x: startOffset)
+                Color.clear.contentShape(Rectangle())
+                    .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                        .onChanged { value in
+                            if abs(value.translation.width) > 5 { offset = value.translation.width }
+                        }
+                        .onEnded { value in
+                            if abs(value.translation.width) <= 5 && abs(value.translation.height) <= 5 {
+                                offset = 0; select()
+                            } else {
+                                let delta = Double(value.translation.width) / pointsPerSecond
+                                Task { await move(delta); offset = 0 }
+                            }
+                        })
+                handle(start: false).offset(x: endOffset)
+            }
+        }
+        .frame(width: trackWidth, height: 35)
+        .offset(x: offset)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(overlay.content == .text ? "Text overlay" : "Image overlay")
+        .accessibilityValue("Start \(overlay.start.time.seconds, specifier: "%.3f") seconds, duration \(overlay.duration.time.seconds, specifier: "%.3f") seconds")
+        .accessibilityIdentifier("timeline.overlay.\(overlay.id.uuidString)")
+#if DEBUG
+        .overlay(alignment: .topLeading) {
+            if ProcessInfo.processInfo.arguments.contains("-Viz60OverlayTrace") {
+                Text(trace).font(.system(size: 1)).frame(width: 1, height: 1).allowsHitTesting(false).accessibilityIdentifier("overlay.gesture.trace")
+            }
+        }
+#endif
+    }
+    private func handle(start: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 3).fill(.white.opacity(0.9)).frame(width: 4, height: 23)
+            .frame(width: handleWidth, height: 44).contentShape(Rectangle())
+            .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    if start { startOffset = value.translation.width } else { endOffset = value.translation.width }
+#if DEBUG
+                    trace = "change \(value.translation.width)"
+#endif
+                }
+                .onEnded { value in
+                    let delta = Double(value.translation.width) / pointsPerSecond
+#if DEBUG
+                    trace = "end \(delta)"
+#endif
+                    Task {
+                        await trim(start, delta); startOffset = 0; endOffset = 0
+#if DEBUG
+                        trace = "returned \(delta)"
+#endif
+                    }
+                })
+            .accessibilityLabel(start ? "Trim overlay start" : "Trim overlay end")
+            .accessibilityIdentifier(start ? "overlay.trim.start.\(overlay.id.uuidString)" : "overlay.trim.end.\(overlay.id.uuidString)")
+    }
+}
