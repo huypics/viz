@@ -1218,3 +1218,43 @@ extension Viz60UITests {
         expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == order }, evaluatedWith: nil); waitForExpectations(timeout: 30)
     }
 }
+
+extension Viz60UITests {
+    func testAudioMixControlsPersistAndExport() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let controls = app.buttons["timeline.audio.controls"]
+        XCTAssertTrue(controls.waitForExistence(timeout: 40)); controls.tap()
+        app.buttons["Audio 1"].tap()
+        let volume = app.sliders["audio.mix.volume"]
+        XCTAssertTrue(volume.waitForExistence(timeout: 10)); volume.adjust(toNormalizedSliderPosition: 0.5)
+        app.sliders["audio.mix.fadeIn"].adjust(toNormalizedSliderPosition: 0.5)
+        app.sliders["audio.mix.fadeOut"].adjust(toNormalizedSliderPosition: 0.5)
+        let savedVolume = volume.value as? String
+        let savedIn = app.sliders["audio.mix.fadeIn"].value as? String
+        let savedOut = app.sliders["audio.mix.fadeOut"].value as? String
+        XCTAssertNotNil(savedVolume); XCTAssertNotNil(savedIn); XCTAssertNotNil(savedOut)
+        app.buttons["audio.mix.apply"].tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 40)
+        let undo = app.buttons["Undo"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: undo); waitForExpectations(timeout: 40)
+        undo.tap()
+        let redo = app.buttons["Redo"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: redo); waitForExpectations(timeout: 40)
+        controls.tap(); app.buttons["Audio 1"].tap()
+        XCTAssertNotEqual(volume.value as? String, savedVolume)
+        app.buttons["Cancel"].tap(); redo.tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 40)
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        XCTAssertTrue(controls.waitForExistence(timeout: 40)); controls.tap(); app.buttons["Audio 1"].tap()
+        XCTAssertEqual(volume.value as? String, savedVolume)
+        XCTAssertEqual(app.sliders["audio.mix.fadeIn"].value as? String, savedIn)
+        XCTAssertEqual(app.sliders["audio.mix.fadeOut"].value as? String, savedOut)
+        app.buttons["Cancel"].tap(); export.tap()
+        XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 90))
+    }
+}

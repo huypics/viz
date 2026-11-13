@@ -337,6 +337,19 @@ import CoreMedia
         } else { next.clips[index].duration = ProjectTime(CMTimeAdd(original.duration.time, shift)) }
         do { try await install(next) } catch { self.error = error.localizedDescription }
     }
+    func setAudioMix(_ id: UUID, mix: AudioClipMix) async {
+        guard !busy, mix.volume.isFinite, (0...1).contains(mix.volume), mix.fadeIn.isFinite, mix.fadeOut.isFinite,
+              mix.fadeIn >= 0, mix.fadeOut >= 0, let index = project.audio.firstIndex(where: { $0.id == id }) else { return }
+        var next = project
+        let half = next.audio[index].duration.time.seconds / 2
+        var normalized = mix
+        normalized.fadeIn = min(mix.fadeIn, half)
+        normalized.fadeOut = min(mix.fadeOut, half)
+        next.audio[index].mix = normalized
+        guard next != project else { return }
+        busy = true; defer { busy = false }
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
     func moveAudio(_ id: UUID, delta: Double) async {
         guard !busy, delta.isFinite, let index = project.audio.firstIndex(where: { $0.id == id }) else { return }
         var next = project

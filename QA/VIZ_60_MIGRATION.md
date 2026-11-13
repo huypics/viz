@@ -236,7 +236,7 @@ This matrix describes the current rewrite, not the historical statements at the 
 | Image/photo overlays | FAIL | Still images exist as sequential clips; independent image-overlay tracks are not implemented. |
 | Video overlays / multiple visual tracks | FAIL | Timeline visual clips are sequential; independent visual-overlay tracks are not implemented. |
 | Music and sound-effect import | NOT TESTED | Independent local audio import, movement and trimming tested; legacy bundled content and licensed providers are not migrated. |
-| Audio volume and fades | FAIL | `ProjectAudio` has timing/source fields but no volume/fade controls or envelopes. |
+| Audio volume and fades | NOT TESTED | Independent audio clips now have persisted volume, mute and fade controls, undo/redo and a shared preview/export mix; narrow UI and decoded host export checks passed. Source-video audio controls, production-picker verification, audible playback and broader regression remain open. |
 | Multiple overlapping audio tracks and audible mix | NOT TESTED | Composition supports multiple source tracks; normal-player mix and overlapping exported output are not proven. |
 | Filters and brightness/contrast/saturation | NOT TESTED | MetalPetal per-clip adjustment UI, persistence and export passed on simulator; live and device fidelity remain open. |
 | Legacy LUT filter catalog | FAIL | Legacy LUT library/catalog has not been migrated to `Viz60`. |

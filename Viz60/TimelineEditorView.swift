@@ -12,6 +12,7 @@ struct TimelineEditorView: View {
     @State private var photoImportTask: Task<Void, Never>?
     @State private var pointsPerSecond = 40.0
     @State private var adjusting = false
+    @State private var editingAudio: ProjectAudio?
     var body: some View {
         VStack(spacing: 12) {
             if !model.project.clips.isEmpty {
@@ -81,9 +82,18 @@ struct TimelineEditorView: View {
                             .accessibilityIdentifier("timeline.photo.duplicate")
                     }.font(.caption).disabled(model.busy)
                 }
-                Button("Adjust selected clip") { model.focusSelectedClip(); adjusting = true }
-                    .disabled(model.selected == nil || model.busy)
-                    .accessibilityIdentifier("timeline.adjust")
+                HStack {
+                    Button("Adjust selected clip") { model.focusSelectedClip(); adjusting = true }
+                        .disabled(model.selected == nil || model.busy)
+                        .accessibilityIdentifier("timeline.adjust")
+                    if !model.project.audio.isEmpty {
+                        Menu("Audio controls") {
+                            ForEach(Array(model.project.audio.enumerated()), id: \.element.id) { index, audio in
+                                Button("Audio \(index + 1)") { editingAudio = audio }
+                            }
+                        }.disabled(model.busy).accessibilityIdentifier("timeline.audio.controls")
+                    }
+                }
                 Button("Export timeline") { Task { await model.export() } }.disabled(model.busy)
                 if model.exporting {
                     if model.exportInFlight {
@@ -157,6 +167,9 @@ struct TimelineEditorView: View {
             }
         }
         .onDisappear { photoImportTask?.cancel() }
+        .sheet(item: $editingAudio) { audio in
+            AudioMixSheet(audio: audio) { mix in Task { await model.setAudioMix(audio.id, mix: mix) } }
+        }
         .sheet(isPresented: $adjusting) {
             if let clip = model.project.clips.first(where: { $0.id == model.selected }) {
                 ClipAdjustmentsSheet(clip: clip,
@@ -169,6 +182,39 @@ struct TimelineEditorView: View {
         .fileImporter(isPresented: $pickingVideo, allowedContentTypes: [.movie]) { result in Task { await model.add(result, audio: false) } }
         .fileImporter(isPresented: $pickingAudio, allowedContentTypes: [.audio]) { result in Task { await model.add(result, audio: true) } }
         .alert("Unable to continue", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK") { model.error = nil } } message: { Text(model.error ?? "") }
+    }
+}
+
+private struct AudioMixSheet: View {
+    let audio: ProjectAudio
+    let apply: (AudioClipMix) -> Void
+    @State private var draft: AudioClipMix
+    @Environment(\.dismiss) private var dismiss
+    init(audio: ProjectAudio, apply: @escaping (AudioClipMix) -> Void) {
+        self.audio = audio; self.apply = apply
+        var initial = audio.mix ?? AudioClipMix()
+        let half = max(0, audio.duration.time.seconds / 2)
+        initial.fadeIn = min(initial.fadeIn, half)
+        initial.fadeOut = min(initial.fadeOut, half)
+        _draft = State(initialValue: initial)
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Toggle("Mute", isOn: $draft.muted).accessibilityIdentifier("audio.mix.mute")
+                Text("Volume: \(Int(draft.volume * 100))%")
+                Slider(value: $draft.volume, in: 0...1).accessibilityIdentifier("audio.mix.volume")
+                Text("Fade in: \(draft.fadeIn, specifier: "%.1f") s")
+                Slider(value: $draft.fadeIn, in: 0...max(0.01, audio.duration.time.seconds / 2)).accessibilityIdentifier("audio.mix.fadeIn")
+                Text("Fade out: \(draft.fadeOut, specifier: "%.1f") s")
+                Slider(value: $draft.fadeOut, in: 0...max(0.01, audio.duration.time.seconds / 2)).accessibilityIdentifier("audio.mix.fadeOut")
+            }
+            .navigationTitle("Audio")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Apply") { apply(draft); dismiss() }.accessibilityIdentifier("audio.mix.apply") }
+            }
+        }
     }
 }
 

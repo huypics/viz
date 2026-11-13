@@ -67,3 +67,7 @@ The output grid derives from non-still source timing metadata and applies a mini
 ### Round 3 audio mix (validation in progress)
 
 `TimelineEngine` constructs an explicit unity-gain AVFoundation audio mix for compositions with multiple audio tracks; the preview player item and export session each receive the mix for their independently built copy of the same saved timeline. Zero- and one-audio-track compositions use the previous no-mix path. This is not audio pre-rendering and does not provide per-track volume, fades, limiting or clipping prevention. The synthetic overlapping export passed the narrow host marker test; real audible playback, loud overlaps and historical crash stress are not yet verified.
+
+### Round 4 independent-audio envelopes
+
+Each independent timeline audio clip may persist an optional volume, mute and fade setting; absence means the legacy unity/no-fade behavior. The composition builder clamps each fade to half the current clip duration and configures AVAudioMix ramps in timeline time. The same built mix is assigned to preview and export; an explicit mix is also created for a single adjusted track. The audio controls sheet commits through the existing atomic project install and undo history. Source-video gain, live audio-adjustment preview, limiting and full user-workflow validation are not implemented. `tests/Viz60/generate_envelope_tone.py` and `AudioEnvelopeIntegration.swift` exercise synthetic mix/encoded-output gain; they do not measure speaker output.

@@ -3,7 +3,13 @@ import AVFoundation
 import CoreMedia
 
 struct TimelineClip { let url: URL; let sourceRange: CMTimeRange; var isStill = false }
-struct TimelineAudio { let url: URL; let sourceRange: CMTimeRange; let timelineStart: CMTime }
+struct AudioClipMix: Codable, Equatable {
+    var volume: Float = 1
+    var muted = false
+    var fadeIn: Double = 0
+    var fadeOut: Double = 0
+}
+struct TimelineAudio { let url: URL; let sourceRange: CMTimeRange; let timelineStart: CMTime; var mix = AudioClipMix() }
 struct TimelineVideoSegment {
     let trackID: CMPersistentTrackID
     let timeRange: CMTimeRange
@@ -116,11 +122,24 @@ struct TimelineEngine {
                   let target = result.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw TimelineError.missingAudio }
             try target.insertTimeRange(layer.sourceRange, of: source, at: layer.timelineStart)
             let parameters = AVMutableAudioMixInputParameters(track: target)
-            parameters.setVolume(1, at: .zero)
+            let settings = layer.mix
+            guard settings.volume.isFinite, (0...1).contains(settings.volume), settings.fadeIn.isFinite, settings.fadeOut.isFinite,
+                  settings.fadeIn >= 0, settings.fadeOut >= 0 else { throw TimelineError.invalidRange }
+            let volume: Float = settings.muted ? 0 : settings.volume
+            let half = layer.sourceRange.duration.seconds / 2
+            let fadeIn = CMTime(seconds: min(settings.fadeIn, half), preferredTimescale: 60000)
+            let fadeOut = CMTime(seconds: min(settings.fadeOut, half), preferredTimescale: 60000)
+            let end = CMTimeAdd(layer.timelineStart, layer.sourceRange.duration)
+            if CMTimeCompare(fadeIn, .zero) > 0 {
+                parameters.setVolumeRamp(fromStartVolume: 0, toEndVolume: volume, timeRange: CMTimeRange(start: layer.timelineStart, duration: fadeIn))
+            } else { parameters.setVolume(volume, at: layer.timelineStart) }
+            if CMTimeCompare(fadeOut, .zero) > 0 {
+                parameters.setVolumeRamp(fromStartVolume: volume, toEndVolume: 0, timeRange: CMTimeRange(start: CMTimeSubtract(end, fadeOut), duration: fadeOut))
+            }
             mixParameters.append(parameters)
         }
         let audioMix: AVAudioMix?
-        if mixParameters.count > 1 {
+        if mixParameters.count > 1 || audio.contains(where: { $0.mix != AudioClipMix() }) {
             let mix = AVMutableAudioMix()
             mix.inputParameters = mixParameters
             audioMix = mix
