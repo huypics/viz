@@ -4,7 +4,7 @@ import CoreMedia
 import Foundation
 
 @main struct AudioEnvelopeIntegration {
-    static func amplitude(_ asset: AVAsset, mix: AVAudioMix?, at time: Double) async throws -> Double {
+    static func amplitude(_ asset: AVAsset, mix: AVAudioMix?, at time: Double, frequency: Double = 2000) async throws -> Double {
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [AVFormatIDKey:kAudioFormatLinearPCM, AVLinearPCMBitDepthKey:16, AVLinearPCMIsFloatKey:false, AVLinearPCMIsBigEndianKey:false, AVSampleRateKey:48000, AVNumberOfChannelsKey:1])
@@ -20,7 +20,7 @@ import Foundation
                 let t = start + Double(i/2)/48000
                 guard t >= time - 0.01 && t < time + 0.01 else { continue }
                 let v = Double(Int16(bitPattern: UInt16(bytes[i]) | (UInt16(bytes[i+1]) << 8))) / 32768
-                let p = 2 * Double.pi * 2000 * t
+                let p = 2 * Double.pi * frequency * t
                 re += v*cos(p); im += v*sin(p); count += 1
             }
         }
@@ -58,6 +58,28 @@ import Foundation
         let value = try await amplitude(quiet.asset,mix:mutedMix,at:1)
         print("muted amplitude=\(value)")
         guard value < 0.001 else { fatalError("Mute failed") }
+        if CommandLine.arguments.count > 3 {
+            let secondURL = URL(fileURLWithPath: CommandLine.arguments[3])
+            let second = TimelineAudio(url: secondURL, sourceRange: CMTimeRange(start: .zero, duration: CMTime(seconds: 2, preferredTimescale: 600)), timelineStart: CMTime(seconds: 0.5, preferredTimescale: 600), mix: AudioClipMix(volume: 0.25, muted: false, fadeIn: 0.5, fadeOut: 0.5))
+            let overlap = try await TimelineEngine.build(clips: [clip], audio: [layer, second])
+            guard let overlapMix = overlap.audioMix else { fatalError("Overlap mix missing") }
+            for (time, frequency, expected) in [(0.1,3000.0,0.0),(0.6,3000.0,0.01),(1.0,3000.0,0.05),(1.0,2000.0,0.10)] {
+                let measured = try await amplitude(overlap.asset, mix: overlapMix, at: time, frequency: frequency)
+                print("overlap time=\(time) frequency=\(frequency) amplitude=\(measured) expected=\(expected)")
+                guard abs(measured - expected) <= 0.02 else { fatalError("Overlapping gain or onset outside tolerance") }
+            }
+            let overlapURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("viz-r4-overlap-\(UUID().uuidString).mp4")
+            defer { try? FileManager.default.removeItem(at: overlapURL) }
+            guard let overlapExporter = AVAssetExportSession(asset: overlap.asset, presetName: AVAssetExportPresetHighestQuality) else { fatalError("Overlap exporter") }
+            overlapExporter.audioMix = overlapMix
+            try await overlapExporter.export(to: overlapURL, as: .mp4)
+            let overlapExport = AVURLAsset(url: overlapURL)
+            for (time, frequency, expected) in [(0.1,3000.0,0.0),(0.6,3000.0,0.01),(1.0,3000.0,0.05),(1.0,2000.0,0.10)] {
+                let measured = try await amplitude(overlapExport, mix: nil, at: time, frequency: frequency)
+                print("overlap export time=\(time) frequency=\(frequency) amplitude=\(measured) expected=\(expected)")
+                guard abs(measured - expected) <= 0.02 else { fatalError("Exported overlap gain or onset outside tolerance") }
+            }
+        }
         print("PASS mixed PCM and decoded export gain/fades, mixed PCM mute; audible playback unverified")
     }
 }
