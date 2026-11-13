@@ -16,6 +16,7 @@ struct TimelineEditorView: View {
         VStack(spacing: 12) {
             if !model.project.clips.isEmpty {
                 VideoPlayer(player: model.player).frame(maxHeight: 280).clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay { TimelineStillPreviewOverlay(preview: model.stillPreview, player: model.player, isPlaying: model.isPlaying) }
                     .overlay(alignment: .bottom) {
                         if model.seekFailed {
                             Text("Unable to seek. Try again.").font(.caption).padding(6)
@@ -168,6 +169,39 @@ struct TimelineEditorView: View {
         .fileImporter(isPresented: $pickingVideo, allowedContentTypes: [.movie]) { result in Task { await model.add(result, audio: false) } }
         .fileImporter(isPresented: $pickingAudio, allowedContentTypes: [.audio]) { result in Task { await model.add(result, audio: true) } }
         .alert("Unable to continue", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK") { model.error = nil } } message: { Text(model.error ?? "") }
+    }
+}
+
+private struct TimelineStillPreviewOverlay: View {
+    @ObservedObject var preview: TimelineStillPreview
+    let player: AVPlayer
+    let isPlaying: Bool
+    var body: some View {
+        ZStack(alignment: .top) {
+            if !isPlaying, let image = preview.image {
+                Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fit)
+                    .accessibilityLabel("Video preview")
+                    .accessibilityValue(preview.submittedTime.map { String(format: "%.3f", $0) } ?? "")
+                    .accessibilityIdentifier("timeline.preview.frame")
+            }
+            if !isPlaying && preview.state == .pending {
+                Text("Seeking…").font(.caption).padding(6)
+                    .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 6))
+                    .accessibilityIdentifier("timeline.preview.pending")
+            }
+            if !isPlaying && preview.state == .failed {
+                Text("Preview unavailable. Try seeking again.").font(.caption).padding(6)
+                    .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 6))
+                    .accessibilityIdentifier("timeline.preview.failed")
+            }
+        }.allowsHitTesting(false)
+            .overlay(alignment: .bottom) {
+                if !isPlaying, preview.image != nil {
+                    Button { player.play() } label: { Image(systemName: "play.fill").padding(10).background(.black.opacity(0.75), in: Circle()) }
+                        .accessibilityLabel("Play")
+                        .accessibilityIdentifier("timeline.preview.play")
+                }
+            }
     }
 }
 

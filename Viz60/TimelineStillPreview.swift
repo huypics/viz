@@ -1,0 +1,80 @@
+import AVFoundation
+import CoreGraphics
+import CoreMedia
+import Foundation
+
+/// Paused preview frames come from the same asset and video composition as the
+/// player. Submission to SwiftUI is not an acknowledgement of screen display.
+@MainActor final class TimelineStillPreview: ObservableObject {
+    enum State: Equatable { case idle, pending, submitted, failed }
+    @Published private(set) var image: CGImage?
+    @Published private(set) var state: State = .idle
+    @Published private(set) var submittedTime: Double?
+    @Published private(set) var submittedClip: UUID?
+    private var generation: UInt64 = 0
+    private var generator: AVAssetImageGenerator?
+    private weak var generatorItem: AVPlayerItem?
+    private var generatorComposition: AVVideoComposition?
+    private var worker: Task<Void, Never>?
+    private var deadline: Task<Void, Never>?
+
+    func reset() {
+        generation &+= 1
+        worker?.cancel(); worker = nil
+        deadline?.cancel(); deadline = nil
+        generator?.cancelAllCGImageGeneration(); generator = nil
+        generatorItem = nil; generatorComposition = nil
+        image = nil; submittedTime = nil; submittedClip = nil; state = .idle
+    }
+
+    func request(item: AVPlayerItem, time: CMTime, segment: CMTimeRange, clip: UUID) {
+        guard time.isNumeric, segment.isValid, segment.containsTime(time) else { reset(); state = .failed; return }
+        generation &+= 1
+        let requestGeneration = generation
+        worker?.cancel()
+        deadline?.cancel()
+        generator?.cancelAllCGImageGeneration()
+        let next: AVAssetImageGenerator
+        if generatorItem === item, generatorComposition === item.videoComposition, let existing = generator {
+            next = existing
+        } else {
+            next = AVAssetImageGenerator(asset: item.asset)
+            next.videoComposition = item.videoComposition
+            next.appliesPreferredTrackTransform = item.videoComposition == nil
+            next.requestedTimeToleranceBefore = .zero
+            next.requestedTimeToleranceAfter = .zero
+            generator = next; generatorItem = item; generatorComposition = item.videoComposition
+        }
+        state = .pending
+        deadline = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            guard let self, self.generation == requestGeneration, self.state == .pending else { return }
+            self.worker?.cancel(); next.cancelAllCGImageGeneration(); self.state = .failed
+        }
+        worker = Task { [weak self, weak item] in
+            do {
+                let result = try await next.image(at: time)
+                guard let self, let item, !Task.isCancelled, self.generation == requestGeneration,
+                      self.generator === next, self.generatorItem === item,
+                      item.videoComposition === self.generatorComposition else { return }
+                // Zero tolerance requests a frame at the requested composition
+                // time. Reject frames from another segment or more than one
+                // nominal 30-fps frame earlier instead of guessing for VFR.
+                let delta = CMTimeSubtract(time, result.actualTime)
+                guard result.actualTime.isNumeric, segment.containsTime(result.actualTime),
+                      CMTimeCompare(delta, .zero) >= 0,
+                      CMTimeCompare(delta, CMTime(value: 1, timescale: 30)) <= 0 else {
+                    self.deadline?.cancel(); self.state = .failed; return
+                }
+                self.image = result.image
+                self.submittedTime = result.actualTime.seconds
+                self.submittedClip = clip
+                self.deadline?.cancel()
+                self.state = .submitted
+            } catch {
+                guard let self, !Task.isCancelled, self.generation == requestGeneration else { return }
+                self.deadline?.cancel(); self.state = .failed
+            }
+        }
+    }
+}

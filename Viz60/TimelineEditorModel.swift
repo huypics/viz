@@ -16,10 +16,15 @@ import CoreMedia
     @Published private(set) var playhead = 0.0
     @Published private(set) var seekInProgress = false
     @Published private(set) var seekFailed = false
+    @Published private(set) var isPlaying = false
+    let stillPreview = TimelineStillPreview()
 #if DEBUG
     @Published var seekStressStatus = "idle"
 #endif
     private var observer: Any?
+    private var rateObserver: AnyCancellable?
+    private var previewObserver: AnyCancellable?
+    private var resumeAfterScrubbing = false
     private var builtTimeline: TimelineResult?
     private var draftGeneration = 0
     private var draftTask: Task<Void, Never>?
@@ -29,10 +34,18 @@ import CoreMedia
             Task { @MainActor in completion(finished) }
         }
     }, activeChanged: { [weak self] active in self?.seekInProgress = active },
-       settled: { [weak self] succeeded in self?.seekFailed = !succeeded })
+       settled: { [weak self] succeeded in
+           self?.seekFailed = !succeeded
+           if succeeded { self?.resumePlaybackIfReady() }
+       })
     var isScrubbing = false
     func setScrubbing(_ active: Bool) {
+        if active && !isScrubbing && player.rate != 0 {
+            resumeAfterScrubbing = true
+            player.pause()
+        }
         isScrubbing = active
+        if !active { resumePlaybackIfReady() }
 #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-Viz60SeekTrace") { NSLog("VIZ60_SEEK scrubbing %d", active ? 1 : 0) }
 #endif
@@ -65,10 +78,25 @@ import CoreMedia
         return TimelineProjectStore(directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(name, isDirectory: true))
     }()
     init() {
+        previewObserver = stillPreview.$state.receive(on: DispatchQueue.main).sink { [weak self] state in
+            if state == .failed { self?.resumeAfterScrubbing = false }
+            self?.resumePlaybackIfReady()
+        }
+        rateObserver = player.publisher(for: \.rate).receive(on: DispatchQueue.main).sink { [weak self] rate in
+            guard let self else { return }
+            self.isPlaying = rate != 0
+            if rate != 0 { self.stillPreview.reset() }
+        }
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 20), queue: .main) { [weak self] time in
             Task { @MainActor [weak self] in if time.seconds.isFinite, let self, !self.isScrubbing, !self.seekInProgress { self.playhead = time.seconds } }
         }
         busy = true; Task { await reopen(); busy = false }
+    }
+    private func resumePlaybackIfReady() {
+        guard resumeAfterScrubbing, !isScrubbing, !seekInProgress, !seekFailed,
+              stillPreview.state == .submitted else { return }
+        resumeAfterScrubbing = false
+        player.play()
     }
     deinit { if let observer { player.removeTimeObserver(observer) } }
 #if DEBUG
@@ -83,7 +111,17 @@ import CoreMedia
 #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-Viz60SeekTrace") { NSLog("VIZ60_SEEK requested %.4f duration %.4f", clamped, timelineDuration) }
 #endif
-        seekCoordinator.request(CMTime(seconds: clamped, preferredTimescale: 60000))
+        let time = CMTime(seconds: clamped, preferredTimescale: 60000)
+        seekCoordinator.request(time)
+        if player.rate == 0, let built = builtTimeline, let item = player.currentItem {
+            let lastInstant = CMTimeSubtract(built.duration, CMTime(value: 1, timescale: 60000))
+            let frameTime = CMTimeMinimum(time, lastInstant)
+            if let index = built.segments.firstIndex(where: { $0.timeRange.containsTime(frameTime) }),
+               project.clips.indices.contains(index) {
+                stillPreview.request(item: item, time: frameTime, segment: built.segments[index].timeRange,
+                                     clip: project.clips[index].id)
+            }
+        }
     }
     func focusSelectedClip() {
         guard let selected, let index = project.clips.firstIndex(where: { $0.id == selected }) else { return }
@@ -112,6 +150,8 @@ import CoreMedia
         let item = AVPlayerItem(asset: built.asset)
         item.videoComposition = videoComposition
         player.pause()
+        resumeAfterScrubbing = false
+        stillPreview.reset()
         seekCoordinator.invalidate()
         seekFailed = false
         player.currentItem?.cancelPendingSeeks()

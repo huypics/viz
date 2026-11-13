@@ -1,6 +1,38 @@
 import XCTest
 
 final class Viz60UITests: XCTestCase {
+    func testPausedPreviewAfterTouchSeek() throws {
+        let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let slider = app.sliders["timeline.playhead"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 40))
+        let preview = app.images["timeline.preview.frame"]
+        for position in [0.15, 0.8, 0.3] {
+            slider.adjust(toNormalizedSliderPosition: position)
+            XCTAssertTrue(preview.waitForExistence(timeout: 20), "A paused preview frame should be submitted")
+            let timelineTime = app.staticTexts["timeline.time"]
+            let matches = NSPredicate { _, _ in
+                let requested = Double(timelineTime.label.replacingOccurrences(of: ",", with: ".").components(separatedBy: " ").first ?? "")
+                let actual = Double((preview.value as? String ?? "").replacingOccurrences(of: ",", with: "."))
+                return requested != nil && actual != nil && abs(requested! - actual!) <= 0.1
+                    && !app.staticTexts["timeline.preview.pending"].exists
+            }
+            expectation(for: matches, evaluatedWith: nil); waitForExpectations(timeout: 20)
+            XCTAssertFalse(app.staticTexts["timeline.preview.failed"].exists)
+            let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            capture.name = "paused-preview-\(position)"; capture.lifetime = .keepAlways; add(capture)
+        }
+        let play = app.buttons["timeline.preview.play"]
+        XCTAssertTrue(play.exists); play.tap()
+        expectation(for: NSPredicate { _, _ in !play.exists }, evaluatedWith: nil); waitForExpectations(timeout: 15)
+        slider.adjust(toNormalizedSliderPosition: 0.65)
+        expectation(for: NSPredicate { _, _ in !play.exists && !app.staticTexts["timeline.preview.pending"].exists }, evaluatedWith: nil)
+        waitForExpectations(timeout: 20)
+        XCTAssertFalse(app.staticTexts["timeline.preview.failed"].exists)
+    }
     func testPickerCancelAndTouchTrim() throws {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite")
         app.launchArguments = ["-Viz60Fixture"]
