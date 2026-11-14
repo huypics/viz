@@ -2617,6 +2617,10 @@ extension Viz60UITests {
         expectation(for: NSPredicate { _, _ in (layer.value as? String ?? "") != before }, evaluatedWith: nil); waitForExpectations(timeout: 40)
         let after = layer.value as? String
         XCTAssertEqual(tracks.allElementsBoundByIndex.map(\.identifier), order, "Interaction must not reorder rendered layers")
+        let otherCanvas = app.descendants(matching: .any)["overlay.canvas.move.\(upperID)"]
+        XCTAssertTrue(otherCanvas.waitForExistence(timeout: 10))
+        requireOwned(); otherCanvas.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
+        expectation(for: NSPredicate { _, _ in selectedMarker.label.uppercased() == upperID.uppercased() }, evaluatedWith: nil); waitForExpectations(timeout: 20)
         requireOwned(); tracks.element(boundBy: 1).tap()
         XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10)); app.buttons["Cancel"].tap()
         expectation(for: NSPredicate { _, _ in !app.buttons["overlay.apply"].exists }, evaluatedWith: nil); waitForExpectations(timeout: 20)

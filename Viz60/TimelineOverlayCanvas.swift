@@ -29,8 +29,6 @@ struct TimelineOverlayCanvas: View {
                                 // Selection changes only the transparent interaction
                                 // controls' hit order, never the composited image order.
                                 .zIndex(layer.id == selected ? Double((model.project.overlays ?? []).count) : Double(index))
-                                .allowsHitTesting(selected == nil || layer.id == selected)
-                                .accessibilityHidden(selected != nil && layer.id != selected)
                         }
                     }
                 }
@@ -67,6 +65,8 @@ private struct TimelineOverlayCanvasItem: View {
                 .onTapGesture { selected = layer.id }
                 .accessibilityLabel("Select and move overlay")
                 .accessibilityAddTraits(.isButton)
+                .accessibilityRespondsToUserInteraction(true)
+                .accessibilityActivationPoint(.center)
                 .accessibilityAction { selected = layer.id }
                 .accessibilityIdentifier("overlay.canvas.move.\(layer.id.uuidString)")
             if isSelected {
