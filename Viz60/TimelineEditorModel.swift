@@ -91,8 +91,17 @@ import CoreMedia
         }
         rateObserver = player.publisher(for: \.rate).receive(on: DispatchQueue.main).sink { [weak self] rate in
             guard let self else { return }
+            let wasPlaying = self.isPlaying
             self.isPlaying = rate != 0
-            if rate != 0 { self.stillPreview.reset() }
+            if rate != 0 {
+                self.stillPreview.reset()
+            } else if wasPlaying && !self.isScrubbing && !self.seekInProgress {
+                // Playback clears the submitted still. Rebuild it from the
+                // current item when playback pauses, rather than presenting a
+                // blank paused surface or relying on an AVPlayerLayer frame.
+                let position = self.player.currentTime().seconds
+                if position.isFinite { self.seek(position) }
+            }
         }
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 20), queue: .main) { [weak self] time in
             Task { @MainActor [weak self] in if time.seconds.isFinite, let self, !self.isScrubbing, !self.seekInProgress { self.playhead = time.seconds } }

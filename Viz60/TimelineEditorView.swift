@@ -24,6 +24,15 @@ struct TimelineEditorView: View {
                     .overlay { TimelineOverlayCanvas(model: model, selected: $selectedOverlay) }
                     .overlay { TimelineStillPreviewOverlay(preview: model.stillPreview, player: model.player, isPlaying: model.isPlaying) }
                     .overlay(alignment: .bottom) {
+                        if model.isPlaying {
+                            Button { model.player.pause() } label: {
+                                Image(systemName: "pause.fill").padding(10).background(.black.opacity(0.75), in: Circle())
+                            }
+                            .accessibilityLabel("Pause")
+                            .accessibilityIdentifier("timeline.preview.pause")
+                        }
+                    }
+                    .overlay(alignment: .bottom) {
                         if model.seekFailed {
                             Text("Unable to seek. Try again.").font(.caption).padding(6)
                                 .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 6))

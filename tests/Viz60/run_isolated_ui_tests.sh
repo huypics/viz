@@ -38,7 +38,7 @@ if [[ $# -eq 0 || "$*" == *testSourceAudioFixtureControls* || "$*" == *testSplit
 fi
 # The overlay picker tests require generated synthetic Files-provider assets.
 # Never overwrite an existing file: verify identical bytes or fail safely.
-if [[ $# -eq 0 || "$*" == *testOverlayCanvasTransformsPersistAndExport* || "$*" == *testImageAndGIFOverlayReopenExport* || "$*" == *testMultipleOverlayLayersReopenAndExport* || "$*" == *testPartialFrameGIFOverlayExport* || "$*" == *testFiniteLoopGIFOverlayExport* || "$*" == *testStaticOverlayRotationExport* || "$*" == *testStaticOverlayOpacityExport* || "$*" == *testHiddenOverlayReopenExport* || "$*" == *testCorruptOverlayImportPreservesProject* ]]; then
+if [[ $# -eq 0 || "$*" == *testRepeatedGIFOverlayPauseScrubPlay* || "$*" == *testPlaybackControlsWithVisibleOverlay* || "$*" == *testOverlayCanvasTransformsPersistAndExport* || "$*" == *testImageAndGIFOverlayReopenExport* || "$*" == *testMultipleOverlayLayersReopenAndExport* || "$*" == *testPartialFrameGIFOverlayExport* || "$*" == *testFiniteLoopGIFOverlayExport* || "$*" == *testStaticOverlayRotationExport* || "$*" == *testStaticOverlayOpacityExport* || "$*" == *testHiddenOverlayReopenExport* || "$*" == *testCorruptOverlayImportPreservesProject* ]]; then
     marker="$(find "$HOME/Library/Developer/CoreSimulator/Devices/$simulator/data/Containers/Shared/AppGroup" -name viz60-r3-marker-source.mp4 -print -quit)"
     [[ -n "$marker" ]] || { echo 'Seeded synthetic Files provider marker is missing' >&2; exit 1; }
     provider="$(dirname "$marker")"

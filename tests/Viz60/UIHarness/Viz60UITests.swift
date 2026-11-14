@@ -295,7 +295,32 @@ extension Viz60UITests {
         let filename = app.staticTexts["viz60-picker-fixture"]
         XCTAssertTrue(filename.waitForExistence(timeout: 10))
         XCTAssertTrue(cell.frame.contains(filename.frame), "The filename must lie within its cell")
+        print("VIZ60_FILENAME_TARGET cell=\(cell.frame) filename=\(filename.frame) hittable=\(filename.isHittable) grid=\(app.collectionViews["File View"].frame)")
+        print("VIZ60_FILENAME_CELL_HIERARCHY \(cell.debugDescription)")
+        let before = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        before.name = "files-filename-before"; before.lifetime = .keepAlways; add(before)
         filename.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let after = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        after.name = "files-filename-after"; after.lifetime = .keepAlways; add(after)
+        print("VIZ60_FILENAME_AFTER filename_exists=\(filename.exists) grid_exists=\(app.collectionViews["File View"].exists)")
+        expectation(for: NSPredicate(format: "value CONTAINS %@", "|completed"), evaluatedWith: button)
+        waitForExpectations(timeout: 20)
+        XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
+    }
+    // Keep the coordinate-tap regression above intact; this independently
+    // checks XCTest element-tap targeting for the same visible filename.
+    func testFilesPickerFilenameElementTap() throws {
+        let app = makeApp(); app.launch()
+        let button = app.buttons["import"]
+        XCTAssertTrue(button.waitForExistence(timeout: 20)); button.tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 5) { phone.tap() }
+        let cell = pickerCell(app, named: "viz60-picker-fixture")
+        let filename = app.staticTexts["viz60-picker-fixture"]
+        XCTAssertTrue(filename.waitForExistence(timeout: 10))
+        XCTAssertTrue(cell.frame.contains(filename.frame))
+        XCTAssertTrue(filename.isHittable)
+        filename.tap()
         expectation(for: NSPredicate(format: "value CONTAINS %@", "|completed"), evaluatedWith: button)
         waitForExpectations(timeout: 20)
         XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
@@ -1744,6 +1769,69 @@ extension Viz60UITests {
         let export = app.buttons["Export timeline"]
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
         export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
+    }
+    func testPlaybackControlsWithVisibleOverlay() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture"]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let menu = app.buttons["timeline.overlays"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); app.buttons["Import image or GIF"].tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+        let file = pickerCell(app, named: "viz-r5-overlay-static")
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
+        let layer = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "overlay.canvas.")).firstMatch
+        XCTAssertTrue(layer.waitForExistence(timeout: 40))
+        let play = app.buttons["timeline.preview.play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 30)); play.tap()
+        expectation(for: NSPredicate { _, _ in !play.exists }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        let pause = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "pause")).firstMatch
+        if !pause.waitForExistence(timeout: 10) { print("VIZ60_OVERLAY_PLAYBACK_HIERARCHY \(app.debugDescription)") }
+        XCTAssertTrue(pause.exists, "Playback must expose a pause control with an overlay visible")
+        pause.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 20), "Pause must restore the paused preview control")
+    }
+    func testRepeatedGIFOverlayPauseScrubPlay() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture"]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let menu = app.buttons["timeline.overlays"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        menu.tap(); app.buttons["Import image or GIF"].tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+        let file = pickerCell(app, named: "viz-r5-overlay-animation")
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
+        let slider = app.sliders["timeline.playhead"], preview = app.images["timeline.preview.frame"]
+        let time = app.staticTexts["timeline.time"], play = app.buttons["timeline.preview.play"]
+        let pause = app.buttons["timeline.preview.pause"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 40))
+        for index in 0..<50 {
+            // The six-second fixture's video boundary is at three seconds.
+            slider.adjust(toNormalizedSliderPosition: index.isMultiple(of: 2) ? 0.44 : 0.56)
+            let ready = NSPredicate { _, _ in
+                guard preview.exists, !app.staticTexts["timeline.preview.pending"].exists,
+                      let requested = Double(time.label.replacingOccurrences(of: ",", with: ".").components(separatedBy: " ").first ?? ""),
+                      let submitted = Double((preview.value as? String ?? "").replacingOccurrences(of: ",", with: ".")) else { return false }
+                return abs(requested - submitted) <= 0.1
+            }
+            expectation(for: ready, evaluatedWith: nil); waitForExpectations(timeout: 20)
+            XCTAssertFalse(app.staticTexts["timeline.preview.failed"].exists)
+            let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            capture.name = "gif-handoff-before-\(index)"; capture.lifetime = .keepAlways; add(capture)
+            XCTAssertTrue(play.waitForExistence(timeout: 10)); play.tap()
+            XCTAssertTrue(pause.waitForExistence(timeout: 10)); pause.tap()
+            expectation(for: ready, evaluatedWith: nil); waitForExpectations(timeout: 20)
+            XCTAssertTrue(play.waitForExistence(timeout: 10))
+            print("VIZ60_GIF_HANDOFF index=\(index) time=\(time.label) submitted=\(preview.value ?? "nil")")
+        }
     }
     func testImageAndGIFOverlayReopenExport() throws {
         let app = makeApp()
