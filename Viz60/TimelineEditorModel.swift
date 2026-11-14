@@ -48,8 +48,14 @@ import CoreMedia
         }
     }, activeChanged: { [weak self] active in self?.seekInProgress = active },
        settled: { [weak self] succeeded in
-           self?.seekFailed = !succeeded
-           if succeeded { self?.resumePlaybackIfReady() }
+           guard let self else { return }
+           self.seekFailed = !succeeded
+           if succeeded {
+               if self.player.rate == 0, !self.isScrubbing, self.stillPreview.state == .idle {
+                   self.requestPausedPreview(at: self.playhead)
+               }
+               self.resumePlaybackIfReady()
+           }
        })
     var isScrubbing = false
     func setScrubbing(_ active: Bool) {
@@ -100,7 +106,7 @@ import CoreMedia
                 // current item when playback pauses, rather than presenting a
                 // blank paused surface or relying on an AVPlayerLayer frame.
                 let position = self.player.currentTime().seconds
-                if position.isFinite { self.seek(position) }
+                if position.isFinite { self.requestPausedPreview(at: position) }
             }
         }
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 20), queue: .main) { [weak self] time in
@@ -129,16 +135,23 @@ import CoreMedia
 #endif
         let time = CMTime(seconds: clamped, preferredTimescale: 60000)
         seekCoordinator.request(time)
-        if player.rate == 0, let built = builtTimeline, let item = player.currentItem {
-            let lastInstant = CMTimeSubtract(built.duration, CMTime(value: 1, timescale: 60000))
-            let frameTime = CMTimeMinimum(time, lastInstant)
-            if let index = built.segments.firstIndex(where: { $0.timeRange.containsTime(frameTime) }),
-               project.clips.indices.contains(index) {
-                stillPreview.request(item: item, time: frameTime, segment: built.segments[index].timeRange,
-                                     clip: project.clips[index].id, sourceURL: mediaURL(for: project.clips[index]),
-                                     sourceStart: project.clips[index].start.time,
-                                     isStill: project.clips[index].originalImage != nil)
-            }
+        if player.rate == 0 { requestPausedPreview(at: clamped) }
+    }
+    /// Refreshing the paused surface must not initiate a second AVPlayer seek:
+    /// it would cancel an in-flight seek owned by a newer interaction.
+    private func requestPausedPreview(at seconds: Double) {
+        guard seconds.isFinite, player.rate == 0, let built = builtTimeline,
+              let item = player.currentItem else { return }
+        let clamped = max(0, min(seconds, timelineDuration))
+        let time = CMTime(seconds: clamped, preferredTimescale: 60000)
+        let lastInstant = CMTimeSubtract(built.duration, CMTime(value: 1, timescale: 60000))
+        let frameTime = CMTimeMinimum(time, lastInstant)
+        if let index = built.segments.firstIndex(where: { $0.timeRange.containsTime(frameTime) }),
+           project.clips.indices.contains(index) {
+            stillPreview.request(item: item, time: frameTime, segment: built.segments[index].timeRange,
+                                 clip: project.clips[index].id, sourceURL: mediaURL(for: project.clips[index]),
+                                 sourceStart: project.clips[index].start.time,
+                                 isStill: project.clips[index].originalImage != nil)
         }
     }
     func focusSelectedClip() {

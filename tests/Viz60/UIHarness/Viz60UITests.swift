@@ -2111,3 +2111,87 @@ extension Viz60UITests {
         export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
     }
 }
+extension Viz60UITests {
+    /// Same open/scrub/edit/export/close workload as the baseline, with owned
+    /// static, GIF and text resources retained by the saved project. A passing
+    /// UI loop is not a memory verdict: sample the same app process separately.
+    func testTwoCycleOverlayMemory() throws { try exerciseOverlayMemory(cycles: 2) }
+    func testThirtyCycleOverlayMemory() throws { try exerciseOverlayMemory(cycles: 30) }
+    private func exerciseOverlayMemory(cycles: Int) throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        app.launch()
+        print("VIZ60_OVERLAY_MEMORY_MARK launch \(Date().timeIntervalSince1970)")
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 30)); open.tap()
+        let menu = app.buttons["timeline.overlays"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 40))
+        func requireOwnedProject() {
+            let identity = app.staticTexts["timeline.test.projectID"]
+            XCTAssertTrue(identity.waitForExistence(timeout: 20), "Refusing a mutation without project identity")
+            XCTAssertEqual(identity.label.uppercased(), testNamespace.uppercased(), "Refusing to edit a different project")
+        }
+        requireOwnedProject()
+        func menuReady() {
+            requireOwnedProject()
+            expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+            menu.tap()
+        }
+        func addFile(_ name: String) {
+            menuReady(); app.buttons["Import image or GIF"].tap()
+            let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+            let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+            let file = pickerCell(app, named: name)
+            XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
+            requireOwnedProject()
+        }
+        addFile("viz-r5-overlay-static")
+        addFile("viz-r5-overlay-animation")
+        for text in ["MEMORY A", "MEMORY B"] {
+            menuReady(); app.buttons["Add text"].tap()
+            let field = app.textFields["overlay.text"]; XCTAssertTrue(field.waitForExistence(timeout: 15))
+            field.tap(); field.typeText(text)
+            let done = app.buttons["overlay.text.done"]; XCTAssertTrue(done.waitForExistence(timeout: 10)); done.tap()
+            expectation(for: NSPredicate { _, _ in !app.keyboards.firstMatch.exists }, evaluatedWith: nil); waitForExpectations(timeout: 10)
+            app.buttons["overlay.apply"].tap()
+        }
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        requireOwnedProject()
+        let initialClips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        XCTAssertTrue(initialClips.firstMatch.waitForExistence(timeout: 20)); initialClips.firstMatch.tap()
+        let initialAdjust = app.buttons["timeline.adjust"]; XCTAssertTrue(initialAdjust.waitForExistence(timeout: 15)); initialAdjust.tap()
+        let initialEnabled = app.switches["clip.effect.enabled"]; XCTAssertTrue(initialEnabled.waitForExistence(timeout: 15)); initialEnabled.tap()
+        app.sliders["clip.effect.brightness"].adjust(toNormalizedSliderPosition: 0.6)
+        app.buttons["clip.effect.apply"].tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+        let back = app.navigationBars["Timeline"].buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 15)); back.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        print("VIZ60_OVERLAY_MEMORY_MARK warmup_ready \(Date().timeIntervalSince1970)")
+        for cycle in 0..<cycles {
+            XCTAssertTrue(open.waitForExistence(timeout: 30)); open.tap()
+            requireOwnedProject()
+            let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+            expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 60)
+            let layers = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.overlay."))
+            expectation(for: NSPredicate(format: "count == 4"), evaluatedWith: layers); waitForExpectations(timeout: 40)
+            let slider = app.sliders["timeline.playhead"]; XCTAssertTrue(slider.waitForExistence(timeout: 15))
+            for fraction in [0.2, 0.8, 0.4] { slider.adjust(toNormalizedSliderPosition: fraction) }
+            requireOwnedProject(); clips.element(boundBy: 0).tap()
+            requireOwnedProject()
+            let adjust = app.buttons["timeline.adjust"]; XCTAssertTrue(adjust.waitForExistence(timeout: 15)); adjust.tap()
+            let enabled = app.switches["clip.effect.enabled"]; XCTAssertTrue(enabled.waitForExistence(timeout: 15)); enabled.tap()
+            app.sliders["clip.effect.brightness"].adjust(toNormalizedSliderPosition: 0.7)
+            app.buttons["Cancel"].tap()
+            requireOwnedProject()
+            let export = app.buttons["Export timeline"]; XCTAssertTrue(export.waitForExistence(timeout: 15))
+            expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+            export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
+            print("VIZ60_OVERLAY_MEMORY_MARK cycle_\(cycle)_exported \(Date().timeIntervalSince1970)")
+            let back = app.navigationBars["Timeline"].buttons.firstMatch
+            XCTAssertTrue(back.waitForExistence(timeout: 15)); back.tap()
+            XCTAssertTrue(open.waitForExistence(timeout: 20))
+            print("VIZ60_OVERLAY_MEMORY_MARK cycle_\(cycle)_closed \(Date().timeIntervalSince1970)")
+        }
+    }
+}

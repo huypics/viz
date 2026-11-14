@@ -71,6 +71,14 @@ import Foundation
             let second = TimelineAudio(url: secondURL, sourceRange: CMTimeRange(start: .zero, duration: CMTime(seconds: 2, preferredTimescale: 600)), timelineStart: CMTime(seconds: 0.5, preferredTimescale: 600), mix: AudioClipMix(volume: 0.25, muted: false, fadeIn: 0.5, fadeOut: 0.5))
             let overlap = try await TimelineEngine.build(clips: [clip], audio: [layer, second])
             guard let overlapMix = overlap.audioMix else { fatalError("Overlap mix missing") }
+            // The source fixture contains a 0.8-amplitude 1 kHz impulse for
+            // roughly 10 ms centered at 1 s. A 20 ms correlation window should
+            // therefore measure about 0.4; use a predeclared 0.30...0.50 band
+            // to accommodate AAC and its boundary. The other assertions below
+            // independently check both simultaneously mixed audio clips.
+            let sourceMarker = try await amplitude(overlap.asset, mix: overlapMix, at: 1.0, frequency: 1000)
+            print("overlap source-video 1k amplitude=\(sourceMarker) expected 0.30...0.50")
+            guard (0.30...0.50).contains(sourceMarker) else { fatalError("Source-video marker missing from three-source mix") }
             for (time, frequency, expected) in [(0.1,3000.0,0.0),(0.6,3000.0,0.01),(1.0,3000.0,0.05),(1.0,2000.0,0.10)] {
                 let measured = try await amplitude(overlap.asset, mix: overlapMix, at: time, frequency: frequency)
                 print("overlap time=\(time) frequency=\(frequency) amplitude=\(measured) expected=\(expected)")
@@ -82,6 +90,9 @@ import Foundation
             overlapExporter.audioMix = overlapMix
             try await overlapExporter.export(to: overlapURL, as: .mp4)
             let overlapExport = AVURLAsset(url: overlapURL)
+            let exportedSourceMarker = try await amplitude(overlapExport, mix: nil, at: 1.0, frequency: 1000)
+            print("overlap export source-video 1k amplitude=\(exportedSourceMarker) expected 0.30...0.50")
+            guard (0.30...0.50).contains(exportedSourceMarker) else { fatalError("Source-video marker missing from three-source export") }
             for (time, frequency, expected) in [(0.1,3000.0,0.0),(0.6,3000.0,0.01),(1.0,3000.0,0.05),(1.0,2000.0,0.10)] {
                 let measured = try await amplitude(overlapExport, mix: nil, at: time, frequency: frequency)
                 print("overlap export time=\(time) frequency=\(frequency) amplitude=\(measured) expected=\(expected)")

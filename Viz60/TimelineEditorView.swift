@@ -170,6 +170,15 @@ struct TimelineEditorView: View {
         }
         .padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
         .navigationTitle("Timeline")
+#if DEBUG
+        .overlay(alignment: .topLeading) {
+            if ProcessInfo.processInfo.environment[Viz60Storage.testKey] != nil {
+                Text(model.project.id.uuidString).font(.system(size: 1)).opacity(0.01)
+                    .accessibilityIdentifier("timeline.test.projectID")
+                    .allowsHitTesting(false)
+            }
+        }
+#endif
         .onChange(of: model.project.overlays ?? []) { _, layers in
             if let selectedOverlay, !layers.contains(where: { $0.id == selectedOverlay }) { self.selectedOverlay = nil }
         }
