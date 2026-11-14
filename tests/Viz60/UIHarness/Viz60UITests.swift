@@ -2635,3 +2635,44 @@ extension Viz60UITests {
         XCTAssertEqual(tracks.allElementsBoundByIndex.map(\.identifier), order)
     }
 }
+
+extension Viz60UITests {
+    /// Allocation-stack diagnostic, not an RSS acceptance measurement. Each
+    /// marker describes an observed UI phase; an external sampler must report
+    /// whether its snapshot actually preceded the next action.
+    func testAllocationPhaseIsolation() throws {
+        let app = makeApp()
+        app.launchEnvironment["MallocStackLogging"] = "1"
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture"]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 30))
+        print("VIZ60_ALLOCATION_PHASE launch \(Date().timeIntervalSince1970)")
+        XCTAssertTrue(open.waitForExistence(timeout: 10)); open.tap()
+        let identity = app.staticTexts["timeline.test.projectID"]
+        func owned() {
+            XCTAssertTrue(identity.waitForExistence(timeout: 20))
+            XCTAssertEqual(identity.label.uppercased(), testNamespace.uppercased())
+        }
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 60)
+        let preview = app.images["timeline.preview.frame"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 30))
+        print("VIZ60_ALLOCATION_PHASE editor_open \(Date().timeIntervalSince1970)"); owned()
+        let slider = app.sliders["timeline.playhead"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 10)); owned(); slider.adjust(toNormalizedSliderPosition: 0.4)
+        expectation(for: NSPredicate { _, _ in !app.staticTexts["timeline.preview.pending"].exists && preview.exists }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        print("VIZ60_ALLOCATION_PHASE seek_one \(Date().timeIntervalSince1970)"); owned()
+        slider.adjust(toNormalizedSliderPosition: 0.8)
+        expectation(for: NSPredicate { _, _ in !app.staticTexts["timeline.preview.pending"].exists && preview.exists }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        print("VIZ60_ALLOCATION_PHASE seek_two \(Date().timeIntervalSince1970)"); owned()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        owned(); export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
+        print("VIZ60_ALLOCATION_PHASE export \(Date().timeIntervalSince1970)"); owned()
+        let back = app.navigationBars["Timeline"].buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 15)); back.tap(); XCTAssertTrue(open.waitForExistence(timeout: 20))
+        print("VIZ60_ALLOCATION_PHASE closed \(Date().timeIntervalSince1970)")
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+    }
+}
