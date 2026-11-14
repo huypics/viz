@@ -12,13 +12,25 @@ struct TimelineOverlayCanvas: View {
             if let canvas = model.project.canvas?.size, canvas.width > 0, canvas.height > 0 {
                 let rect = AVMakeRect(aspectRatio: canvas, insideRect: CGRect(origin: .zero, size: proxy.size))
                 let time = CMTime(seconds: max(0, model.playhead), preferredTimescale: 60000)
+                // Put the selected controls last in the interaction tree as
+                // well as above its siblings visually. This lets a layer chosen
+                // from the timeline receive touches even when another overlaps.
+                let layers = Array((model.project.overlays ?? []).enumerated()).sorted { left, right in
+                    let l = left.element.id == selected
+                    let r = right.element.id == selected
+                    return l == r ? left.offset < right.offset : !l
+                }
                 ZStack(alignment: .topLeading) {
-                    ForEach(Array((model.project.overlays ?? []).enumerated()), id: \.element.id) { index, layer in
+                    ForEach(layers, id: \.element.id) { index, layer in
                         if (layer.visible ?? true), CMTimeRange(start: layer.start.time, duration: layer.duration.time).containsTime(time),
                            let aspect = model.overlayAspect(layer) {
                             TimelineOverlayCanvasItem(layer: layer, aspect: aspect, canvas: rect,
                                                       selected: $selected, model: model)
-                                .zIndex(Double(index))
+                                // Selection changes only the transparent interaction
+                                // controls' hit order, never the composited image order.
+                                .zIndex(layer.id == selected ? Double((model.project.overlays ?? []).count) : Double(index))
+                                .allowsHitTesting(selected == nil || layer.id == selected)
+                                .accessibilityHidden(selected != nil && layer.id != selected)
                         }
                     }
                 }
@@ -53,6 +65,10 @@ private struct TimelineOverlayCanvasItem: View {
                 .frame(width: max(44, width), height: max(44, height))
                 .gesture(moveGesture)
                 .onTapGesture { selected = layer.id }
+                .accessibilityLabel("Select and move overlay")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { selected = layer.id }
+                .accessibilityIdentifier("overlay.canvas.move.\(layer.id.uuidString)")
             if isSelected {
                 Rectangle().stroke(.white, lineWidth: 1).frame(width: width, height: height).allowsHitTesting(false)
                 handle("Resize overlay", identifier: "overlay.canvas.resize.\(layer.id.uuidString)", gesture: resizeGesture)

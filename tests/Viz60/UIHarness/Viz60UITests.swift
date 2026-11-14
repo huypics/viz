@@ -163,8 +163,15 @@ final class Viz60UITests: XCTestCase {
 
     func testThirtyCycleEditorMemory() throws { try exerciseEditorLifecycle(cycles: 30) }
 
-    private func exerciseEditorLifecycle(cycles: Int) throws {
+    /// Allocation stacks are enabled only in this test process; it is a
+    /// diagnostic workload, not an RSS or performance acceptance measurement.
+    func testFiveCycleAllocationTrace() throws { try exerciseEditorLifecycle(cycles: 5, allocationStacks: true) }
+
+    private func exerciseEditorLifecycle(cycles: Int, allocationStacks: Bool = false) throws {
         let app = makeApp()
+        if allocationStacks {
+            app.launchEnvironment["MallocStackLogging"] = "1"
+        }
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60MixedTimelineFixture", "-Viz60TimelineTestID", UUID().uuidString]
         app.launch()
         print("VIZ60_MEMORY_MARK launch \(Date().timeIntervalSince1970)")
@@ -2193,5 +2200,434 @@ extension Viz60UITests {
             XCTAssertTrue(open.waitForExistence(timeout: 20))
             print("VIZ60_OVERLAY_MEMORY_MARK cycle_\(cycle)_closed \(Date().timeIntervalSince1970)")
         }
+    }
+}
+
+extension Viz60UITests {
+    // UI-only predeclared checks: exact imported/edited clip and audio counts,
+    // stable IDs after reopen, 50 pause/scrub/play transitions, and a submitted
+    // timestamp within 0.1 s of the rounded accessibility time. The latter is
+    // only a readiness guard: screenshot pixel/timestamp and decoded A/V
+    // comparison are separate acceptance gates and cannot be inferred here.
+    func testFullMixedMediaOverlayJourney() throws { try exerciseFullMixedMediaJourney(requireAccessibleMove: true) }
+    /// Separate physical-gesture coverage; the strict accessibility case above
+    /// remains in the suite and is not treated as passing by this variant.
+    func testFullMixedMediaOverlayJourneyPhysical() throws { try exerciseFullMixedMediaJourney(requireAccessibleMove: false) }
+    private func exerciseFullMixedMediaJourney(requireAccessibleMove: Bool) throws {
+        let app = makeApp()
+        let id = testNamespace
+        app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60CapturePreviewParity", "-Viz60TimelineTestID", id]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        print("VIZ60_FULL_JOURNEY_NAMESPACE \(testNamespace)")
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        func requireOwned() {
+            let identity = app.staticTexts["timeline.test.projectID"]
+            XCTAssertTrue(identity.waitForExistence(timeout: 20), "Missing project identity; refusing edit")
+            XCTAssertEqual(identity.label.uppercased(), testNamespace.uppercased(), "Wrong project; refusing edit")
+        }
+        requireOwned()
+        let photosButton = app.buttons["timeline.photos"]
+        XCTAssertTrue(photosButton.waitForExistence(timeout: 20)); requireOwned(); photosButton.tap()
+        let grid = app.images.matching(identifier: "PXGGridLayout-Info")
+        let videos = grid.matching(NSPredicate(format: "label BEGINSWITH %@", "Video"))
+        let photos = grid.matching(NSPredicate(format: "NOT (label BEGINSWITH %@)", "Video"))
+        expectation(for: NSPredicate(format: "count >= 3"), evaluatedWith: videos); waitForExpectations(timeout: 25)
+        XCTAssertTrue(photos.firstMatch.waitForExistence(timeout: 10))
+        let a = videos.element(boundBy: 0), b = videos.element(boundBy: 2), photo = photos.firstMatch
+        guard a.label.contains("17:51"), b.label.contains("14:58"), photo.label.contains("22:12") else {
+            XCTFail("Expected dedicated synthetic Photos fixtures"); return
+        }
+        a.tap(); photo.tap(); b.tap(); app.buttons["Done"].tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: clips); waitForExpectations(timeout: 120)
+        func pickFile(button: String, name: String) {
+            requireOwned()
+            let control = app.buttons[button]; XCTAssertTrue(control.waitForExistence(timeout: 20)); control.tap()
+            let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+            let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+            let cell = pickerCell(app, named: name)
+            XCTAssertTrue(cell.waitForExistence(timeout: 20), "Dedicated Files fixture \(name) must exist"); tapPickerThumbnail(cell)
+        }
+        pickFile(button: "Add video", name: "viz60-import-AudioPortrait")
+        expectation(for: NSPredicate(format: "count == 4"), evaluatedWith: clips); waitForExpectations(timeout: 90)
+        pickFile(button: "Add audio", name: "viz60-audio-marker")
+        pickFile(button: "Add audio", name: "viz60-r3-independent-long")
+        let audioTracks = app.descendants(matching: .any).matching(NSPredicate(format: "identifier MATCHES %@", "timeline\\.audio\\.[0-9A-Fa-f-]{36}"))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: audioTracks); waitForExpectations(timeout: 40)
+        requireOwned()
+        let audio = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.audio.")).firstMatch
+        XCTAssertTrue(audio.waitForExistence(timeout: 40))
+        let canvas = app.buttons["timeline.canvas"]; XCTAssertTrue(canvas.waitForExistence(timeout: 15)); requireOwned(); canvas.tap()
+        let portrait = app.buttons["9:16"]; XCTAssertTrue(portrait.waitForExistence(timeout: 10)); portrait.tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        let original = clips.allElementsBoundByIndex.map(\.identifier)
+        let first = clips.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let second = clips.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        requireOwned(); first.press(forDuration: 1, thenDragTo: second)
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == [original[1], original[0], original[2], original[3]] }, evaluatedWith: nil); waitForExpectations(timeout: 40)
+        requireOwned(); clips.element(boundBy: 0).tap()
+        let extend = app.buttons["timeline.photo.extend"]; XCTAssertTrue(extend.waitForExistence(timeout: 15)); requireOwned(); extend.tap()
+        let photoDuration = app.staticTexts["timeline.photo.duration"]
+        expectation(for: NSPredicate { _, _ in photoDuration.label.replacingOccurrences(of: ",", with: ".").contains("3.5") }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        for index in [1, 2] {
+            let clip = clips.element(boundBy: index); requireOwned(); clip.tap()
+            let oldLabel = clip.label
+            let end = app.descendants(matching: .any)["timeline.trim.end"]
+            XCTAssertTrue(end.waitForExistence(timeout: 10))
+            let point = end.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            requireOwned(); point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: -15, dy: 0)))
+            expectation(for: NSPredicate { _, _ in clip.label != oldLabel }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        }
+        let audioBefore = audio.value as? String ?? ""
+        let audioPoint = audio.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        requireOwned(); audioPoint.press(forDuration: 0.1, thenDragTo: audioPoint.withOffset(CGVector(dx: 80, dy: 0)))
+        expectation(for: NSPredicate { _, _ in (audio.value as? String ?? "") != audioBefore }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let audioEndMatches = audio.descendants(matching: .any).matching(identifier: "timeline.audio.trim.end")
+        XCTAssertEqual(audioEndMatches.count, 1, "The selected audio track must own exactly one end handle")
+        let audioEnd = audioEndMatches.element
+        XCTAssertTrue(audioEnd.waitForExistence(timeout: 10))
+        let audioBeforeTrim = audio.value as? String ?? ""
+        let audioEndPoint = audioEnd.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        requireOwned(); audioEndPoint.press(forDuration: 0.1, thenDragTo: audioEndPoint.withOffset(CGVector(dx: -15, dy: 0)))
+        expectation(for: NSPredicate { _, _ in (audio.value as? String ?? "") != audioBeforeTrim }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        for (index, value) in [(1, 0.7), (2, 0.35)] {
+            requireOwned(); clips.element(boundBy: index).tap()
+            let adjust = app.buttons["timeline.adjust"]; XCTAssertTrue(adjust.waitForExistence(timeout: 15)); adjust.tap()
+            let enabled = app.switches["clip.effect.enabled"]; XCTAssertTrue(enabled.waitForExistence(timeout: 15)); enabled.tap()
+            app.sliders["clip.effect.brightness"].adjust(toNormalizedSliderPosition: value)
+            app.buttons["clip.effect.apply"].tap()
+            expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        }
+        requireOwned()
+        let audioControls = app.buttons["timeline.audioControls"]
+        XCTAssertTrue(audioControls.waitForExistence(timeout: 20)); audioControls.tap()
+        let secondAudio = app.buttons["Audio 2"]; XCTAssertTrue(secondAudio.waitForExistence(timeout: 10)); secondAudio.tap()
+        let volume = app.sliders["audio.mix.volume"], fadeIn = app.sliders["audio.mix.fadeIn"], fadeOut = app.sliders["audio.mix.fadeOut"]
+        XCTAssertTrue(volume.waitForExistence(timeout: 15)); volume.adjust(toNormalizedSliderPosition: 0.5)
+        XCTAssertTrue(fadeIn.exists); fadeIn.adjust(toNormalizedSliderPosition: 0.25)
+        XCTAssertTrue(fadeOut.exists); fadeOut.adjust(toNormalizedSliderPosition: 0.25)
+        app.buttons["audio.mix.apply"].tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 40)
+        let slider = app.sliders["timeline.playhead"]
+        for value in [0.1, 0.35, 0.6, 0.9] { slider.adjust(toNormalizedSliderPosition: value) }
+        requireOwned(); clips.element(boundBy: 2).tap()
+        let split = app.buttons["Split"]
+        slider.adjust(toNormalizedSliderPosition: 0.65)
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: split); waitForExpectations(timeout: 20)
+        requireOwned(); split.tap(); expectation(for: NSPredicate(format: "count == 5"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let undo = app.buttons["Undo"], redo = app.buttons["Redo"]
+        requireOwned(); undo.tap(); expectation(for: NSPredicate(format: "count == 4"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        requireOwned(); redo.tap(); expectation(for: NSPredicate(format: "count == 5"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let splitIDs = clips.allElementsBoundByIndex.map(\.identifier)
+        requireOwned(); clips.element(boundBy: 0).tap()
+        let duplicatePhoto = app.buttons["timeline.photo.duplicate"]
+        XCTAssertTrue(duplicatePhoto.waitForExistence(timeout: 20)); requireOwned(); duplicatePhoto.tap()
+        expectation(for: NSPredicate(format: "count == 6"), evaluatedWith: clips); waitForExpectations(timeout: 40)
+        let removeClip = app.buttons["Delete"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: removeClip); waitForExpectations(timeout: 30)
+        requireOwned(); removeClip.tap()
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == splitIDs }, evaluatedWith: nil); waitForExpectations(timeout: 40)
+        requireOwned()
+        let overlayMenu = app.buttons["timeline.overlays"]
+        func openOverlayMenu() {
+            requireOwned()
+            expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: overlayMenu); waitForExpectations(timeout: 40)
+            overlayMenu.tap()
+        }
+        func importOverlay(_ name: String) {
+            openOverlayMenu(); app.buttons["Import image or GIF"].tap()
+            let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+            let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+            let file = pickerCell(app, named: name)
+            XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
+            requireOwned()
+        }
+        slider.adjust(toNormalizedSliderPosition: 0.1)
+        importOverlay("viz-r5-overlay-static")
+        let staticTrack = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.overlay.")).firstMatch
+        XCTAssertTrue(staticTrack.waitForExistence(timeout: 30))
+        let staticID = String(staticTrack.identifier.dropFirst("timeline.overlay.".count))
+        let ownedStaticTrack = app.descendants(matching: .any)["timeline.overlay.\(staticID)"]
+        importOverlay("viz-r5-overlay-animation")
+        for label in ["FIRST", "SECOND"] {
+            openOverlayMenu(); app.buttons["Add text"].tap()
+            let field = app.textFields["overlay.text"]; XCTAssertTrue(field.waitForExistence(timeout: 10))
+            field.tap()
+            let prior = field.value as? String ?? ""
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: prior.count) + label)
+            XCTAssertEqual(field.value as? String, label, "Text entry must match the requested layer")
+            let done = app.buttons["overlay.text.done"]; XCTAssertTrue(done.waitForExistence(timeout: 10)); done.tap()
+            expectation(for: NSPredicate { _, _ in !app.keyboards.firstMatch.exists }, evaluatedWith: nil); waitForExpectations(timeout: 10)
+            if label == "FIRST" {
+                let font = app.buttons["overlay.font"]; XCTAssertTrue(font.waitForExistence(timeout: 10)); font.tap(); app.buttons["Serif"].tap()
+                let color = app.buttons["overlay.color"]; XCTAssertTrue(color.waitForExistence(timeout: 10)); color.tap(); app.buttons["Yellow"].tap()
+                let fade = app.sliders["overlay.fadein"]
+                for _ in 0..<5 where !fade.exists { app.swipeUp() }
+                XCTAssertTrue(fade.waitForExistence(timeout: 10)); fade.adjust(toNormalizedSliderPosition: 0.4)
+            }
+            app.buttons["overlay.apply"].tap()
+        }
+        openOverlayMenu(); XCTAssertTrue(app.buttons["Edit overlay 4"].waitForExistence(timeout: 20))
+        app.buttons["Edit overlay 1"].tap()
+        let moveForward = app.buttons["Move forward"]
+        for _ in 0..<6 where !moveForward.exists { app.swipeUp() }
+        XCTAssertTrue(moveForward.waitForExistence(timeout: 10)); moveForward.tap()
+        openOverlayMenu(); app.buttons["Edit overlay 2"].tap()
+        let duplicate = app.buttons["Duplicate"]
+        for _ in 0..<6 where !duplicate.exists { app.swipeUp() }
+        XCTAssertTrue(duplicate.waitForExistence(timeout: 10)); duplicate.tap()
+        openOverlayMenu(); XCTAssertTrue(app.buttons["Edit overlay 5"].waitForExistence(timeout: 20)); app.buttons["Edit overlay 5"].tap()
+        let delete = app.buttons["overlay.delete"]
+        for _ in 0..<6 where !delete.isHittable { app.swipeUp() }
+        XCTAssertTrue(delete.waitForExistence(timeout: 10)); XCTAssertTrue(delete.isHittable)
+        delete.tap()
+        expectation(for: NSPredicate { _, _ in !app.buttons["overlay.apply"].exists }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        let remainingLayers = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.overlay."))
+        expectation(for: NSPredicate(format: "count == 4"), evaluatedWith: remainingLayers); waitForExpectations(timeout: 40)
+        requireOwned()
+        slider.adjust(toNormalizedSliderPosition: 0.1)
+        // Select the covered layer via its timeline track. Its controls must
+        // become interactive above overlapping controls without changing z-order.
+        XCTAssertTrue(ownedStaticTrack.waitForExistence(timeout: 20)); requireOwned(); ownedStaticTrack.tap()
+        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10)); app.buttons["Cancel"].tap()
+        expectation(for: NSPredicate { _, _ in !app.buttons["overlay.apply"].exists }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        let selectedMarker = app.staticTexts["timeline.test.selectedOverlay"]
+        XCTAssertTrue(selectedMarker.waitForExistence(timeout: 10))
+        XCTAssertEqual(selectedMarker.label.uppercased(), staticID.uppercased(), "The timeline selection must target the original imported image")
+        let layer = app.descendants(matching: .any)["overlay.canvas.\(staticID)"]
+        XCTAssertTrue(layer.waitForExistence(timeout: 40))
+        print("VIZ60_FULL_JOURNEY_LAYER frame=\(layer.frame) hittable=\(layer.isHittable) window=\(app.windows.firstMatch.frame) preview=\(app.images["timeline.preview.frame"].frame)")
+        let layerCapture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        layerCapture.name = "full-journey-layer-hit-test"; layerCapture.lifetime = .keepAlways; add(layerCapture)
+        let moveSurface = app.descendants(matching: .any)["overlay.canvas.move.\(staticID)"]
+        XCTAssertTrue(moveSurface.waitForExistence(timeout: 10))
+        if requireAccessibleMove { XCTAssertTrue(moveSurface.isHittable, "Selected overlay move surface must accept touch") }
+        else { print("VIZ60_JOURNEY_MOVE_HITTABLE \(moveSurface.isHittable)") }
+        let oldPosition = layer.value as? String ?? ""; XCTAssertFalse(oldPosition.isEmpty)
+        requireOwned(); let layerPoint = moveSurface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        layerPoint.press(forDuration: 0.1, thenDragTo: layerPoint.withOffset(CGVector(dx: 20, dy: 10)))
+        expectation(for: NSPredicate { _, _ in (layer.value as? String ?? "") != oldPosition }, evaluatedWith: nil); waitForExpectations(timeout: 40)
+        let layerID = staticID
+        let resize = app.descendants(matching: .any)["overlay.canvas.resize.\(layerID)"]
+        let rotate = app.descendants(matching: .any)["overlay.canvas.rotate.\(layerID)"]
+        XCTAssertTrue(resize.waitForExistence(timeout: 10)); XCTAssertTrue(rotate.exists)
+        let movedPosition = layer.value as? String ?? ""
+        let resizePoint = resize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        requireOwned(); resizePoint.press(forDuration: 0.1, thenDragTo: resizePoint.withOffset(CGVector(dx: 15, dy: 0)))
+        expectation(for: NSPredicate { _, _ in (layer.value as? String ?? "") != movedPosition }, evaluatedWith: nil); waitForExpectations(timeout: 40)
+        let resized = layer.value as? String ?? ""
+        let rotatePoint = rotate.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        requireOwned(); rotatePoint.press(forDuration: 0.1, thenDragTo: rotatePoint.withOffset(CGVector(dx: 20, dy: 12)))
+        expectation(for: NSPredicate { _, _ in (layer.value as? String ?? "") != resized }, evaluatedWith: nil); waitForExpectations(timeout: 40)
+        let initialTiming = ownedStaticTrack.value as? String ?? ""
+        XCTAssertFalse(initialTiming.isEmpty)
+        let trackPoint = ownedStaticTrack.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        requireOwned(); trackPoint.press(forDuration: 0.1, thenDragTo: trackPoint.withOffset(CGVector(dx: 25, dy: 0)))
+        expectation(for: NSPredicate { _, _ in (ownedStaticTrack.value as? String ?? "") != initialTiming }, evaluatedWith: nil); waitForExpectations(timeout: 40)
+        let movedTiming = ownedStaticTrack.value as? String ?? ""
+        let overlayEnd = app.descendants(matching: .any)["overlay.trim.end.\(staticID)"]
+        XCTAssertTrue(overlayEnd.waitForExistence(timeout: 15))
+        let overlayEndPoint = overlayEnd.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        requireOwned(); overlayEndPoint.press(forDuration: 0.1, thenDragTo: overlayEndPoint.withOffset(CGVector(dx: -15, dy: 0)))
+        expectation(for: NSPredicate { _, _ in (ownedStaticTrack.value as? String ?? "") != movedTiming }, evaluatedWith: nil); waitForExpectations(timeout: 40)
+        requireOwned()
+        let zoom = app.sliders["timeline.zoom"]
+        XCTAssertTrue(zoom.waitForExistence(timeout: 10)); zoom.adjust(toNormalizedSliderPosition: 0.65)
+        let preview = app.images["timeline.preview.frame"], timelineTime = app.staticTexts["timeline.time"]
+        for value in [0.1, 0.4, 0.7, 0.9] {
+            slider.adjust(toNormalizedSliderPosition: value)
+            XCTAssertTrue(preview.waitForExistence(timeout: 20))
+            let settled = NSPredicate { _, _ in
+                let target = Double(timelineTime.label.replacingOccurrences(of: ",", with: ".").components(separatedBy: " ").first ?? "")
+                let frame = Double((preview.value as? String ?? "").replacingOccurrences(of: ",", with: "."))
+                return target != nil && frame != nil && abs(target! - frame!) < 0.11 && !app.staticTexts["timeline.preview.pending"].exists
+            }
+            expectation(for: settled, evaluatedWith: nil); waitForExpectations(timeout: 20)
+            print("VIZ60_JOURNEY_FRAME fraction=\(value) timeline=\(timelineTime.label) frame=\(preview.value ?? "nil") rect=\(preview.frame)")
+            let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            capture.name = "journey-preview-\(value)"; capture.lifetime = .keepAlways; add(capture)
+        }
+        let previewPlay = app.buttons["timeline.preview.play"], previewPause = app.buttons["timeline.preview.pause"]
+        let durationPattern = try NSRegularExpression(pattern: "([0-9]+[.,][0-9]+) seconds")
+        let durations: [Double] = clips.allElementsBoundByIndex.compactMap { clip in
+            let label = clip.label
+            let range = NSRange(label.startIndex..., in: label)
+            guard let match = durationPattern.firstMatch(in: label, range: range),
+                  let numberRange = Range(match.range(at: 1), in: label) else { return nil }
+            return Double(label[numberRange].replacingOccurrences(of: ",", with: "."))
+        }
+        XCTAssertEqual(durations.count, 5, "Every visual segment must expose its duration")
+        let total = durations.reduce(0, +)
+        XCTAssertGreaterThan(total, 0)
+        var boundary = 0.0
+        var fractions: [Double] = []
+        for duration in durations.dropLast() {
+            boundary += duration
+            // Durations in these UI labels are rounded to 0.1 s. Samples are
+            // nominally 0.3 s on either side; independent saved-time validation
+            // must confirm which exact segment each sample actually belongs to.
+            fractions += [max(0, boundary - 0.3) / total, min(total, boundary + 0.3) / total]
+        }
+        print("VIZ60_JOURNEY_HANDOFF_TARGETS \(fractions)")
+        for index in 0..<50 {
+            requireOwned()
+            slider.adjust(toNormalizedSliderPosition: fractions[index % fractions.count])
+            let ready = NSPredicate { _, _ in
+                guard preview.exists, !app.staticTexts["timeline.preview.pending"].exists,
+                      let target = Double(timelineTime.label.replacingOccurrences(of: ",", with: ".").components(separatedBy: " ").first ?? ""),
+                      let frame = Double((preview.value as? String ?? "").replacingOccurrences(of: ",", with: ".")) else { return false }
+                return abs(target-frame) <= 0.1
+            }
+            expectation(for: ready, evaluatedWith: nil); waitForExpectations(timeout: 20)
+            let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            capture.name = "full-journey-handoff-\(index)"; capture.lifetime = .keepAlways; add(capture)
+            XCTAssertTrue(previewPlay.waitForExistence(timeout: 10)); requireOwned(); previewPlay.tap()
+            XCTAssertTrue(previewPause.waitForExistence(timeout: 10)); requireOwned(); previewPause.tap()
+            expectation(for: ready, evaluatedWith: nil); waitForExpectations(timeout: 20)
+            XCTAssertFalse(app.staticTexts["timeline.preview.failed"].exists)
+        }
+        let finalIDs = clips.allElementsBoundByIndex.map(\.identifier), finalAudio = audio.value as? String
+        print("VIZ60_FULL_JOURNEY_FINAL_IDS \(finalIDs.joined(separator: ","))")
+        print("VIZ60_FULL_JOURNEY_AUDIO \(finalAudio ?? "missing")")
+        requireOwned(); export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 90))
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        requireOwned()
+        openOverlayMenu(); XCTAssertTrue(app.buttons["Edit overlay 4"].waitForExistence(timeout: 30))
+        app.navigationBars["Timeline"].tap()
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: audioTracks); waitForExpectations(timeout: 40)
+        expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == finalIDs }, evaluatedWith: nil); waitForExpectations(timeout: 40)
+        XCTAssertEqual(audio.value as? String, finalAudio)
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 90), "Reopened project must export")
+    }
+}
+
+extension Viz60UITests {
+    /// A timeline selection must expose the covered layer's interaction controls
+    /// while leaving the compositor's saved stacking order unchanged.
+    func testSelectAndMoveCoveredOverlay() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture"]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let identity = app.staticTexts["timeline.test.projectID"]
+        func requireOwned() {
+            XCTAssertTrue(identity.waitForExistence(timeout: 20))
+            XCTAssertEqual(identity.label.uppercased(), testNamespace.uppercased())
+        }
+        func importSticker() {
+            requireOwned()
+            let menu = app.buttons["timeline.overlays"]
+            expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+            menu.tap(); app.buttons["Import image or GIF"].tap()
+            let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+            let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+            let file = pickerCell(app, named: "viz-r5-overlay-static")
+            XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
+        }
+        importSticker(); importSticker()
+        let tracks = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.overlay."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: tracks); waitForExpectations(timeout: 40)
+        let order = tracks.allElementsBoundByIndex.map(\.identifier)
+        let id = String(order[0].dropFirst("timeline.overlay.".count))
+        let layer = app.descendants(matching: .any)["overlay.canvas.\(id)"]
+        XCTAssertTrue(layer.waitForExistence(timeout: 20))
+        requireOwned(); tracks.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10)); app.buttons["Cancel"].tap()
+        expectation(for: NSPredicate { _, _ in !app.buttons["overlay.apply"].exists }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        let selectedMarker = app.staticTexts["timeline.test.selectedOverlay"]
+        XCTAssertTrue(selectedMarker.waitForExistence(timeout: 10))
+        print("VIZ60_SELECTED_OVERLAY expected=\(id) actual=\(selectedMarker.label)")
+        XCTAssertEqual(selectedMarker.label.uppercased(), id.uppercased(), "The tapped timeline row must select its own layer")
+        let upperID = String(order[1].dropFirst("timeline.overlay.".count))
+        let upper = app.descendants(matching: .any)["overlay.canvas.\(upperID)"]
+        print("VIZ60_COVERED_DIAGNOSTIC lower=\(layer.frame) lowerHit=\(layer.isHittable) upper=\(upper.exists ? upper.frame : .zero) upperHit=\(upper.exists && upper.isHittable) deselect=\(app.buttons["overlay.canvas.deselect"].exists) hierarchy=\(app.debugDescription)")
+        let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); capture.name = "covered-overlay-selection"; capture.lifetime = .keepAlways; add(capture)
+        let moveSurface = app.descendants(matching: .any)["overlay.canvas.move.\(id)"]
+        XCTAssertTrue(moveSurface.waitForExistence(timeout: 10)); XCTAssertTrue(moveSurface.isHittable, "Selected lower layer must be draggable despite overlap")
+        let before = layer.value as? String ?? ""; XCTAssertFalse(before.isEmpty)
+        let point = moveSurface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        requireOwned(); point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: 30, dy: 15)))
+        expectation(for: NSPredicate { _, _ in (layer.value as? String ?? "") != before }, evaluatedWith: nil); waitForExpectations(timeout: 40)
+        let after = layer.value as? String
+        XCTAssertEqual(tracks.allElementsBoundByIndex.map(\.identifier), order, "Interaction must not reorder rendered layers")
+        requireOwned(); tracks.element(boundBy: 1).tap()
+        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10)); app.buttons["Cancel"].tap()
+        expectation(for: NSPredicate { _, _ in !app.buttons["overlay.apply"].exists }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        let otherMove = app.descendants(matching: .any)["overlay.canvas.move.\(upperID)"]
+        XCTAssertTrue(otherMove.waitForExistence(timeout: 10)); XCTAssertTrue(otherMove.isHittable, "Choosing another timeline row must switch the active layer")
+        let deselect = app.buttons["overlay.canvas.deselect"]
+        XCTAssertTrue(deselect.waitForExistence(timeout: 10)); requireOwned(); deselect.tap()
+        expectation(for: NSPredicate { _, _ in !deselect.exists }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap(); requireOwned()
+        XCTAssertTrue(layer.waitForExistence(timeout: 40)); XCTAssertEqual(layer.value as? String, after)
+        XCTAssertEqual(tracks.allElementsBoundByIndex.map(\.identifier), order)
+    }
+}
+
+extension Viz60UITests {
+    func testCoveredOverlayActualGesture() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture"]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let identity = app.staticTexts["timeline.test.projectID"]
+        func requireOwned() {
+            XCTAssertTrue(identity.waitForExistence(timeout: 20))
+            XCTAssertEqual(identity.label.uppercased(), testNamespace.uppercased())
+        }
+        func importSticker() {
+            requireOwned()
+            let menu = app.buttons["timeline.overlays"]
+            expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
+            menu.tap(); app.buttons["Import image or GIF"].tap()
+            let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+            let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+            let file = pickerCell(app, named: "viz-r5-overlay-static")
+            XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
+        }
+        importSticker(); importSticker()
+        let tracks = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.overlay."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: tracks); waitForExpectations(timeout: 40)
+        let order = tracks.allElementsBoundByIndex.map(\.identifier)
+        let id = String(order[0].dropFirst("timeline.overlay.".count))
+        let layer = app.descendants(matching: .any)["overlay.canvas.\(id)"]
+        XCTAssertTrue(layer.waitForExistence(timeout: 20))
+        requireOwned(); tracks.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10)); app.buttons["Cancel"].tap()
+        expectation(for: NSPredicate { _, _ in !app.buttons["overlay.apply"].exists }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        let selectedMarker = app.staticTexts["timeline.test.selectedOverlay"]
+        XCTAssertTrue(selectedMarker.waitForExistence(timeout: 10))
+        print("VIZ60_SELECTED_OVERLAY expected=\(id) actual=\(selectedMarker.label)")
+        XCTAssertEqual(selectedMarker.label.uppercased(), id.uppercased(), "The tapped timeline row must select its own layer")
+        let upperID = String(order[1].dropFirst("timeline.overlay.".count))
+        let upper = app.descendants(matching: .any)["overlay.canvas.\(upperID)"]
+        print("VIZ60_COVERED_DIAGNOSTIC lower=\(layer.frame) lowerHit=\(layer.isHittable) upper=\(upper.exists ? upper.frame : .zero) upperHit=\(upper.exists && upper.isHittable) deselect=\(app.buttons["overlay.canvas.deselect"].exists) hierarchy=\(app.debugDescription)")
+        let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); capture.name = "covered-overlay-selection"; capture.lifetime = .keepAlways; add(capture)
+        let moveSurface = app.descendants(matching: .any)["overlay.canvas.move.\(id)"]
+        XCTAssertTrue(moveSurface.waitForExistence(timeout: 10))
+        print("VIZ60_COVERED_MOVE_SURFACE hittable=\(moveSurface.isHittable) frame=\(moveSurface.frame)")
+        let before = layer.value as? String ?? ""; XCTAssertFalse(before.isEmpty)
+        let point = moveSurface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        requireOwned(); point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: 30, dy: 15)))
+        expectation(for: NSPredicate { _, _ in (layer.value as? String ?? "") != before }, evaluatedWith: nil); waitForExpectations(timeout: 40)
+        let after = layer.value as? String
+        XCTAssertEqual(tracks.allElementsBoundByIndex.map(\.identifier), order, "Interaction must not reorder rendered layers")
+        requireOwned(); tracks.element(boundBy: 1).tap()
+        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10)); app.buttons["Cancel"].tap()
+        expectation(for: NSPredicate { _, _ in !app.buttons["overlay.apply"].exists }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        let otherMove = app.descendants(matching: .any)["overlay.canvas.move.\(upperID)"]
+        XCTAssertTrue(otherMove.waitForExistence(timeout: 10))
+        XCTAssertEqual(selectedMarker.label.uppercased(), upperID.uppercased(), "Choosing another timeline row must switch the active layer")
+        let deselect = app.buttons["overlay.canvas.deselect"]
+        XCTAssertTrue(deselect.waitForExistence(timeout: 10)); requireOwned(); deselect.tap()
+        expectation(for: NSPredicate { _, _ in !deselect.exists }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap(); requireOwned()
+        XCTAssertTrue(layer.waitForExistence(timeout: 40)); XCTAssertEqual(layer.value as? String, after)
+        XCTAssertEqual(tracks.allElementsBoundByIndex.map(\.identifier), order)
     }
 }

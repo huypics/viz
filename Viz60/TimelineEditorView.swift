@@ -21,8 +21,10 @@ struct TimelineEditorView: View {
         VStack(spacing: 12) {
             if !model.project.clips.isEmpty {
                 VideoPlayer(player: model.player).frame(maxHeight: 280).clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay { TimelineOverlayCanvas(model: model, selected: $selectedOverlay) }
                     .overlay { TimelineStillPreviewOverlay(preview: model.stillPreview, player: model.player, isPlaying: model.isPlaying) }
+                    // Interaction outlines and handles must remain visible above
+                    // the paused image; content itself is composited only once.
+                    .overlay { TimelineOverlayCanvas(model: model, selected: $selectedOverlay) }
                     .overlay(alignment: .bottom) {
                         if model.isPlaying {
                             Button { model.player.pause() } label: {
@@ -173,9 +175,10 @@ struct TimelineEditorView: View {
 #if DEBUG
         .overlay(alignment: .topLeading) {
             if ProcessInfo.processInfo.environment[Viz60Storage.testKey] != nil {
-                Text(model.project.id.uuidString).font(.system(size: 1)).opacity(0.01)
-                    .accessibilityIdentifier("timeline.test.projectID")
-                    .allowsHitTesting(false)
+                VStack {
+                    Text(model.project.id.uuidString).accessibilityIdentifier("timeline.test.projectID")
+                    Text(selectedOverlay?.uuidString ?? "none").accessibilityIdentifier("timeline.test.selectedOverlay")
+                }.font(.system(size: 1)).opacity(0.01).allowsHitTesting(false)
             }
         }
 #endif
@@ -328,6 +331,7 @@ private struct VisualOverlaySheet: View {
                     Button("Move forward") { reorder(1); dismiss() }.disabled(!canMoveForward)
                     Button("Move backward") { reorder(-1); dismiss() }.disabled(!canMoveBackward)
                     Button("Delete", role: .destructive) { delete(); dismiss() }
+                        .accessibilityIdentifier("overlay.delete")
                 }
             }
             .scrollDismissesKeyboard(.immediately)
