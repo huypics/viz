@@ -17,13 +17,17 @@ final class Viz60UITests: XCTestCase {
     /// into the collection viewport before returning it; callers still assert
     /// both the target and the resulting import.
     private func pickerCell(_ app: XCUIApplication, named name: String) -> XCUIElement {
-        let cell = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", name)).firstMatch
+        // Files appends the media kind after a comma. Include that delimiter:
+        // a prefix match on the name alone could select a different fixture.
+        let matches = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", name + ","))
+        let cell = matches.firstMatch
         let grid = app.collectionViews["File View"]
         guard grid.waitForExistence(timeout: 10) else {
             XCTFail("The Files collection is unavailable; refusing to select a fixture")
             return cell
         }
         for _ in 0..<12 {
+            guard matches.count <= 1 else { XCTFail("Ambiguous Files fixture name: \(name)"); return cell }
             if cell.exists {
                 let viewport = grid.frame.intersection(app.windows.firstMatch.frame)
                 let bounds = cell.frame
@@ -35,6 +39,7 @@ final class Viz60UITests: XCTestCase {
             }
         }
         for _ in 0..<6 {
+            guard matches.count <= 1 else { XCTFail("Ambiguous Files fixture name: \(name)"); return cell }
             if cell.exists, grid.frame.intersection(app.windows.firstMatch.frame).contains(cell.frame), cell.isHittable { return cell }
             grid.swipeDown()
         }
@@ -262,6 +267,62 @@ final class Viz60UITests: XCTestCase {
 }
 
 extension Viz60UITests {
+    func testFilesPickerSimilarNameSelectsExactFixture() throws {
+        let app = makeApp(); app.launch()
+        let button = app.buttons["import"]
+        XCTAssertTrue(button.waitForExistence(timeout: 20)); button.tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 5) { phone.tap() }
+        let neighbor = pickerCell(app, named: "viz60-picker-fixture-neighbor")
+        XCTAssertTrue(neighbor.waitForExistence(timeout: 20))
+        XCTAssertEqual(neighbor.identifier, "viz60-picker-fixture-neighbor, mp4")
+        let target = pickerCell(app, named: "viz60-picker-fixture")
+        XCTAssertEqual(target.identifier, "viz60-picker-fixture, mp4")
+        tapPickerThumbnail(target)
+        expectation(for: NSPredicate(format: "value CONTAINS %@", "|completed"), evaluatedWith: button)
+        waitForExpectations(timeout: 20)
+        XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
+        print("VIZ60_SIMILAR_NAME_NAMESPACE \(testNamespace)")
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
+    }
+    // Exercise the system picker's supported List-view filename path, including
+    // restoration. The Icons-view filename diagnostics remain separate.
+    func testFilesPickerListFilenameReopens() throws {
+        let app = makeApp(); app.launch()
+        let button = app.buttons["import"]
+        XCTAssertTrue(button.waitForExistence(timeout: 20)); button.tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 5) { phone.tap() }
+        let initial = pickerCell(app, named: "viz60-picker-fixture")
+        XCTAssertTrue(initial.waitForExistence(timeout: 20))
+        let more = app.buttons["TopOverflowBarButtonItem"]
+        XCTAssertTrue(more.waitForExistence(timeout: 10)); more.tap()
+        let list = app.buttons["List"]; XCTAssertTrue(list.waitForExistence(timeout: 10)); list.tap()
+        let cell = pickerCell(app, named: "viz60-picker-fixture")
+        XCTAssertTrue(cell.waitForExistence(timeout: 20)); XCTAssertTrue(cell.isHittable)
+        XCTAssertEqual(cell.identifier, "viz60-picker-fixture, mp4")
+        let filename = app.staticTexts["viz60-picker-fixture"]
+        XCTAssertTrue(filename.waitForExistence(timeout: 10)); XCTAssertTrue(cell.frame.contains(filename.frame))
+        filename.tap()
+        expectation(for: NSPredicate(format: "value CONTAINS %@", "|completed"), evaluatedWith: button)
+        waitForExpectations(timeout: 20)
+        XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
+        print("VIZ60_LIST_NAMESPACE \(testNamespace)")
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
+        // Restore the disposable picker's original Icons presentation so
+        // subsequent diagnostics exercise their intended picker state.
+        XCTAssertTrue(button.waitForExistence(timeout: 20)); button.tap()
+        let restoredBrowse = app.buttons["Browse"]; if restoredBrowse.waitForExistence(timeout: 3) { restoredBrowse.tap() }
+        let restoredPhone = app.staticTexts["On My iPhone"]; if restoredPhone.waitForExistence(timeout: 5) { restoredPhone.tap() }
+        let restoredCell = pickerCell(app, named: "viz60-picker-fixture")
+        XCTAssertTrue(restoredCell.waitForExistence(timeout: 20))
+        let restoredMore = app.buttons["TopOverflowBarButtonItem"]
+        XCTAssertTrue(restoredMore.waitForExistence(timeout: 10)); restoredMore.tap()
+        let icons = app.buttons["Icons"]; XCTAssertTrue(icons.waitForExistence(timeout: 10)); icons.tap()
+        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10)); app.buttons["Cancel"].tap()
+    }
     // Diagnostic: activate the system-owned file cell, not its static-text
     // child. Keep the filename-target tests separately so their evidence stays visible.
     func testFilesPickerNamedCellActivation() throws {

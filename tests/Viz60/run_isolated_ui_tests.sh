@@ -27,6 +27,18 @@ mkdir -p "$test_data/Documents"
 for name in fixture.mp4 timeline-a.mp4 timeline-b.mp4 timeline-audio.wav timeline-stress.mp4 timeline-portrait.mp4 hlg-fixture.mp4 rotated-mirror-fixture.mp4; do
     if [[ -f "$source_data/Documents/$name" ]]; then cp "$source_data/Documents/$name" "$test_data/Documents/$name"; fi
 done
+# A distinct synthetic video with a confusable name exercises exact picker
+# identity. Never replace an existing provider file with different bytes.
+if [[ $# -eq 0 || "$*" == *testFilesPickerSimilarNameSelectsExactFixture* ]]; then
+    marker="$(find "$HOME/Library/Developer/CoreSimulator/Devices/$simulator/data/Containers/Shared/AppGroup" -name viz60-r3-marker-source.mp4 -print -quit)"
+    [[ -n "$marker" ]] || { echo 'Seeded synthetic Files provider marker is missing' >&2; exit 1; }
+    provider="$(dirname "$marker")"
+    source="$provider/viz60-import-C.mp4"
+    neighbor="$provider/viz60-picker-fixture-neighbor.mp4"
+    [[ -f "$source" ]] || { echo 'Synthetic neighbor source is missing' >&2; exit 1; }
+    if [[ -e "$neighbor" ]]; then cmp -s "$source" "$neighbor" || { echo 'Neighbor fixture name collision' >&2; exit 1; }
+    else cp "$source" "$neighbor"; fi
+fi
 # This fixture is copied only from the named synthetic provider asset into
 # the dedicated test app, and cannot overwrite different existing content.
 if [[ $# -eq 0 || "$*" == *testSourceAudioFixtureControls* || "$*" == *testSplitPreservesSourceAudioGain* || "$*" == *testSplitPreservesSourceFadeBoundaries* || "$*" == *testSplitRejectsUnrepresentableSourceFade* ]]; then
