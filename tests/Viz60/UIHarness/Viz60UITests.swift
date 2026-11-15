@@ -267,6 +267,47 @@ final class Viz60UITests: XCTestCase {
 }
 
 extension Viz60UITests {
+    func testPrecisionTrimShortClipUndoAndReopen() throws {
+        let app = makeApp(); app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60TimelineTestID", testNamespace]; app.launch()
+        let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let owner = app.staticTexts["timeline.test.projectID"]
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        let addVideo = app.buttons["Add video"]; XCTAssertTrue(addVideo.waitForExistence(timeout: 20)); addVideo.tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+        let file = pickerCell(app, named: "viz60-import-A"); XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let clip = clips.element(boundBy: 0); clip.tap()
+        let speed = app.buttons["timeline.speed"]; XCTAssertTrue(speed.waitForExistence(timeout: 10)); speed.tap()
+        let slider = app.sliders["clip.speed.value"]; XCTAssertTrue(slider.waitForExistence(timeout: 10)); slider.adjust(toNormalizedSliderPosition: 1)
+        app.buttons["clip.speed.apply"].tap()
+        let precision = app.buttons["timeline.precisionTrim"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: precision); waitForExpectations(timeout: 30)
+        let original = clip.label
+        XCTAssertTrue(original.contains("0,3") || original.contains("0.3"), "Expected a clip shorter than half a second: \(original)")
+        precision.tap()
+        let start = app.steppers["clip.precision.start"], end = app.steppers["clip.precision.end"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10)); XCTAssertTrue(end.exists)
+        let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        capture.name = "precision-trim-short-clip"; capture.lifetime = .keepAlways; add(capture)
+        XCTAssertTrue(start.buttons["clip.precision.start-Increment"].isHittable)
+        XCTAssertTrue(end.buttons["clip.precision.end-Increment"].isHittable)
+        start.buttons["clip.precision.start-Increment"].tap(); end.buttons["clip.precision.end-Increment"].tap()
+        let apply = app.buttons["clip.precision.apply"]; XCTAssertTrue(apply.isEnabled); apply.tap()
+        expectation(for: NSPredicate { _, _ in clip.label != original }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let trimmed = clip.label
+        let undo = app.buttons["Undo"], redo = app.buttons["Redo"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: undo); waitForExpectations(timeout: 30); undo.tap()
+        expectation(for: NSPredicate { _, _ in clip.label == original }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: redo); waitForExpectations(timeout: 30); redo.tap()
+        expectation(for: NSPredicate { _, _ in clip.label == trimmed }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        print("VIZ60_PRECISION_NAMESPACE \(testNamespace)")
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        XCTAssertEqual(clips.element(boundBy: 0).label, trimmed)
+    }
     func testClipSpeedTrimPersistsRange() throws {
         let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture"]; app.launch()
         let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()

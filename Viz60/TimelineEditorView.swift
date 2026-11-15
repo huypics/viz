@@ -3,6 +3,15 @@ import AVKit
 import UniformTypeIdentifiers
 import PhotosUI
 
+/// Shared tokens for the editing workspace; media pixels are never tinted.
+enum VizWorkspaceStyle {
+    static let background = Color(red: 0.035, green: 0.043, blue: 0.055)
+    static let surface = Color(red: 0.10, green: 0.12, blue: 0.14)
+    static let accent = Color.mint
+    static let corner: CGFloat = 12
+    static let spacing: CGFloat = 12
+}
+
 struct TimelineEditorView: View {
     @StateObject private var model = TimelineEditorModel()
     @State private var pickingVideo = false
@@ -14,15 +23,16 @@ struct TimelineEditorView: View {
     @State private var adjusting = false
     @State private var framingClip: ProjectClip?
     @State private var speedClip: ProjectClip?
+    @State private var precisionTrimClip: ProjectClip?
     @State private var editingAudio: ProjectAudio?
     @State private var editingSourceAudio: ProjectClip?
     @State private var editingOverlay: ProjectOverlay?
     @State private var selectedOverlay: UUID?
     @State private var pickingOverlay = false
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: VizWorkspaceStyle.spacing) {
             if !model.project.clips.isEmpty {
-                VideoPlayer(player: model.player).frame(maxHeight: 280).clipShape(RoundedRectangle(cornerRadius: 12))
+                VideoPlayer(player: model.player).frame(maxHeight: 280).clipShape(RoundedRectangle(cornerRadius: VizWorkspaceStyle.corner))
                     .overlay { TimelineStillPreviewOverlay(preview: model.stillPreview, player: model.player, isPlaying: model.isPlaying) }
                     // Interaction outlines and handles must remain visible above
                     // the paused image; content itself is composited only once.
@@ -50,7 +60,16 @@ struct TimelineEditorView: View {
                                            onSeek: model.seek, onTrackingChanged: model.setScrubbing)
                         .frame(height: 44)
                 }
-                Text("Video clips").frame(maxWidth: .infinity, alignment: .leading).font(.headline)
+                HStack {
+                    Text("Timeline").font(.headline)
+                    Spacer()
+                    Button("Precision trim") {
+                        precisionTrimClip = model.project.clips.first(where: { $0.id == model.selected })
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .disabled(model.selected == nil || model.busy)
+                    .accessibilityIdentifier("timeline.precisionTrim")
+                }
                 HStack {
                     Text("Zoom").font(.caption)
                     Slider(value: $pointsPerSecond, in: 25...100).accessibilityIdentifier("timeline.zoom")
@@ -178,7 +197,8 @@ struct TimelineEditorView: View {
             }
 #endif
         }
-        .padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
+        .padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(VizWorkspaceStyle.background).tint(VizWorkspaceStyle.accent)
         .navigationTitle("Timeline")
 #if DEBUG
         .overlay(alignment: .topLeading) {
@@ -250,6 +270,11 @@ struct TimelineEditorView: View {
         }
         .sheet(item: $framingClip) { clip in
             ClipFramingSheet(clip: clip) { framing in Task { await model.setFraming(clip.id, framing) } }
+        }
+        .sheet(item: $precisionTrimClip) { clip in
+            PrecisionTrimSheet(clip: clip) { leading, trailing in
+                Task { await model.trimPrecisely(clip.id, leading: leading, trailing: trailing) }
+            }
         }
         .sheet(item: $speedClip) { clip in
             ClipSpeedSheet(clip: clip) { speed in Task { await model.setSpeed(clip.id, speed) } }
@@ -455,17 +480,65 @@ private struct TimelineStillPreviewOverlay: View {
 }
 
 
+/// Separate 44-point controls remain usable when a clip is narrower than two handles.
+private struct PrecisionTrimSheet: View {
+    let clip: ProjectClip
+    let apply: (Double, Double) -> Void
+    @State private var leading = 0.0
+    @State private var trailing = 0.0
+    @Environment(\.dismiss) private var dismiss
+    private var available: Double { max(0, clip.timelineDuration.seconds - 0.1) }
+    private var remaining: Double { max(0.1, clip.timelineDuration.seconds - leading - trailing) }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("Duration \(remaining, specifier: "%.2f") s")
+                        .font(.title3.monospacedDigit().weight(.semibold))
+                        .accessibilityIdentifier("clip.precision.duration")
+                    Text("Remove time from either edge. Changes are applied together.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section("Trim edges") {
+                    Stepper(value: $leading, in: 0...max(0, available - trailing), step: 0.05) {
+                        Text("Start: \(leading, specifier: "%.2f") s")
+                    }.accessibilityIdentifier("clip.precision.start")
+                    Stepper(value: $trailing, in: 0...max(0, available - leading), step: 0.05) {
+                        Text("End: \(trailing, specifier: "%.2f") s")
+                    }.accessibilityIdentifier("clip.precision.end")
+                }
+            }
+            .navigationTitle("Precision trim")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Apply") { apply(leading, trailing); dismiss() }
+                        .disabled(leading + trailing < 0.000001)
+                        .accessibilityIdentifier("clip.precision.apply")
+                }
+            }
+        }
+    }
+}
+
 private struct ClipSpeedSheet: View {
+    let sourceDuration: Double
     let apply: (Double) -> Void
     @State private var logarithm: Double
     @Environment(\.dismiss) private var dismiss
     init(clip: ProjectClip, apply: @escaping (Double) -> Void) {
-        self.apply = apply; _logarithm = State(initialValue: log10(clip.playbackRate))
+        self.apply = apply; self.sourceDuration = clip.duration.time.seconds
+        _logarithm = State(initialValue: log10(clip.playbackRate))
     }
     var body: some View {
         NavigationStack {
             Form {
                 Text("\(pow(10, logarithm), specifier: "%.2f")×")
+                    .font(.title2.monospacedDigit().weight(.semibold))
+                Text("Resulting duration: \(sourceDuration / pow(10, logarithm), specifier: "%.2f") s")
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("clip.speed.duration")
                 Slider(value: $logarithm, in: -1...1)
                     .accessibilityValue(String(format: "%.2f×", pow(10, logarithm)))
                     .accessibilityIdentifier("clip.speed.value")

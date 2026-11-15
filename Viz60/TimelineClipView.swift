@@ -17,7 +17,7 @@ struct TimelineClipView: View {
     private var secondsPerPoint: Double { clip.timelineDuration.seconds / max(width, 1) }
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 8).fill(selected ? Color.mint.opacity(0.35) : Color.gray.opacity(0.25))
+            RoundedRectangle(cornerRadius: 8).fill(selected ? VizWorkspaceStyle.accent.opacity(0.30) : VizWorkspaceStyle.surface)
             TimelineThumbnailStrip(url: sourceURL,
                                    start: clip.originalImage == nil ? clip.start.time : .zero,
                                    duration: clip.originalImage == nil ? clip.duration.time : CMTime(seconds: 3, preferredTimescale: 600))
@@ -26,7 +26,7 @@ struct TimelineClipView: View {
                 Text("Clip \(index + 1)")
                 Text("\(max(0.1, clip.timelineDuration.seconds + Double(rightDelta - leftDelta) * secondsPerPoint), specifier: "%.1f") s").font(.caption)
             }.padding(3).background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 5)).allowsHitTesting(false)
-            if selected { RoundedRectangle(cornerRadius: 8).stroke(Color.mint, lineWidth: 2).allowsHitTesting(false) }
+            if selected { RoundedRectangle(cornerRadius: 8).stroke(VizWorkspaceStyle.accent, lineWidth: 2).allowsHitTesting(false) }
             if targeted { Rectangle().fill(Color.mint).frame(width: 3).frame(maxWidth: .infinity, alignment: .leading).allowsHitTesting(false) }
             if selected {
                 HStack(spacing: 0) {

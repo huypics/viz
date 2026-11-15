@@ -525,6 +525,22 @@ import CoreMedia
         } else { next.clips[index].duration = ProjectTime(CMTimeAdd(original.duration.time, shift)) }
         do { try await install(next) } catch { self.error = error.localizedDescription }
     }
+    /// Commits both trim edges together as one undoable project edit.
+    /// Offsets are timeline seconds removed from the current clip, not source seconds.
+    func trimPrecisely(_ id: UUID, leading: Double, trailing: Double) async {
+        guard !busy, leading.isFinite, trailing.isFinite, leading >= 0, trailing >= 0,
+              let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
+        let clip = project.clips[index]
+        guard leading + trailing <= clip.timelineDuration.seconds - 0.1 + 0.000001,
+              leading + trailing > 0.000001 else { return }
+        let startShift = CMTime(seconds: leading * clip.playbackRate, preferredTimescale: 60000)
+        let endShift = CMTime(seconds: trailing * clip.playbackRate, preferredTimescale: 60000)
+        var next = project
+        next.clips[index].start = ProjectTime(CMTimeAdd(clip.start.time, startShift))
+        next.clips[index].duration = ProjectTime(CMTimeSubtract(clip.duration.time, CMTimeAdd(startShift, endShift)))
+        busy = true; defer { busy = false }
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
     func setAudioMix(_ id: UUID, mix: AudioClipMix) async {
         guard !busy, mix.volume.isFinite, (0...1).contains(mix.volume), mix.fadeIn.isFinite, mix.fadeOut.isFinite,
               mix.fadeIn >= 0, mix.fadeOut >= 0, let index = project.audio.firstIndex(where: { $0.id == id }) else { return }
