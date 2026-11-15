@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import UIKit
 
 /// Interactive controls use the same canvas coordinates as the compositor.
 /// The actual content remains rendered by the shared video composition.
@@ -59,16 +60,8 @@ private struct TimelineOverlayCanvasItem: View {
 
     var body: some View {
         ZStack {
-            Rectangle().fill(.clear).contentShape(Rectangle())
+            OverlayMoveControl(id: layer.id, select: { selected = layer.id }, move: move, end: finish, cancel: cancel)
                 .frame(width: max(44, width), height: max(44, height))
-                .gesture(moveGesture)
-                .onTapGesture { selected = layer.id }
-                .accessibilityLabel("Select and move overlay")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityRespondsToUserInteraction(true)
-                .accessibilityActivationPoint(.center)
-                .accessibilityAction { selected = layer.id }
-                .accessibilityIdentifier("overlay.canvas.move.\(layer.id.uuidString)")
             if isSelected {
                 Rectangle().stroke(.white, lineWidth: 1).frame(width: width, height: height).allowsHitTesting(false)
                 handle("Resize overlay", identifier: "overlay.canvas.resize.\(layer.id.uuidString)", gesture: resizeGesture)
@@ -117,15 +110,17 @@ private struct TimelineOverlayCanvasItem: View {
         }
     }
 
-    private var moveGesture: some Gesture {
-        DragGesture(minimumDistance: 3, coordinateSpace: .named("timeline.overlay.canvas"))
-            .onChanged { value in
-                var next = begin()
-                next.x = min(1, max(0, next.x + value.translation.width / canvas.width))
-                next.y = min(1, max(0, next.y + value.translation.height / canvas.height))
-                update(next)
-            }
-            .onEnded { _ in finish() }
+    private func cancel() {
+        if let original = base { model.previewOverlayDraft(original) }
+        base = nil
+        draft = nil
+    }
+
+    private func move(_ translation: CGSize) {
+        var next = begin()
+        next.x = min(1, max(0, next.x + translation.width / canvas.width))
+        next.y = min(1, max(0, next.y + translation.height / canvas.height))
+        update(next)
     }
     private var resizeGesture: some Gesture {
         DragGesture(minimumDistance: 1, coordinateSpace: .named("timeline.overlay.canvas"))
@@ -149,5 +144,43 @@ private struct TimelineOverlayCanvasItem: View {
                 update(next)
             }
             .onEnded { _ in finish() }
+    }
+}
+
+/// The canvas move surface is a real accessible control; the video content is
+/// still rendered only by the shared compositor.
+private struct OverlayMoveControl: UIViewRepresentable {
+    let id: UUID
+    let select: () -> Void
+    let move: (CGSize) -> Void
+    let end: () -> Void
+    let cancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.backgroundColor = .clear
+        button.accessibilityLabel = "Select and move overlay"
+        button.accessibilityIdentifier = "overlay.canvas.move.\(id.uuidString)"
+        button.addTarget(context.coordinator, action: #selector(Coordinator.tap), for: .touchUpInside)
+        button.addGestureRecognizer(UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pan(_:))))
+        return button
+    }
+    func updateUIView(_ uiView: UIButton, context: Context) { context.coordinator.parent = self }
+
+    final class Coordinator: NSObject {
+        var parent: OverlayMoveControl
+        init(_ parent: OverlayMoveControl) { self.parent = parent }
+        @objc func tap() { parent.select() }
+        @objc func pan(_ gesture: UIPanGestureRecognizer) {
+            switch gesture.state {
+            case .began, .changed:
+                let value = gesture.translation(in: gesture.view?.window)
+                parent.move(CGSize(width: value.x, height: value.y))
+            case .ended: parent.end()
+            case .cancelled, .failed: parent.cancel()
+            default: break
+            }
+        }
     }
 }
