@@ -578,6 +578,15 @@ import CoreMedia
         busy = true; defer { busy = false }
         do { try await install(next) } catch { self.error = error.localizedDescription }
     }
+    func deleteAudio(_ id: UUID) async {
+        guard !busy, let index = project.audio.firstIndex(where: { $0.id == id }) else { return }
+        var next = project
+        next.audio.remove(at: index)
+        busy = true; defer { busy = false }
+        // Keep imported media on disk: undo or an existing saved revision can
+        // still reference it after this edit.
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
     func sourceHasAudio(_ id: UUID) async -> Bool {
         guard let clip = project.clips.first(where: { $0.id == id }), clip.originalImage == nil else { return false }
         do {

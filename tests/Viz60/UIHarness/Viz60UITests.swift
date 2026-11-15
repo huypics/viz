@@ -752,6 +752,40 @@ extension Viz60UITests {
 }
 
 extension Viz60UITests {
+    func testSelectedAudioControlsUndoAndReopen() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testNamespace]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let identity = app.staticTexts["timeline.test.projectID"]
+        func requireOwned() {
+            XCTAssertTrue(identity.waitForExistence(timeout: 20))
+            XCTAssertEqual(identity.label.uppercased(), testNamespace.uppercased())
+        }
+        let tracks = app.descendants(matching: .any).matching(NSPredicate(format: "identifier MATCHES %@", "timeline\\.audio\\.[0-9A-Fa-f-]{36}"))
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: tracks); waitForExpectations(timeout: 30)
+        let originalID = tracks.firstMatch.identifier
+        requireOwned(); tracks.firstMatch.tap()
+        XCTAssertTrue(app.buttons["timeline.audio.edit"].waitForExistence(timeout: 10))
+        let mute = app.buttons["timeline.audio.mute"]
+        XCTAssertTrue(mute.waitForExistence(timeout: 10)); requireOwned(); mute.tap()
+        expectation(for: NSPredicate(format: "label CONTAINS[c] %@", "Unmute"), evaluatedWith: mute); waitForExpectations(timeout: 20)
+        requireOwned(); app.buttons["Undo"].tap()
+        expectation(for: NSPredicate(format: "label CONTAINS[c] %@", "Mute"), evaluatedWith: mute); waitForExpectations(timeout: 20)
+        let delete = app.buttons["timeline.audio.delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 10)); requireOwned(); delete.tap()
+        let confirm = app.buttons["Delete audio"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10)); requireOwned(); confirm.tap()
+        expectation(for: NSPredicate(format: "count == 0"), evaluatedWith: tracks); waitForExpectations(timeout: 20)
+        requireOwned(); app.buttons["Undo"].tap()
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: tracks); waitForExpectations(timeout: 20)
+        XCTAssertEqual(tracks.firstMatch.identifier, originalID)
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap(); requireOwned()
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: tracks); waitForExpectations(timeout: 30)
+        XCTAssertEqual(tracks.firstMatch.identifier, originalID)
+    }
+
     func testTimelineReorderUndoReopenAndExport() throws {
         let app = makeApp()
         let testID = UUID().uuidString

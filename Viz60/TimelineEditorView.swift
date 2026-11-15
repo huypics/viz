@@ -66,6 +66,8 @@ struct TimelineEditorView: View {
     @State private var precisionTrimClip: ProjectClip?
     @State private var editingAudio: ProjectAudio?
     @State private var editingSourceAudio: ProjectClip?
+    @State private var selectedAudio: UUID?
+    @State private var audioToDelete: ProjectAudio?
     @State private var editingOverlay: ProjectOverlay?
     @State private var overlayToDelete: ProjectOverlay?
     @State private var selectedOverlay: UUID?
@@ -146,7 +148,7 @@ struct TimelineEditorView: View {
                                 TimelineClipView(clip: clip, sourceURL: model.mediaURL(for: clip), index: index,
                                     width: max(1, clip.timelineDuration.seconds * pointsPerSecond),
                                     selected: model.selected == clip.id,
-                                    select: { selectedOverlay = nil; model.selected = clip.id; model.focusSelectedClip() },
+                                    select: { selectedOverlay = nil; selectedAudio = nil; model.selected = clip.id; model.focusSelectedClip() },
                                     reorder: { id in Task { await model.reorder(id, before: clip.id) } },
                                     trim: { start, delta in await model.trim(clip.id, startEdge: start, delta: delta) })
                             }
@@ -154,7 +156,9 @@ struct TimelineEditorView: View {
                         ForEach(model.project.audio) { audio in
                             HStack(spacing: 0) {
                                 Color.clear.frame(width: max(0, audio.timelineStart.time.seconds * pointsPerSecond))
-                                TimelineAudioView(audio: audio, pointsPerSecond: pointsPerSecond, move: { delta in
+                                TimelineAudioView(audio: audio, pointsPerSecond: pointsPerSecond,
+                                                  selected: selectedAudio == audio.id,
+                                                  select: { selectedOverlay = nil; model.selected = nil; selectedAudio = audio.id }, move: { delta in
                                     await model.moveAudio(audio.id, delta: delta)
                                     revealAudioEndIfNeeded(audio.id)
                                 }, trim: { start, delta in await model.trimAudio(audio.id, startEdge: start, delta: delta) })
@@ -164,7 +168,7 @@ struct TimelineEditorView: View {
                             HStack(spacing: 0) {
                                 Color.clear.frame(width: max(0, overlay.start.time.seconds * pointsPerSecond))
                                 TimelineOverlayTrack(overlay: overlay, pointsPerSecond: pointsPerSecond,
-                                    select: { selectedOverlay = overlay.id; editingOverlay = overlay },
+                                    select: { selectedAudio = nil; selectedOverlay = overlay.id; editingOverlay = overlay },
                                     move: { delta in await model.shiftOverlayTime(overlay.id, delta: delta) },
                                     trim: { start, delta in await model.trimOverlayTime(overlay.id, startEdge: start, delta: delta) })
                             }
@@ -214,6 +218,20 @@ struct TimelineEditorView: View {
                         Button { editingOverlay = layer } label: { Label("Edit", systemImage: "slider.horizontal.3") }.accessibilityLabel("Edit overlay")
                         Button { Task { await model.duplicateOverlay(id) } } label: { Label("Duplicate", systemImage: "plus.square.on.square") }.disabled(model.busy).accessibilityLabel("Duplicate overlay")
                         Button(role: .destructive) { overlayToDelete = layer } label: { Label("Delete", systemImage: "trash") }.disabled(model.busy).accessibilityLabel("Delete overlay")
+                    }
+                    if let id = selectedAudio, let audio = model.project.audio.first(where: { $0.id == id }) {
+                        Button { editingAudio = audio } label: { Label("Mix", systemImage: "slider.horizontal.3") }
+                            .disabled(model.busy).accessibilityLabel("Edit selected audio")
+                            .accessibilityIdentifier("timeline.audio.edit")
+                        Button {
+                            var mix = audio.mix ?? AudioClipMix()
+                            mix.muted.toggle()
+                            Task { await model.setAudioMix(id, mix: mix) }
+                        } label: { Label((audio.mix?.muted ?? false) ? "Unmute" : "Mute", systemImage: (audio.mix?.muted ?? false) ? "speaker.wave.2" : "speaker.slash") }
+                            .disabled(model.busy).accessibilityIdentifier("timeline.audio.mute")
+                        Button(role: .destructive) { audioToDelete = audio } label: { Label("Delete", systemImage: "trash") }
+                            .disabled(model.busy).accessibilityLabel("Delete selected audio")
+                            .accessibilityIdentifier("timeline.audio.delete")
                     }
                     if !model.project.audio.isEmpty || model.selected != nil {
                         Menu {
@@ -315,7 +333,10 @@ struct TimelineEditorView: View {
         }
 #endif
         .onChange(of: selectedOverlay) { _, selection in
-            if selection != nil { model.selected = nil }
+            if selection != nil { selectedAudio = nil; model.selected = nil }
+        }
+        .onChange(of: model.project.audio) { _, clips in
+            if let selectedAudio, !clips.contains(where: { $0.id == selectedAudio }) { self.selectedAudio = nil }
         }
         .onChange(of: model.project.overlays ?? []) { _, layers in
             if let selectedOverlay, !layers.contains(where: { $0.id == selectedOverlay }) { self.selectedOverlay = nil }
@@ -377,6 +398,12 @@ struct TimelineEditorView: View {
             titleVisibility: .visible, presenting: overlayToDelete) { layer in
                 Button("Delete overlay", role: .destructive) { Task { await model.removeOverlay(layer.id) } }
                 Button("Cancel", role: .cancel) { overlayToDelete = nil }
+            } message: { _ in Text("This can be undone.") }
+        .confirmationDialog("Delete audio?", isPresented: Binding(
+            get: { audioToDelete != nil }, set: { if !$0 { audioToDelete = nil } }),
+            titleVisibility: .visible, presenting: audioToDelete) { audio in
+                Button("Delete audio", role: .destructive) { Task { await model.deleteAudio(audio.id) } }
+                Button("Cancel", role: .cancel) { audioToDelete = nil }
             } message: { _ in Text("This can be undone.") }
         .sheet(item: $editingAudio) { audio in
             AudioMixSheet(duration: audio.duration.time.seconds, mix: audio.mix) { mix in Task { await model.setAudioMix(audio.id, mix: mix) } }
@@ -571,7 +598,9 @@ private struct TimelineStillPreviewOverlay: View {
             }
 #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-Viz60PreviewTrace") {
-                Text("\(preview.inFlightSupersessions)").font(.system(size: 1)).opacity(0.01)
+                // The test reads this machine-readable counter as an integer;
+                // localized Text interpolation can insert grouping separators.
+                Text(verbatim: String(preview.inFlightSupersessions)).font(.system(size: 1)).opacity(0.01)
                     .accessibilityIdentifier("timeline.preview.supersessions")
             }
 #endif
