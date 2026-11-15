@@ -308,6 +308,31 @@ extension Viz60UITests {
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 30)
         XCTAssertEqual(clips.element(boundBy: 0).label, trimmed)
     }
+    func testFramingGestureDraftCancel() throws {
+        let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testNamespace]; app.launch()
+        let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let owner = app.staticTexts["timeline.test.projectID"]
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        clips.element(boundBy: 0).tap()
+        let frame = app.buttons["timeline.frame"]; XCTAssertTrue(frame.waitForExistence(timeout: 10)); frame.tap()
+        let preview = app.descendants(matching: .any)["clip.frame.preview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 10)); XCTAssertTrue(preview.isHittable)
+        let zoom = app.sliders["clip.frame.zoom"], x = app.sliders["clip.frame.x"]
+        XCTAssertTrue(zoom.exists); XCTAssertTrue(x.exists)
+        let initialZoom = zoom.value as? String, initialX = x.value as? String
+        let before = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); before.name = "framing-gesture-before"; before.lifetime = .keepAlways; add(before)
+        let center = preview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.press(forDuration: 0.1, thenDragTo: center.withOffset(CGVector(dx: 35, dy: 0)))
+        expectation(for: NSPredicate { _, _ in (x.value as? String) != initialX }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        preview.pinch(withScale: 1.5, velocity: 1)
+        expectation(for: NSPredicate { _, _ in (zoom.value as? String) != initialZoom }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); capture.name = "framing-gesture-draft"; capture.lifetime = .keepAlways; add(capture)
+        app.buttons["Cancel"].tap(); XCTAssertTrue(frame.waitForExistence(timeout: 20)); frame.tap()
+        XCTAssertEqual(zoom.value as? String, initialZoom); XCTAssertEqual(x.value as? String, initialX)
+        app.buttons["Cancel"].tap()
+    }
     func testClipSpeedTrimPersistsRange() throws {
         let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture"]; app.launch()
         let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()

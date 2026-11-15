@@ -133,7 +133,7 @@ struct TimelineEditorView: View {
                         .disabled(model.selected == nil || model.busy)
                         .accessibilityIdentifier("timeline.adjust")
                     Button("Frame") {
-                        if let clip = model.project.clips.first(where: { $0.id == model.selected }) { framingClip = clip }
+                        if let clip = model.project.clips.first(where: { $0.id == model.selected }) { model.player.pause(); model.focusSelectedClip(); framingClip = clip }
                     }.disabled(model.selected == nil || model.busy).accessibilityIdentifier("timeline.frame")
                     Button("Speed") {
                         if let clip = model.project.clips.first(where: { $0.id == model.selected && $0.originalImage == nil }) { speedClip = clip }
@@ -269,7 +269,11 @@ struct TimelineEditorView: View {
             AudioMixSheet(duration: audio.duration.time.seconds, mix: audio.mix) { mix in Task { await model.setAudioMix(audio.id, mix: mix) } }
         }
         .sheet(item: $framingClip) { clip in
-            ClipFramingSheet(clip: clip) { framing in Task { await model.setFraming(clip.id, framing) } }
+            ClipFramingSheet(clip: clip, player: model.player, previewState: model.stillPreview,
+                             isPlaying: model.isPlaying, canvas: model.project.canvas?.size,
+                             preview: { model.previewFraming(clip.id, $0) },
+                             cancel: { model.discardFramingDraft(clip.id) },
+                             apply: { framing in Task { await model.setFraming(clip.id, framing) } })
         }
         .sheet(item: $precisionTrimClip) { clip in
             PrecisionTrimSheet(clip: clip) { leading, trailing in
@@ -443,6 +447,7 @@ private struct TimelineStillPreviewOverlay: View {
     @ObservedObject var preview: TimelineStillPreview
     let player: AVPlayer
     let isPlaying: Bool
+    var showsPlayControl = true
     var body: some View {
         ZStack(alignment: .top) {
             if !isPlaying, let image = preview.image {
@@ -469,7 +474,7 @@ private struct TimelineStillPreviewOverlay: View {
             }
         }.allowsHitTesting(false)
             .overlay(alignment: .bottom) {
-                if !isPlaying, preview.image != nil {
+                if showsPlayControl, !isPlaying, preview.image != nil {
                     Button { player.play() } label: { Image(systemName: "play.fill").padding(10).background(.black.opacity(0.75), in: Circle()) }
                         .disabled(preview.state == .pending)
                         .accessibilityLabel("Play")
@@ -556,16 +561,59 @@ private struct ClipSpeedSheet: View {
 
 private struct ClipFramingSheet: View {
     let clip: ProjectClip
+    let player: AVPlayer
+    @ObservedObject var previewState: TimelineStillPreview
+    let isPlaying: Bool
+    let canvas: CGSize?
+    let preview: (ClipFraming) -> Void
+    let cancel: () -> Void
     let apply: (ClipFraming) -> Void
     @State private var draft: ClipFraming
+    @State private var applied = false
+    @State private var dragOrigin: CGPoint?
+    @State private var zoomOrigin: Double?
     @Environment(\.dismiss) private var dismiss
-    init(clip: ProjectClip, apply: @escaping (ClipFraming) -> Void) {
-        self.clip = clip; self.apply = apply
+    init(clip: ProjectClip, player: AVPlayer, previewState: TimelineStillPreview, isPlaying: Bool,
+         canvas: CGSize?, preview: @escaping (ClipFraming) -> Void, cancel: @escaping () -> Void,
+         apply: @escaping (ClipFraming) -> Void) {
+        self.clip = clip; self.player = player; self.previewState = previewState; self.isPlaying = isPlaying
+        self.canvas = canvas; self.preview = preview; self.cancel = cancel; self.apply = apply
         _draft = State(initialValue: clip.framing ?? ClipFraming())
     }
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    GeometryReader { geometry in
+                        ZStack {
+                            Color.black
+                            VideoPlayer(player: player).allowsHitTesting(false)
+                            TimelineStillPreviewOverlay(preview: previewState, player: player, isPlaying: isPlaying, showsPlayControl: false)
+                                .allowsHitTesting(false)
+                            Rectangle().stroke(.white.opacity(0.35), lineWidth: 1).padding(1).allowsHitTesting(false)
+                        }
+                        .overlay {
+                            FramingGestureControl(
+                                pan: { translation in
+                                    if dragOrigin == nil { dragOrigin = CGPoint(x: draft.x, y: draft.y) }
+                                    guard let origin = dragOrigin, geometry.size.width > 0, geometry.size.height > 0 else { return }
+                                    draft.x = min(1, max(-1, origin.x + translation.width / geometry.size.width))
+                                    draft.y = min(1, max(-1, origin.y + translation.height / geometry.size.height))
+                                }, panEnd: { dragOrigin = nil }, panCancel: {
+                                    if let origin = dragOrigin { draft.x = origin.x; draft.y = origin.y }; dragOrigin = nil
+                                },
+                                pinch: { scale in
+                                    if zoomOrigin == nil { zoomOrigin = draft.zoom }
+                                    draft.zoom = min(3, max(1, (zoomOrigin ?? 1) * scale))
+                                }, pinchEnd: { zoomOrigin = nil }, pinchCancel: {
+                                    if let origin = zoomOrigin { draft.zoom = origin }; zoomOrigin = nil
+                                })
+                        }
+                    }
+                    .aspectRatio(canvas.map { $0.width / max(1, $0.height) } ?? 1, contentMode: .fit)
+                    .frame(maxHeight: 240)
+                    .listRowInsets(EdgeInsets())
+                }
                 Picker("Canvas fit", selection: $draft.fill) {
                     Text("Fit").tag(false); Text("Fill").tag(true)
                 }.pickerStyle(.segmented).accessibilityIdentifier("clip.frame.mode")
@@ -575,16 +623,67 @@ private struct ClipFramingSheet: View {
                 Button("Reset framing") { draft = ClipFraming() }.accessibilityIdentifier("clip.frame.reset")
             }
             .navigationTitle("Frame clip")
+            .navigationBarTitleDisplayMode(.inline)
+            .tint(VizWorkspaceStyle.accent)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Apply") { apply(draft); dismiss() }.accessibilityIdentifier("clip.frame.apply") }
+                ToolbarItem(placement: .confirmationAction) { Button("Apply") { applied = true; apply(draft); dismiss() }.accessibilityIdentifier("clip.frame.apply") }
             }
         }
+        .onChange(of: draft) { _, value in preview(value) }
+        .onDisappear { if !applied { cancel() } }
     }
     private func control(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, id: String) -> some View {
         VStack(alignment: .leading) {
             Text("\(title): \(value.wrappedValue, specifier: "%.2f")")
             Slider(value: value, in: range).accessibilityIdentifier(id)
+        }
+    }
+}
+
+/// The visible preview has a native hit target; sliders remain the accessible
+/// alternative for precise position and zoom adjustments.
+private struct FramingGestureControl: UIViewRepresentable {
+    let pan: (CGSize) -> Void
+    let panEnd: () -> Void
+    let panCancel: () -> Void
+    let pinch: (CGFloat) -> Void
+    let pinchEnd: () -> Void
+    let pinchCancel: () -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.backgroundColor = .clear
+        button.accessibilityLabel = "Framing preview. Drag to position or pinch to zoom."
+        button.accessibilityIdentifier = "clip.frame.preview"
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pan(_:)))
+        let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pinch(_:)))
+        pan.delegate = context.coordinator; pinch.delegate = context.coordinator
+        button.addGestureRecognizer(pan); button.addGestureRecognizer(pinch)
+        return button
+    }
+    func updateUIView(_ view: UIButton, context: Context) { context.coordinator.parent = self }
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: FramingGestureControl
+        init(_ parent: FramingGestureControl) { self.parent = parent }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+        @objc func pan(_ recognizer: UIPanGestureRecognizer) {
+            switch recognizer.state {
+            case .began, .changed:
+                let value = recognizer.translation(in: recognizer.view)
+                parent.pan(CGSize(width: value.x, height: value.y))
+            case .ended: parent.panEnd()
+            case .cancelled, .failed: parent.panCancel()
+            default: break
+            }
+        }
+        @objc func pinch(_ recognizer: UIPinchGestureRecognizer) {
+            switch recognizer.state {
+            case .began, .changed: parent.pinch(recognizer.scale)
+            case .ended: parent.pinchEnd()
+            case .cancelled, .failed: parent.pinchCancel()
+            default: break
+            }
         }
     }
 }

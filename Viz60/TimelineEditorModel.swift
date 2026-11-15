@@ -255,6 +255,30 @@ import CoreMedia
             }
         }
     }
+    /// Reuses the production composition for an uncommitted framing draft.
+    func previewFraming(_ id: UUID, _ framing: ClipFraming) {
+        guard !busy, framing.isValid, let index = project.clips.firstIndex(where: { $0.id == id }),
+              let built = builtTimeline, let item = player.currentItem else { return }
+        var snapshot = project
+        snapshot.clips[index].framing = framing
+        draftGeneration += 1
+        let generation = draftGeneration
+        draftTask?.cancel()
+        draftTask = Task {
+            do {
+                let composition = try await filteredComposition(for: snapshot, built: built)
+                guard !Task.isCancelled, generation == draftGeneration, player.currentItem === item else { return }
+                item.videoComposition = composition
+                if player.rate == 0 { seek(playhead) }
+            } catch {
+                if !Task.isCancelled, generation == draftGeneration { self.error = error.localizedDescription }
+            }
+        }
+    }
+    func discardFramingDraft(_ id: UUID) {
+        guard let clip = project.clips.first(where: { $0.id == id }) else { return }
+        previewFraming(id, clip.framing ?? ClipFraming())
+    }
     func discardAdjustmentDraft(_ id: UUID) {
         guard let clip = project.clips.first(where: { $0.id == id }) else { return }
         previewAdjustments(id, clip.adjustments ?? ClipAdjustments())
@@ -300,10 +324,10 @@ import CoreMedia
     }
     func setFraming(_ id: UUID, _ framing: ClipFraming) async {
         guard !busy, framing.isValid, let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
-        guard (project.clips[index].framing ?? ClipFraming()) != framing else { return }
+        guard (project.clips[index].framing ?? ClipFraming()) != framing else { discardFramingDraft(id); return }
         busy = true; defer { busy = false }
         var next = project; next.clips[index].framing = framing
-        do { try await install(next) } catch { self.error = error.localizedDescription }
+        do { try await install(next) } catch { self.error = error.localizedDescription; busy = false; discardFramingDraft(id) }
     }
     func setSpeed(_ id: UUID, _ speed: Double) async {
         guard !busy, speed.isFinite, (0.1...10).contains(speed),
