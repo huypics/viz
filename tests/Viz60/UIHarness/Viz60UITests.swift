@@ -313,6 +313,10 @@ extension Viz60UITests {
         XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
         let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
         expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let viewport = app.scrollViews["timeline.centeredScroll"]
+        let audioRow = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.audio.")).firstMatch
+        XCTAssertTrue(audioRow.waitForExistence(timeout: 10))
+        XCTAssertLessThanOrEqual(audioRow.frame.maxY, viewport.frame.maxY, "The first audio row must be fully visible without vertical scrolling")
         XCTAssertFalse(app.buttons["Split"].exists)
         XCTAssertTrue(app.buttons["timeline.overlays"].exists)
         let before = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); before.name = "workspace-no-selection"; before.lifetime = .keepAlways; add(before)

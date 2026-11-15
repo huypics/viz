@@ -177,7 +177,9 @@ struct TimelineEditorView: View {
                 }
                 // Keep the main track and up to two layer rows visible. More
                 // layers remain reachable by scrolling within the viewport.
-                .frame(height: min(180, (model.project.audio.isEmpty ? 100 : 145) + CGFloat((model.project.overlays ?? []).count * 40)))
+                // Include the ruler in the viewport budget so a single audio
+                // row is fully visible beneath the main track.
+                .frame(height: min(180, (model.project.audio.isEmpty ? 100 : 165) + CGFloat((model.project.overlays ?? []).count * 40)))
                 .overlay { Rectangle().fill(.white).frame(width: 2).allowsHitTesting(false).accessibilityHidden(true) }
 
                 if let selected = model.project.clips.first(where: { $0.id == model.selected }), selected.originalImage != nil {
