@@ -3011,6 +3011,13 @@ extension Viz60UITests {
         XCTAssertTrue(otherCanvas.waitForExistence(timeout: 10))
         requireOwned(); otherCanvas.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
         expectation(for: NSPredicate { _, _ in selectedMarker.label.uppercased() == upperID.uppercased() }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        // The fourth track is below the default three-row viewport. Reveal it
+        // through the production scroll interaction before selecting it.
+        let timeline = app.scrollViews["timeline.centeredScroll"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 10))
+        let scrollFrom = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.85))
+        requireOwned(); scrollFrom.press(forDuration: 0.1, thenDragTo: timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.25)))
+        XCTAssertTrue(tracks.element(boundBy: 1).isHittable, "The additional layer must be reachable after scrolling")
         requireOwned(); tracks.element(boundBy: 1).tap()
         XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10)); app.buttons["Cancel"].tap()
         expectation(for: NSPredicate { _, _ in !app.buttons["overlay.apply"].exists }, evaluatedWith: nil); waitForExpectations(timeout: 20)
