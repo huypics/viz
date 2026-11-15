@@ -2,7 +2,7 @@ import Foundation
 import AVFoundation
 import CoreMedia
 
-struct TimelineClip { let url: URL; let sourceRange: CMTimeRange; var isStill = false; var mix = AudioClipMix() }
+struct TimelineClip { let url: URL; let sourceRange: CMTimeRange; var isStill = false; var mix = AudioClipMix(); var speed: Double = 1 }
 struct AudioClipMix: Codable, Equatable {
     var volume: Float = 1
     var muted = false
@@ -74,6 +74,7 @@ struct TimelineEngine {
         var prepared: [PreparedClip] = []
         for clip in clips {
             try Task.checkCancellation()
+            guard clip.speed.isFinite, (0.1...10).contains(clip.speed), !clip.isStill || clip.speed == 1 else { throw TimelineError.invalidRange }
             let asset = AVURLAsset(url: clip.url)
             let duration = try await asset.load(.duration)
             guard clip.sourceRange.isValid, CMTimeCompare(clip.sourceRange.start, .zero) >= 0,
@@ -110,6 +111,8 @@ struct TimelineEngine {
             if shared == nil && CMTimeCompare(cursor, .zero) > 0 {
                 video.insertEmptyTimeRange(CMTimeRange(start: .zero, duration: cursor))
             }
+            let timelineDuration = CMTimeMultiplyByFloat64(entry.clip.sourceRange.duration, multiplier: 1 / entry.clip.speed)
+            guard timelineDuration.isNumeric, CMTimeCompare(timelineDuration, .zero) > 0 else { throw TimelineError.invalidRange }
             if entry.clip.isStill {
                 let sourceDuration = try await entry.asset.load(.duration)
                 let range = CMTimeRange(start: .zero, duration: sourceDuration)
@@ -117,15 +120,21 @@ struct TimelineEngine {
                 video.scaleTimeRange(CMTimeRange(start: cursor, duration: sourceDuration), toDuration: entry.clip.sourceRange.duration)
             } else {
                 try video.insertTimeRange(entry.clip.sourceRange, of: entry.track, at: cursor)
+                if entry.clip.speed != 1 {
+                    video.scaleTimeRange(CMTimeRange(start: cursor, duration: entry.clip.sourceRange.duration), toDuration: timelineDuration)
+                }
             }
-            segments.append(TimelineVideoSegment(trackID: video.trackID, timeRange: CMTimeRange(start: cursor, duration: entry.clip.sourceRange.duration), transform: entry.transform))
+            segments.append(TimelineVideoSegment(trackID: video.trackID, timeRange: CMTimeRange(start: cursor, duration: timelineDuration), transform: entry.transform))
             if let sourceAudio = try await entry.asset.loadTracks(withMediaType: .audio).first {
                 guard let target = result.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw TimelineError.missingAudio }
                 try target.insertTimeRange(entry.clip.sourceRange, of: sourceAudio, at: cursor)
+                if entry.clip.speed != 1 {
+                    target.scaleTimeRange(CMTimeRange(start: cursor, duration: entry.clip.sourceRange.duration), toDuration: timelineDuration)
+                }
                 mixParameters.append(try audioParameters(track: target, settings: entry.clip.mix,
-                                                         start: cursor, duration: entry.clip.sourceRange.duration))
+                                                         start: cursor, duration: timelineDuration))
             }
-            cursor = CMTimeAdd(cursor, entry.clip.sourceRange.duration)
+            cursor = CMTimeAdd(cursor, timelineDuration)
         }
         for layer in audio {
             try Task.checkCancellation()
@@ -149,8 +158,8 @@ struct TimelineEngine {
             audioMix = mix
         } else { audioMix = nil }
         let videos = prepared.filter { !$0.clip.isStill }
-        let minimums = videos.map(\.minimumFrameDuration).filter { $0.isNumeric && CMTimeCompare($0, .zero) > 0 }
-        let nominalRates = videos.map(\.nominalFrameRate).filter { $0.isFinite && $0 > 0 }
+        let minimums = videos.map { CMTimeMultiplyByFloat64($0.minimumFrameDuration, multiplier: 1 / $0.clip.speed) }.filter { $0.isNumeric && CMTimeCompare($0, .zero) > 0 }
+        let nominalRates = videos.map { $0.nominalFrameRate * Float($0.clip.speed) }.filter { $0.isFinite && $0 > 0 }
         let nominalDuration = nominalRates.max().map { CMTime(seconds: 1 / Double($0), preferredTimescale: 60000) }
         let shortestSourceFrame = minimums.min(by: { CMTimeCompare($0, $1) < 0 })
         var frameDuration: CMTime

@@ -13,6 +13,7 @@ struct TimelineEditorView: View {
     @State private var pointsPerSecond = 40.0
     @State private var adjusting = false
     @State private var framingClip: ProjectClip?
+    @State private var speedClip: ProjectClip?
     @State private var editingAudio: ProjectAudio?
     @State private var editingSourceAudio: ProjectClip?
     @State private var editingOverlay: ProjectOverlay?
@@ -64,7 +65,7 @@ struct TimelineEditorView: View {
                         HStack(spacing: 0) {
                             ForEach(Array(model.project.clips.enumerated()), id: \.element.id) { index, clip in
                                 TimelineClipView(clip: clip, sourceURL: model.mediaURL(for: clip), index: index,
-                                    width: max(1, clip.duration.time.seconds * pointsPerSecond),
+                                    width: max(1, clip.timelineDuration.seconds * pointsPerSecond),
                                     selected: model.selected == clip.id,
                                     select: { model.selected = clip.id },
                                     reorder: { id in Task { await model.reorder(id, before: clip.id) } },
@@ -115,6 +116,9 @@ struct TimelineEditorView: View {
                     Button("Frame") {
                         if let clip = model.project.clips.first(where: { $0.id == model.selected }) { framingClip = clip }
                     }.disabled(model.selected == nil || model.busy).accessibilityIdentifier("timeline.frame")
+                    Button("Speed") {
+                        if let clip = model.project.clips.first(where: { $0.id == model.selected && $0.originalImage == nil }) { speedClip = clip }
+                    }.disabled(model.busy || !model.project.clips.contains(where: { $0.id == model.selected && $0.originalImage == nil })).accessibilityIdentifier("timeline.speed")
                     if !model.project.audio.isEmpty || model.selected != nil {
                         Menu("Audio controls") {
                             if let id = model.selected {
@@ -247,8 +251,11 @@ struct TimelineEditorView: View {
         .sheet(item: $framingClip) { clip in
             ClipFramingSheet(clip: clip) { framing in Task { await model.setFraming(clip.id, framing) } }
         }
+        .sheet(item: $speedClip) { clip in
+            ClipSpeedSheet(clip: clip) { speed in Task { await model.setSpeed(clip.id, speed) } }
+        }
         .sheet(item: $editingSourceAudio) { clip in
-            AudioMixSheet(duration: clip.duration.time.seconds, mix: clip.sourceAudioMix) { mix in Task { await model.setSourceAudioMix(clip.id, mix: mix) } }
+            AudioMixSheet(duration: clip.timelineDuration.seconds, mix: clip.sourceAudioMix) { mix in Task { await model.setSourceAudioMix(clip.id, mix: mix) } }
         }
         .sheet(item: $editingOverlay) { overlay in
             VisualOverlaySheet(overlay: overlay, timelineDuration: model.timelineDuration,
@@ -447,6 +454,32 @@ private struct TimelineStillPreviewOverlay: View {
     }
 }
 
+
+private struct ClipSpeedSheet: View {
+    let apply: (Double) -> Void
+    @State private var logarithm: Double
+    @Environment(\.dismiss) private var dismiss
+    init(clip: ProjectClip, apply: @escaping (Double) -> Void) {
+        self.apply = apply; _logarithm = State(initialValue: log10(clip.playbackRate))
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Text("\(pow(10, logarithm), specifier: "%.2f")×")
+                Slider(value: $logarithm, in: -1...1)
+                    .accessibilityValue(String(format: "%.2f×", pow(10, logarithm)))
+                    .accessibilityIdentifier("clip.speed.value")
+                Text("Source audio is time-scaled with the clip.").font(.caption)
+                Button("Reset speed") { logarithm = 0 }.accessibilityIdentifier("clip.speed.reset")
+            }
+            .navigationTitle("Clip speed")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Apply") { apply(min(10, max(0.1, pow(10, logarithm)))); dismiss() }.accessibilityIdentifier("clip.speed.apply") }
+            }
+        }
+    }
+}
 
 private struct ClipFramingSheet: View {
     let clip: ProjectClip

@@ -267,6 +267,90 @@ final class Viz60UITests: XCTestCase {
 }
 
 extension Viz60UITests {
+    func testClipSpeedTrimPersistsRange() throws {
+        let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture"]; app.launch()
+        let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let owner = app.staticTexts["timeline.test.projectID"]
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let first = clips.element(boundBy: 0); first.tap()
+        let speed = app.buttons["timeline.speed"]; XCTAssertTrue(speed.waitForExistence(timeout: 10)); speed.tap()
+        let value = app.sliders["clip.speed.value"]; XCTAssertTrue(value.waitForExistence(timeout: 10)); value.adjust(toNormalizedSliderPosition: 0.65)
+        app.buttons["clip.speed.apply"].tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: speed); waitForExpectations(timeout: 30)
+        let end = app.descendants(matching: .any)["timeline.trim.end"]
+        expectation(for: NSPredicate(format: "exists == true"), evaluatedWith: end); waitForExpectations(timeout: 30)
+        let before = first.label
+        let start = app.descendants(matching: .any)["timeline.trim.start"]
+        print("VIZ60_SPEED_TRIM_DIAGNOSTIC owner=\(testNamespace) before=\(before) clip=\(first.frame) start=\(start.frame) end=\(end.frame) endHittable=\(end.isHittable) tree=\(first.debugDescription)")
+        let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); capture.name = "speed-trim-handles"; capture.lifetime = .keepAlways; add(capture)
+        let point = end.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: -10, dy: 0)))
+        expectation(for: NSPredicate { _, _ in first.label != before }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let trimmed = first.label
+        print("VIZ60_SPEED_TRIM_NAMESPACE \(testNamespace)")
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        XCTAssertEqual(clips.element(boundBy: 0).label, trimmed)
+    }
+    func testClipSpeedSplitPersistsRanges() throws {
+        let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture"]; app.launch()
+        let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let owner = app.staticTexts["timeline.test.projectID"]
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        clips.element(boundBy: 0).tap(); let speed = app.buttons["timeline.speed"]
+        XCTAssertTrue(speed.waitForExistence(timeout: 10)); speed.tap()
+        let value = app.sliders["clip.speed.value"]; XCTAssertTrue(value.waitForExistence(timeout: 10)); value.adjust(toNormalizedSliderPosition: 0.65)
+        app.buttons["clip.speed.apply"].tap()
+        let playhead = app.sliders["timeline.playhead"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: playhead); waitForExpectations(timeout: 30)
+        playhead.adjust(toNormalizedSliderPosition: 0.1)
+        let split = app.buttons["Split"]; expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: split); waitForExpectations(timeout: 20); split.tap()
+        expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let export = app.buttons["Export timeline"]; expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 60))
+        print("VIZ60_SPEED_SPLIT_NAMESPACE \(testNamespace)")
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+    }
+    func testClipSpeedUndoSplitAndReopen() throws {
+        let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture"]; app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let owner = app.staticTexts["timeline.test.projectID"]
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let first = clips.element(boundBy: 0); first.tap(); let original = first.label
+        let speed = app.buttons["timeline.speed"]; XCTAssertTrue(speed.waitForExistence(timeout: 10)); speed.tap()
+        let slider = app.sliders["clip.speed.value"]; XCTAssertTrue(slider.waitForExistence(timeout: 10))
+        slider.adjust(toNormalizedSliderPosition: 0.65); let saved = slider.value as? String
+        app.buttons["clip.speed.apply"].tap()
+        expectation(for: NSPredicate { _, _ in first.label != original }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let changed = first.label
+        let undo = app.buttons["Undo"], redo = app.buttons["Redo"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: undo); waitForExpectations(timeout: 30); undo.tap()
+        expectation(for: NSPredicate { _, _ in first.label == original }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: redo); waitForExpectations(timeout: 30); redo.tap()
+        expectation(for: NSPredicate { _, _ in first.label == changed }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let playhead = app.sliders["timeline.playhead"]; playhead.adjust(toNormalizedSliderPosition: 0.1)
+        let split = app.buttons["Split"]; expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: split); waitForExpectations(timeout: 20)
+        split.tap(); expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        undo.tap(); expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let export = app.buttons["Export timeline"]; expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 60))
+        print("VIZ60_SPEED_NAMESPACE \(testNamespace)")
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        clips.element(boundBy: 0).tap(); speed.tap(); XCTAssertTrue(slider.waitForExistence(timeout: 10))
+        XCTAssertEqual(slider.value as? String, saved)
+    }
     func testClipFramingPersistsUndoAndExport() throws {
         let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture"]; app.launch()
         let open = app.buttons["Open timeline editor"]
@@ -2553,6 +2637,11 @@ extension Viz60UITests {
         requireOwned()
         let zoom = app.sliders["timeline.zoom"]
         XCTAssertTrue(zoom.waitForExistence(timeout: 10)); zoom.adjust(toNormalizedSliderPosition: 0.65)
+        // Deselect through the production control before parity captures so
+        // editing handles are not mistaken for rendered video content.
+        let deselect = app.buttons["overlay.canvas.deselect"]
+        XCTAssertTrue(deselect.waitForExistence(timeout: 10)); requireOwned(); deselect.tap()
+        expectation(for: NSPredicate { _, _ in selectedMarker.label == "none" }, evaluatedWith: nil); waitForExpectations(timeout: 20)
         let preview = app.images["timeline.preview.frame"], timelineTime = app.staticTexts["timeline.time"]
         for value in [0.1, 0.4, 0.7, 0.9] {
             slider.adjust(toNormalizedSliderPosition: value)

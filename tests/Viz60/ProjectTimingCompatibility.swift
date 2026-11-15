@@ -1,0 +1,16 @@
+import AVFoundation
+import Foundation
+
+@main struct ProjectTimingCompatibility {
+    static func main() throws {
+        let legacy = #"{"id":"C04B4F55-EE11-4D15-8804-1DA60DEFF642","clips":[{"id":"E6EF0922-2E42-473B-A4B4-B0BC6E057AB4","filename":"clip.mp4","start":{"value":0,"timescale":600},"duration":{"value":1800,"timescale":600}}],"audio":[]}"#
+        var project = try JSONDecoder().decode(TimelineProject.self, from: Data(legacy.utf8))
+        guard project.clips[0].speed == nil, project.clips[0].framing == nil,
+              abs(project.clips[0].timelineDuration.seconds - 3) < 0.0001 else { fatalError("Older project timing changed") }
+        project.clips[0].speed = 2
+        project.clips[0].framing = ClipFraming(fill: true, zoom: 1.5, x: 0.2, y: -0.1)
+        let restored = try JSONDecoder().decode(TimelineProject.self, from: JSONEncoder().encode(project))
+        guard restored == project, abs(restored.clips[0].timelineDuration.seconds - 1.5) < 0.0001 else { fatalError("New project state did not round-trip") }
+        print("PASS legacy defaults and speed/framing project round trip")
+    }
+}

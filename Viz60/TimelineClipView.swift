@@ -14,7 +14,7 @@ struct TimelineClipView: View {
     @State private var targeted = false
     @State private var leftDelta: CGFloat = 0
     @State private var rightDelta: CGFloat = 0
-    private var secondsPerPoint: Double { clip.duration.time.seconds / max(width, 1) }
+    private var secondsPerPoint: Double { clip.timelineDuration.seconds / max(width, 1) }
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 8).fill(selected ? Color.mint.opacity(0.35) : Color.gray.opacity(0.25))
@@ -24,7 +24,7 @@ struct TimelineClipView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack {
                 Text("Clip \(index + 1)")
-                Text("\(max(0.1, clip.duration.time.seconds + Double(rightDelta - leftDelta) * secondsPerPoint), specifier: "%.1f") s").font(.caption)
+                Text("\(max(0.1, clip.timelineDuration.seconds + Double(rightDelta - leftDelta) * secondsPerPoint), specifier: "%.1f") s").font(.caption)
             }.padding(3).background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 5)).allowsHitTesting(false)
             if selected { RoundedRectangle(cornerRadius: 8).stroke(Color.mint, lineWidth: 2).allowsHitTesting(false) }
             if targeted { Rectangle().fill(Color.mint).frame(width: 3).frame(maxWidth: .infinity, alignment: .leading).allowsHitTesting(false) }
@@ -45,13 +45,15 @@ struct TimelineClipView: View {
             reorder(id); return true
         } isTargeted: { targeted = $0 }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Clip \(index + 1), \(clip.duration.time.seconds, specifier: "%.1f") seconds")
+        .accessibilityLabel("Clip \(index + 1), \(clip.timelineDuration.seconds, specifier: "%.1f") seconds")
         .accessibilityIdentifier("timeline.clip.\(clip.id.uuidString)")
         .accessibilityAddTraits(.isButton)
     }
     private func handle(start: Bool) -> some View {
         RoundedRectangle(cornerRadius: 3).fill(Color.mint).frame(width: 5, height: 42)
-            .frame(width: 44, height: 70).contentShape(Rectangle())
+            // The two targets must remain inside short clips; two fixed 44 pt
+            // views overflow the clip and can send a trim to its neighbor.
+            .frame(width: min(44, max(1, width / 2)), height: 70).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { value in if start { leftDelta = value.translation.width } else { rightDelta = value.translation.width } }
                 .onEnded { value in

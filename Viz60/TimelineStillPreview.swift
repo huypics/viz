@@ -32,8 +32,9 @@ import Foundation
     }
 
     func request(item: AVPlayerItem, time: CMTime, segment: CMTimeRange, clip: UUID,
-                 sourceURL: URL, sourceStart: CMTime, isStill: Bool) {
-        guard time.isNumeric, segment.isValid, segment.containsTime(time) else { reset(); state = .failed; return }
+                 sourceURL: URL, sourceStart: CMTime, isStill: Bool,
+                 speed: Double = 1, sourceDuration: CMTime? = nil) {
+        guard speed.isFinite, (0.1...10).contains(speed), time.isNumeric, segment.isValid, segment.containsTime(time) else { reset(); state = .failed; return }
 #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-Viz60PreviewTrace"),
            state == .pending, decodingGeneration == generation { inFlightSupersessions += 1 }
@@ -77,9 +78,9 @@ import Foundation
                     self.deadline?.cancel(); self.state = .failed; return
                 }
                 if !isStill && CMTimeCompare(result.actualTime, time) != 0 {
-                    let candidate = CMTimeAdd(sourceStart, CMTimeSubtract(result.actualTime, segment.start))
-                    let target = CMTimeAdd(sourceStart, CMTimeSubtract(time, segment.start))
-                    let sourceEnd = CMTimeAdd(sourceStart, segment.duration)
+                    let candidate = CMTimeAdd(sourceStart, CMTimeMultiplyByFloat64(CMTimeSubtract(result.actualTime, segment.start), multiplier: speed))
+                    let target = CMTimeAdd(sourceStart, CMTimeMultiplyByFloat64(CMTimeSubtract(time, segment.start), multiplier: speed))
+                    let sourceEnd = CMTimeAdd(sourceStart, sourceDuration ?? CMTimeMultiplyByFloat64(segment.duration, multiplier: speed))
                     guard try await TimelineSampleInterval.contains(url: sourceURL, candidate: candidate,
                                                                     target: target, sourceEnd: sourceEnd) else {
                         guard !Task.isCancelled, self.generation == requestGeneration else { return }

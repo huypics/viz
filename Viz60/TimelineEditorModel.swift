@@ -74,12 +74,12 @@ import CoreMedia
     private var redoHistory: [TimelineProject] = []
     var canUndo: Bool { history.last.map { !$0.clips.isEmpty } ?? false }
     var canRedo: Bool { !redoHistory.isEmpty }
-    var timelineDuration: Double { project.clips.reduce(0) { $0 + $1.duration.time.seconds } }
+    var timelineDuration: Double { project.clips.reduce(0) { $0 + $1.timelineDuration.seconds } }
     var canSplit: Bool {
         guard let selected, let index = project.clips.firstIndex(where: { $0.id == selected }) else { return false }
-        let beginning = project.clips.prefix(index).reduce(0.0) { $0 + $1.duration.time.seconds }
+        let beginning = project.clips.prefix(index).reduce(0.0) { $0 + $1.timelineDuration.seconds }
         let offset = playhead - beginning
-        return offset > 0.1 && offset < project.clips[index].duration.time.seconds - 0.1
+        return offset > 0.1 && offset < project.clips[index].timelineDuration.seconds - 0.1
     }
     var canMoveEarlier: Bool { selected.flatMap { id in project.clips.firstIndex { $0.id == id } }.map { $0 > 0 } ?? false }
     var canMoveLater: Bool { selected.flatMap { id in project.clips.firstIndex { $0.id == id } }.map { $0 + 1 < project.clips.count } ?? false }
@@ -151,13 +151,14 @@ import CoreMedia
             stillPreview.request(item: item, time: frameTime, segment: built.segments[index].timeRange,
                                  clip: project.clips[index].id, sourceURL: mediaURL(for: project.clips[index]),
                                  sourceStart: project.clips[index].start.time,
-                                 isStill: project.clips[index].originalImage != nil)
+                                 isStill: project.clips[index].originalImage != nil,
+                                 speed: project.clips[index].playbackRate, sourceDuration: project.clips[index].duration.time)
         }
     }
     func focusSelectedClip() {
         guard let selected, let index = project.clips.firstIndex(where: { $0.id == selected }) else { return }
-        let start = project.clips.prefix(index).reduce(0.0) { $0 + $1.duration.time.seconds }
-        let length = project.clips[index].duration.time.seconds
+        let start = project.clips.prefix(index).reduce(0.0) { $0 + $1.timelineDuration.seconds }
+        let length = project.clips[index].timelineDuration.seconds
         guard length.isFinite, length > 0 else { return }
         if playhead < start || playhead >= start + length {
             seek(start + min(0.05, length / 2))
@@ -171,7 +172,8 @@ import CoreMedia
     private func install(_ next: TimelineProject, remember: Bool = true) async throws {
         try store.verifyTestOwnership(next.id)
         guard !next.clips.isEmpty else { throw TimelineError.empty }
-        let proposedDuration = next.clips.reduce(CMTime.zero) { CMTimeAdd($0, $1.duration.time) }
+        guard next.clips.allSatisfy({ $0.timelineDuration.isNumeric && CMTimeCompare($0.timelineDuration, .zero) > 0 }) else { throw TimelineError.invalidRange }
+        let proposedDuration = next.clips.reduce(CMTime.zero) { CMTimeAdd($0, $1.timelineDuration) }
         for overlay in next.overlays ?? [] {
             guard overlay.start.time.isNumeric, overlay.duration.time.isNumeric,
                   CMTimeCompare(overlay.start.time, .zero) >= 0, CMTimeCompare(overlay.duration.time, .zero) > 0,
@@ -186,6 +188,7 @@ import CoreMedia
         if remember { history.append(project); redoHistory.removeAll() }
         let previousTime = playhead
         let item = AVPlayerItem(asset: built.asset)
+        if next.clips.contains(where: { $0.playbackRate != 1 }) { item.audioTimePitchAlgorithm = .timeDomain }
         item.audioMix = built.audioMix
         item.videoComposition = videoComposition
         player.pause()
@@ -302,9 +305,18 @@ import CoreMedia
         var next = project; next.clips[index].framing = framing
         do { try await install(next) } catch { self.error = error.localizedDescription }
     }
+    func setSpeed(_ id: UUID, _ speed: Double) async {
+        guard !busy, speed.isFinite, (0.1...10).contains(speed),
+              let index = project.clips.firstIndex(where: { $0.id == id }), project.clips[index].originalImage == nil else { return }
+        guard abs(project.clips[index].playbackRate - speed) > 0.0001 else { return }
+        var next = project; next.clips[index].speed = speed
+        guard next.clips[index].timelineDuration.seconds >= 0.1 else { error = "The resulting clip must be at least 0.1 seconds long."; return }
+        busy = true; defer { busy = false }
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
     func setOverlay(_ overlay: ProjectOverlay) async {
         guard !busy, !project.clips.isEmpty else { return }
-        let total = project.clips.reduce(CMTime.zero) { CMTimeAdd($0, $1.duration.time) }
+        let total = project.clips.reduce(CMTime.zero) { CMTimeAdd($0, $1.timelineDuration) }
         guard overlay.start.time.isNumeric, overlay.duration.time.isNumeric,
               CMTimeCompare(overlay.start.time, .zero) >= 0, CMTimeCompare(overlay.duration.time, .zero) > 0,
               CMTimeCompare(CMTimeAdd(overlay.start.time, overlay.duration.time), total) <= 0 else {
@@ -408,7 +420,7 @@ import CoreMedia
             guard duration.isNumeric && duration.seconds > 0 else { throw TimelineError.invalidRange }
             var next = project
             if audio {
-                let timelineDuration = next.clips.reduce(CMTime.zero) { CMTimeAdd($0, $1.duration.time) }
+                let timelineDuration = next.clips.reduce(CMTime.zero) { CMTimeAdd($0, $1.timelineDuration) }
                 let position = CMTime(seconds: 0.5, preferredTimescale: 600)
                 let maxDuration = CMTimeSubtract(timelineDuration, position)
                 guard CMTimeCompare(maxDuration, .zero) > 0 else { throw TimelineError.invalidRange }
@@ -494,15 +506,16 @@ import CoreMedia
     func trim(_ id: UUID, startEdge: Bool, delta: Double) async {
         guard !busy, delta.isFinite, let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
         let original = project.clips[index]
-        let minimum = 0.1
+        let minimum = 0.1 * original.playbackRate
         busy = true; defer { busy = false }
         let asset = AVURLAsset(url: store.directory.appendingPathComponent(original.filename))
         let length: CMTime
         do { length = original.originalImage == nil ? try await asset.load(.duration) : CMTime(seconds: 30, preferredTimescale: 600) }
         catch { self.error = error.localizedDescription; return }
         let available = max(0, length.seconds - original.start.time.seconds - original.duration.time.seconds)
-        let actual = startEdge ? min(max(delta, -original.start.time.seconds), original.duration.time.seconds - minimum)
-                               : min(max(delta, minimum - original.duration.time.seconds), available)
+        let sourceDelta = delta * original.playbackRate
+        let actual = startEdge ? min(max(sourceDelta, -original.start.time.seconds), original.duration.time.seconds - minimum)
+                               : min(max(sourceDelta, minimum - original.duration.time.seconds), available)
         guard abs(actual) > 0.001 else { return }
         var next = project
         let shift = CMTime(seconds: actual, preferredTimescale: 60000)
@@ -536,7 +549,7 @@ import CoreMedia
         guard !busy, mix.volume.isFinite, (0...1).contains(mix.volume), mix.fadeIn.isFinite, mix.fadeOut.isFinite,
               mix.fadeIn >= 0, mix.fadeOut >= 0, let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
         var next = project
-        let half = next.clips[index].duration.time.seconds / 2
+        let half = next.clips[index].timelineDuration.seconds / 2
         var normalized = mix
         normalized.fadeIn = min(mix.fadeIn, half)
         normalized.fadeOut = min(mix.fadeOut, half)
@@ -582,18 +595,19 @@ import CoreMedia
     }
     func splitSelected() async {
         guard !busy, canSplit, let selected, let index = project.clips.firstIndex(where: { $0.id == selected }) else { return }
-        let beginning = project.clips.prefix(index).reduce(0.0) { $0 + $1.duration.time.seconds }
-        let offset = CMTime(seconds: playhead - beginning, preferredTimescale: 60000)
+        let beginning = project.clips.prefix(index).reduce(0.0) { $0 + $1.timelineDuration.seconds }
+        let timelineOffset = CMTime(seconds: playhead - beginning, preferredTimescale: 60000)
         let old = project.clips[index]
+        let offset = CMTimeMultiplyByFloat64(timelineOffset, multiplier: old.playbackRate)
         let remaining = CMTimeSubtract(old.duration.time, offset)
         if let mix = old.sourceAudioMix {
             // The current mix representation anchors fades to each segment.
             // It cannot represent a split through a fade without changing its
             // envelope. Reject that edit rather than silently changing audio.
-            let half = old.duration.time.seconds / 2
+            let half = old.timelineDuration.seconds / 2
             let fadeIn = min(mix.fadeIn, half), fadeOut = min(mix.fadeOut, half)
             let tick = 1.0 / 60000.0
-            guard offset.seconds + tick >= 2 * fadeIn, remaining.seconds + tick >= 2 * fadeOut else {
+            guard timelineOffset.seconds + tick >= 2 * fadeIn, CMTimeMultiplyByFloat64(remaining, multiplier: 1 / old.playbackRate).seconds + tick >= 2 * fadeOut else {
                 error = "This split would change an audio fade. Shorten the fade or choose another split point."
                 return
             }
@@ -642,6 +656,7 @@ import CoreMedia
         do {
             let built = try await store.build(project)
             guard let session = AVAssetExportSession(asset: built.asset, presetName: AVAssetExportPresetHighestQuality) else { throw TimelineError.missingVideo }
+            if project.clips.contains(where: { $0.playbackRate != 1 }) { session.audioTimePitchAlgorithm = .timeDomain }
             session.audioMix = built.audioMix
             session.videoComposition = try await filteredComposition(for: project, built: built)
             guard !exportCancelled else { return }
