@@ -17,14 +17,15 @@ private final class EffectInstruction: NSObject, AVVideoCompositionInstructionPr
     let settings: VideoEffectSettings
     let transform: CGAffineTransform
     let canvas: CGSize?
+    let framing: ClipFraming
     let overlays: [VisualOverlayResource]
     let enablePostProcessing = false
     var containsTweening: Bool { !overlays.isEmpty }
     let passthroughTrackID = kCMPersistentTrackID_Invalid
     var requiredSourceTrackIDs: [NSValue]? { [NSNumber(value: trackID)] }
-    init(trackID: CMPersistentTrackID, timeRange: CMTimeRange, settings: VideoEffectSettings, transform: CGAffineTransform, canvas: CGSize? = nil, overlays: [VisualOverlayResource] = []) {
+    init(trackID: CMPersistentTrackID, timeRange: CMTimeRange, settings: VideoEffectSettings, transform: CGAffineTransform, canvas: CGSize? = nil, framing: ClipFraming = ClipFraming(), overlays: [VisualOverlayResource] = []) {
         self.trackID = trackID; self.settings = settings; self.transform = transform; self.canvas = canvas
-        self.overlays = overlays
+        self.overlays = overlays; self.framing = framing
         self.timeRange = timeRange
     }
 }
@@ -85,11 +86,16 @@ final class EffectCompositor: NSObject, AVVideoCompositing {
                     .adjusting(contrast: settings.contrast)
                     .adjusting(saturation: settings.saturation)
                 let image: MTIImage
-                if let canvas = instruction.canvas, adjusted.size != canvas {
-                    let factor = min(canvas.width / adjusted.size.width, canvas.height / adjusted.size.height)
+                if let canvas = instruction.canvas, adjusted.size != canvas || instruction.framing != ClipFraming() {
+                    let framing = instruction.framing
+                    guard framing.isValid else { throw VideoEffects.EffectError.noSource }
+                    let sx = canvas.width / adjusted.size.width, sy = canvas.height / adjusted.size.height
+                    let factor = (framing.fill ? max(sx, sy) : min(sx, sy)) * CGFloat(framing.zoom)
                     let fit = MTITransformFilter()
                     fit.inputImage = adjusted
-                    fit.transform = CATransform3DMakeScale(factor, factor, 1)
+                    // MetalPetal's viewport is centered and uses an upward Y axis.
+                    fit.transform = CATransform3DMakeAffineTransform(CGAffineTransform(a: factor, b: 0, c: 0, d: factor,
+                        tx: CGFloat(framing.x) * canvas.width, ty: -CGFloat(framing.y) * canvas.height))
                     fit.viewport = CGRect(x: -canvas.width / 2, y: -canvas.height / 2, width: canvas.width, height: canvas.height)
                     guard let result = fit.outputImage else { throw VideoEffects.EffectError.noSource }
                     image = result
@@ -142,14 +148,16 @@ final class VideoEffects {
     init() throws {
         guard MTLCreateSystemDefaultDevice() != nil else { throw EffectError.noDevice }
     }
-    func timelineComposition(_ built: TimelineResult, settings: [VideoEffectSettings], overlays: [VisualOverlayResource] = []) async throws -> AVVideoComposition {
-        guard settings.count == built.segments.count, !built.segments.isEmpty else { throw EffectError.noSource }
+    func timelineComposition(_ built: TimelineResult, settings: [VideoEffectSettings], framings: [ClipFraming]? = nil, overlays: [VisualOverlayResource] = []) async throws -> AVVideoComposition {
+        let framing = framings ?? Array(repeating: ClipFraming(), count: built.segments.count)
+        guard settings.count == built.segments.count, framing.count == built.segments.count, framing.allSatisfy(\.isValid), !built.segments.isEmpty else { throw EffectError.noSource }
         let composition = AVMutableVideoComposition()
         composition.customVideoCompositorClass = EffectCompositor.self
         composition.renderSize = built.canvas
         composition.frameDuration = built.frameDuration
-        composition.instructions = zip(built.segments, settings).map { segment, setting in
-            EffectInstruction(trackID: segment.trackID, timeRange: segment.timeRange, settings: setting, transform: segment.transform, canvas: built.canvas, overlays: overlays)
+        composition.instructions = zip(zip(built.segments, settings), framing).map { pair, frame in
+            let (segment, setting) = pair
+            return EffectInstruction(trackID: segment.trackID, timeRange: segment.timeRange, settings: setting, transform: segment.transform, canvas: built.canvas, framing: frame, overlays: overlays)
         }
         return composition
     }

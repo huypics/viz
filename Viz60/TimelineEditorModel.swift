@@ -199,11 +199,13 @@ import CoreMedia
     }
     private func filteredComposition(for project: TimelineProject, built: TimelineResult) async throws -> AVVideoComposition? {
         let hasEffects = project.clips.contains { $0.adjustments?.enabled == true }
+        let framings = project.clips.map { $0.framing ?? ClipFraming() }
+        guard framings.allSatisfy(\.isValid) else { throw TimelineError.invalidRange }
         guard (project.overlays ?? []).count <= 16 else { throw VisualOverlayResource.OverlayError.limits }
         let overlays = (project.overlays ?? []).filter { $0.visible ?? true }
         let activeIDs = Set(overlays.map(\.id))
         overlayResources = overlayResources.filter { activeIDs.contains($0.key) }
-        guard hasEffects || built.requiresCanvasComposition || !overlays.isEmpty else { return nil }
+        guard hasEffects || built.requiresCanvasComposition || framings.contains(where: { $0 != ClipFraming() }) || !overlays.isEmpty else { return nil }
         let settings = project.clips.map { clip in
             let adjustment = clip.adjustments ?? ClipAdjustments()
             return adjustment.enabled
@@ -219,7 +221,7 @@ import CoreMedia
             overlayResources[layer.id] = (key, resource)
             return resource
         }
-        return try await VideoEffects().timelineComposition(built, settings: settings, overlays: resources)
+        return try await VideoEffects().timelineComposition(built, settings: settings, framings: framings, overlays: resources)
     }
     func overlayAspect(_ layer: ProjectOverlay) -> CGFloat? {
         guard let cached = overlayResources[layer.id], cached.0 == OverlayContentKey(layer),
@@ -291,6 +293,13 @@ import CoreMedia
         guard project.clips[index].adjustments != adjustments else { return }
         busy = true; defer { busy = false }
         var next = project; next.clips[index].adjustments = adjustments
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
+    func setFraming(_ id: UUID, _ framing: ClipFraming) async {
+        guard !busy, framing.isValid, let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
+        guard (project.clips[index].framing ?? ClipFraming()) != framing else { return }
+        busy = true; defer { busy = false }
+        var next = project; next.clips[index].framing = framing
         do { try await install(next) } catch { self.error = error.localizedDescription }
     }
     func setOverlay(_ overlay: ProjectOverlay) async {

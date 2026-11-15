@@ -12,6 +12,7 @@ struct TimelineEditorView: View {
     @State private var photoImportTask: Task<Void, Never>?
     @State private var pointsPerSecond = 40.0
     @State private var adjusting = false
+    @State private var framingClip: ProjectClip?
     @State private var editingAudio: ProjectAudio?
     @State private var editingSourceAudio: ProjectClip?
     @State private var editingOverlay: ProjectOverlay?
@@ -111,6 +112,9 @@ struct TimelineEditorView: View {
                     Button("Adjust selected clip") { model.focusSelectedClip(); adjusting = true }
                         .disabled(model.selected == nil || model.busy)
                         .accessibilityIdentifier("timeline.adjust")
+                    Button("Frame") {
+                        if let clip = model.project.clips.first(where: { $0.id == model.selected }) { framingClip = clip }
+                    }.disabled(model.selected == nil || model.busy).accessibilityIdentifier("timeline.frame")
                     if !model.project.audio.isEmpty || model.selected != nil {
                         Menu("Audio controls") {
                             if let id = model.selected {
@@ -239,6 +243,9 @@ struct TimelineEditorView: View {
         .onDisappear { photoImportTask?.cancel() }
         .sheet(item: $editingAudio) { audio in
             AudioMixSheet(duration: audio.duration.time.seconds, mix: audio.mix) { mix in Task { await model.setAudioMix(audio.id, mix: mix) } }
+        }
+        .sheet(item: $framingClip) { clip in
+            ClipFramingSheet(clip: clip) { framing in Task { await model.setFraming(clip.id, framing) } }
         }
         .sheet(item: $editingSourceAudio) { clip in
             AudioMixSheet(duration: clip.duration.time.seconds, mix: clip.sourceAudioMix) { mix in Task { await model.setSourceAudioMix(clip.id, mix: mix) } }
@@ -440,6 +447,41 @@ private struct TimelineStillPreviewOverlay: View {
     }
 }
 
+
+private struct ClipFramingSheet: View {
+    let clip: ProjectClip
+    let apply: (ClipFraming) -> Void
+    @State private var draft: ClipFraming
+    @Environment(\.dismiss) private var dismiss
+    init(clip: ProjectClip, apply: @escaping (ClipFraming) -> Void) {
+        self.clip = clip; self.apply = apply
+        _draft = State(initialValue: clip.framing ?? ClipFraming())
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("Canvas fit", selection: $draft.fill) {
+                    Text("Fit").tag(false); Text("Fill").tag(true)
+                }.pickerStyle(.segmented).accessibilityIdentifier("clip.frame.mode")
+                control("Zoom", value: $draft.zoom, range: 1...3, id: "clip.frame.zoom")
+                control("Horizontal position", value: $draft.x, range: -1...1, id: "clip.frame.x")
+                control("Vertical position", value: $draft.y, range: -1...1, id: "clip.frame.y")
+                Button("Reset framing") { draft = ClipFraming() }.accessibilityIdentifier("clip.frame.reset")
+            }
+            .navigationTitle("Frame clip")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Apply") { apply(draft); dismiss() }.accessibilityIdentifier("clip.frame.apply") }
+            }
+        }
+    }
+    private func control(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, id: String) -> some View {
+        VStack(alignment: .leading) {
+            Text("\(title): \(value.wrappedValue, specifier: "%.2f")")
+            Slider(value: value, in: range).accessibilityIdentifier(id)
+        }
+    }
+}
 
 private struct ClipAdjustmentsSheet: View {
     let clip: ProjectClip

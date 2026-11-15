@@ -267,6 +267,45 @@ final class Viz60UITests: XCTestCase {
 }
 
 extension Viz60UITests {
+    func testClipFramingPersistsUndoAndExport() throws {
+        let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture"]; app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let owner = app.staticTexts["timeline.test.projectID"]
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        clips.element(boundBy: 0).tap()
+        let canvas = app.buttons["timeline.canvas"]; canvas.tap(); app.buttons["9:16"].tap()
+        let frame = app.buttons["timeline.frame"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: frame); waitForExpectations(timeout: 30)
+        frame.tap()
+        let fill = app.buttons["Fill"]; XCTAssertTrue(fill.waitForExistence(timeout: 10)); fill.tap()
+        let zoom = app.sliders["clip.frame.zoom"]; XCTAssertTrue(zoom.exists); zoom.adjust(toNormalizedSliderPosition: 0.25)
+        let saved = zoom.value as? String
+        let horizontal = app.sliders["clip.frame.x"]; XCTAssertTrue(horizontal.exists); horizontal.adjust(toNormalizedSliderPosition: 0.6)
+        let savedHorizontal = horizontal.value as? String
+        app.buttons["clip.frame.apply"].tap()
+        let undo = app.buttons["Undo"], redo = app.buttons["Redo"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: undo); waitForExpectations(timeout: 30); undo.tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: redo); waitForExpectations(timeout: 30)
+        frame.tap(); XCTAssertTrue(fill.waitForExistence(timeout: 10)); XCTAssertFalse(fill.isSelected, "Undo must restore fit mode")
+        app.buttons["Cancel"].tap(); redo.tap()
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: frame); waitForExpectations(timeout: 30)
+        frame.tap(); XCTAssertTrue(fill.waitForExistence(timeout: 10)); XCTAssertTrue(fill.isSelected, "Redo must restore fill mode")
+        app.buttons["Cancel"].tap()
+        let export = app.buttons["Export timeline"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 60))
+        print("VIZ60_FRAMING_NAMESPACE \(testNamespace)")
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        clips.element(boundBy: 0).tap(); frame.tap()
+        XCTAssertEqual(zoom.value as? String, saved)
+        XCTAssertEqual(horizontal.value as? String, savedHorizontal)
+        XCTAssertTrue(fill.isSelected, "Fill mode must survive reopening")
+    }
     func testFilesPickerSimilarNameSelectsExactFixture() throws {
         let app = makeApp(); app.launch()
         let button = app.buttons["import"]

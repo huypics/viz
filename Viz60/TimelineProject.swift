@@ -15,12 +15,23 @@ struct ClipAdjustments: Codable, Equatable {
     var contrast: Float = 1
     var saturation: Float = 1
 }
+/// Framing is relative to the project canvas, after source orientation.
+struct ClipFraming: Codable, Equatable {
+    var fill = false
+    var zoom: Double = 1
+    var x: Double = 0
+    var y: Double = 0
+    var isValid: Bool {
+        zoom.isFinite && (1...3).contains(zoom) && x.isFinite && (-1...1).contains(x) && y.isFinite && (-1...1).contains(y)
+    }
+}
 struct ProjectClip: Codable, Identifiable, Equatable {
     var id: UUID
     var filename: String
     var start: ProjectTime
     var duration: ProjectTime
     var adjustments: ClipAdjustments? = nil
+    var framing: ClipFraming? = nil
     /// Gain controls for audio embedded in this source; absent in older projects.
     var sourceAudioMix: AudioClipMix? = nil
     /// The app-owned original when this visual clip was imported as a photo.
