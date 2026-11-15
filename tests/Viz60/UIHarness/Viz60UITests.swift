@@ -2782,6 +2782,8 @@ extension Viz60UITests {
         XCTAssertFalse(initialTiming.isEmpty)
         let trackViewport = app.scrollViews["timeline.centeredScroll"]
         print("VIZ60_JOURNEY_TRACK frame=\(ownedStaticTrack.frame) hittable=\(ownedStaticTrack.isHittable) viewport=\(trackViewport.frame) value=\(initialTiming)")
+        XCTAssertTrue(ownedStaticTrack.isHittable, "The selected overlay track must remain reachable after canvas edits")
+        XCTAssertTrue(trackViewport.frame.contains(CGPoint(x: ownedStaticTrack.frame.midX, y: ownedStaticTrack.frame.midY)), "The overlay drag target must be inside the track viewport")
         let trackCapture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         trackCapture.name = "journey-before-track-drag"; trackCapture.lifetime = .keepAlways; add(trackCapture)
         let trackPoint = ownedStaticTrack.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -2790,6 +2792,10 @@ extension Viz60UITests {
         let movedTiming = ownedStaticTrack.value as? String ?? ""
         let overlayEnd = app.descendants(matching: .any)["overlay.trim.end.\(staticID)"]
         XCTAssertTrue(overlayEnd.waitForExistence(timeout: 15))
+        print("VIZ60_JOURNEY_TRACK_END frame=\(overlayEnd.frame) hittable=\(overlayEnd.isHittable) track=\(ownedStaticTrack.frame) viewport=\(trackViewport.frame) value=\(movedTiming)")
+        XCTAssertTrue(overlayEnd.isHittable, "The overlay trim handle must remain reachable after the timing move")
+        let endCapture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        endCapture.name = "journey-before-track-trim"; endCapture.lifetime = .keepAlways; add(endCapture)
         let overlayEndPoint = overlayEnd.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         requireOwned(); overlayEndPoint.press(forDuration: 0.1, thenDragTo: overlayEndPoint.withOffset(CGVector(dx: -15, dy: 0)))
         expectation(for: NSPredicate { _, _ in (ownedStaticTrack.value as? String ?? "") != movedTiming }, evaluatedWith: nil); waitForExpectations(timeout: 40)

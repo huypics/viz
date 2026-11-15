@@ -13,6 +13,8 @@ struct CenteredTimelineViewport<Content: View>: View {
     let content: Content
     @State private var position = ScrollPosition(x: 0)
     @State private var userScrolling = false
+    @State private var horizontalTracking = false
+    @State private var verticalOffset: CGFloat = 0
     @State private var rulerStart: Double?
     @GestureState private var rulerTouch = false
 
@@ -41,17 +43,26 @@ struct CenteredTimelineViewport<Content: View>: View {
             .onScrollPhaseChange { _, phase in
                 // A touch that becomes a tap must not pause playback.
                 let active = phase == .interacting || phase == .decelerating
-                if active != userScrolling { userScrolling = active; onTrackingChanged(active) }
+                userScrolling = active
+                if !active && horizontalTracking {
+                    horizontalTracking = false
+                    onTrackingChanged(false)
+                }
             }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in
-                guard userScrolling, pointsPerSecond > 0 else { return }
-                onSeek(min(max(0, Double(x) / pointsPerSecond), max(0, duration)))
+            .onScrollGeometryChange(for: CGPoint.self) { $0.contentOffset } action: { old, current in
+                verticalOffset = max(0, current.y)
+                guard userScrolling, pointsPerSecond > 0, abs(current.x - old.x) > 0.1 else { return }
+                if !horizontalTracking {
+                    horizontalTracking = true
+                    onTrackingChanged(true)
+                }
+                onSeek(min(max(0, Double(current.x) / pointsPerSecond), max(0, duration)))
             }
             .onChange(of: time) { _, value in
-                if !userScrolling { position.scrollTo(x: max(0, min(duration, value)) * pointsPerSecond) }
+                if !userScrolling { position.scrollTo(point: CGPoint(x: max(0, min(duration, value)) * pointsPerSecond, y: verticalOffset)) }
             }
             .onChange(of: pointsPerSecond) { _, value in
-                if !userScrolling { position.scrollTo(x: max(0, min(duration, time)) * value) }
+                if !userScrolling { position.scrollTo(point: CGPoint(x: max(0, min(duration, time)) * value, y: verticalOffset)) }
             }
             // Reserve space for the ruler. Drawing it over the scroll area
             // lets vertically scrolled tracks sit underneath its drag target.
@@ -82,7 +93,7 @@ struct CenteredTimelineViewport<Content: View>: View {
                         if rulerStart == nil { rulerStart = time; onTrackingChanged(true) }
                         guard let initial = rulerStart, pointsPerSecond > 0 else { return }
                         let target = min(max(0, initial - value.translation.width / pointsPerSecond), max(0, duration))
-                        position.scrollTo(x: target * pointsPerSecond)
+                        position.scrollTo(point: CGPoint(x: target * pointsPerSecond, y: verticalOffset))
                         onSeek(target)
                     }
                     .onEnded { _ in rulerStart = nil; onTrackingChanged(false) })
