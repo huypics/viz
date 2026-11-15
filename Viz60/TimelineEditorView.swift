@@ -9,7 +9,46 @@ enum VizWorkspaceStyle {
     static let surface = Color(red: 0.10, green: 0.12, blue: 0.14)
     static let accent = Color.mint
     static let corner: CGFloat = 12
-    static let spacing: CGFloat = 12
+    static let spacing: CGFloat = 8
+}
+
+private struct WorkspaceToolStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.lineLimit(1).padding(.horizontal, 12).frame(minHeight: 44)
+            .background(VizWorkspaceStyle.surface.opacity(configuration.isPressed ? 0.65 : 1), in: RoundedRectangle(cornerRadius: VizWorkspaceStyle.corner))
+            .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.35))
+            .contentShape(Rectangle())
+    }
+}
+
+private struct ImportToolLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 2) {
+            configuration.icon.font(.system(size: 15, weight: .medium))
+            configuration.title.font(.caption2.weight(.medium)).lineLimit(1)
+        }
+    }
+}
+
+private struct ContextToolLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 4) {
+            configuration.icon.font(.system(size: 18, weight: .medium))
+            configuration.title.font(.caption2.weight(.medium)).lineLimit(1)
+        }
+    }
+}
+
+private struct ContextToolStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.frame(width: 72, height: 52)
+            .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.35))
+            .background(configuration.isPressed ? VizWorkspaceStyle.surface : .clear,
+                        in: RoundedRectangle(cornerRadius: VizWorkspaceStyle.corner))
+            .contentShape(Rectangle())
+    }
 }
 
 struct TimelineEditorView: View {
@@ -20,6 +59,7 @@ struct TimelineEditorView: View {
     @State private var photosImporting = false
     @State private var photoImportTask: Task<Void, Never>?
     @State private var pointsPerSecond = 40.0
+    @State private var timelineViewportWidth: CGFloat = 0
     @State private var adjusting = false
     @State private var framingClip: ProjectClip?
     @State private var speedClip: ProjectClip?
@@ -27,12 +67,25 @@ struct TimelineEditorView: View {
     @State private var editingAudio: ProjectAudio?
     @State private var editingSourceAudio: ProjectClip?
     @State private var editingOverlay: ProjectOverlay?
+    @State private var overlayToDelete: ProjectOverlay?
     @State private var selectedOverlay: UUID?
     @State private var pickingOverlay = false
+    /// Keep an edited audio edge reachable without moving the playhead when it
+    /// already fits inside the current viewport.
+    private func revealAudioEndIfNeeded(_ id: UUID) {
+        guard timelineViewportWidth > 72, pointsPerSecond > 0,
+              let audio = model.project.audio.first(where: { $0.id == id }) else { return }
+        let end = audio.timelineStart.time.seconds + audio.duration.time.seconds
+        let visibleHalf = Double(timelineViewportWidth / 2 - 36) / pointsPerSecond
+        if end > model.playhead + visibleHalf { model.seek(end - visibleHalf) }
+    }
     var body: some View {
         VStack(spacing: VizWorkspaceStyle.spacing) {
             if !model.project.clips.isEmpty {
-                VideoPlayer(player: model.player).frame(maxHeight: 280).clipShape(RoundedRectangle(cornerRadius: VizWorkspaceStyle.corner))
+                VideoPlayer(player: model.player)
+                    .frame(minHeight: 120, maxHeight: .infinity)
+                    .layoutPriority(1)
+                    .clipShape(RoundedRectangle(cornerRadius: VizWorkspaceStyle.corner))
                     .overlay { TimelineStillPreviewOverlay(preview: model.stillPreview, player: model.player, isPlaying: model.isPlaying) }
                     // Interaction outlines and handles must remain visible above
                     // the paused image; content itself is composited only once.
@@ -60,6 +113,9 @@ struct TimelineEditorView: View {
                                            onSeek: model.seek, onTrackingChanged: model.setScrubbing)
                         .frame(height: 44)
                 }
+                // Keep editing controls near the thumb on taller displays.
+                // On compact displays this spacer collapses before controls do.
+                Spacer(minLength: 0)
                 HStack {
                     Text("Timeline").font(.headline)
                     Spacer()
@@ -79,14 +135,18 @@ struct TimelineEditorView: View {
                         Button("1:1") { Task { await model.setCanvasAspect(width: 1, height: 1) } }
                     }.disabled(model.busy).accessibilityIdentifier("timeline.canvas")
                 }
-                ScrollView((model.project.overlays ?? []).count > 2 ? [.horizontal, .vertical] : .horizontal) {
+                CenteredTimelineViewport(time: model.playhead, duration: model.timelineDuration,
+                                         pointsPerSecond: pointsPerSecond,
+                                         contentHeight: CGFloat(70 + model.project.audio.count * 45 + (model.project.overlays ?? []).count * 40),
+                                         onSeek: model.seek, onTrackingChanged: model.setScrubbing,
+                                         onViewportWidth: { timelineViewportWidth = $0 }) {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 0) {
                             ForEach(Array(model.project.clips.enumerated()), id: \.element.id) { index, clip in
                                 TimelineClipView(clip: clip, sourceURL: model.mediaURL(for: clip), index: index,
                                     width: max(1, clip.timelineDuration.seconds * pointsPerSecond),
                                     selected: model.selected == clip.id,
-                                    select: { model.selected = clip.id },
+                                    select: { selectedOverlay = nil; model.selected = clip.id; model.focusSelectedClip() },
                                     reorder: { id in Task { await model.reorder(id, before: clip.id) } },
                                     trim: { start, delta in await model.trim(clip.id, startEdge: start, delta: delta) })
                             }
@@ -94,7 +154,10 @@ struct TimelineEditorView: View {
                         ForEach(model.project.audio) { audio in
                             HStack(spacing: 0) {
                                 Color.clear.frame(width: max(0, audio.timelineStart.time.seconds * pointsPerSecond))
-                                TimelineAudioView(audio: audio, pointsPerSecond: pointsPerSecond, move: { delta in await model.moveAudio(audio.id, delta: delta) }, trim: { start, delta in await model.trimAudio(audio.id, startEdge: start, delta: delta) })
+                                TimelineAudioView(audio: audio, pointsPerSecond: pointsPerSecond, move: { delta in
+                                    await model.moveAudio(audio.id, delta: delta)
+                                    revealAudioEndIfNeeded(audio.id)
+                                }, trim: { start, delta in await model.trimAudio(audio.id, startEdge: start, delta: delta) })
                             }
                         }
                         ForEach(model.project.overlays ?? []) { overlay in
@@ -107,15 +170,12 @@ struct TimelineEditorView: View {
                             }
                         }
                     }
-                }.frame(height: min(220, (model.project.audio.isEmpty ? 80 : 125) + CGFloat((model.project.overlays ?? []).count * 40)))
-                HStack {
-                    Button("Move earlier") { if let id = model.selected { Task { await model.move(id, by: -1) } } }.disabled(!model.canMoveEarlier || model.busy)
-                    Button("Move later") { if let id = model.selected { Task { await model.move(id, by: 1) } } }.disabled(!model.canMoveLater || model.busy)
-                    Button("Split") { Task { await model.splitSelected() } }.disabled(!model.canSplit || model.busy)
-                    Button("Delete") { Task { await model.deleteSelected() } }.disabled(model.selected == nil || model.project.clips.count < 2 || model.busy)
-                    Button("Undo") { Task { await model.undo() } }.disabled(!model.canUndo || model.busy)
-                    Button("Redo") { Task { await model.redo() } }.disabled(!model.canRedo || model.busy)
-                }.font(.caption)
+                }
+                // Keep the main track and up to two layer rows visible. More
+                // layers remain reachable by scrolling within the viewport.
+                .frame(height: min(160, (model.project.audio.isEmpty ? 80 : 125) + CGFloat((model.project.overlays ?? []).count * 40)))
+                .overlay { Rectangle().fill(.white).frame(width: 2).allowsHitTesting(false).accessibilityHidden(true) }
+
                 if let selected = model.project.clips.first(where: { $0.id == model.selected }), selected.originalImage != nil {
                     HStack {
                         Text("Photo: \(selected.duration.time.seconds, specifier: "%.1f") s")
@@ -128,18 +188,35 @@ struct TimelineEditorView: View {
                             .accessibilityIdentifier("timeline.photo.duplicate")
                     }.font(.caption).disabled(model.busy)
                 }
-                HStack {
-                    Button("Adjust selected clip") { model.focusSelectedClip(); adjusting = true }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if let selected = model.project.clips.first(where: { $0.id == model.selected }) {
+                        Button { Task { await model.splitSelected() } } label: { Label("Split", systemImage: "scissors") }.disabled(!model.canSplit || model.busy)
+                        Button { Task { await model.deleteSelected() } } label: { Label("Delete", systemImage: "trash") }.disabled(model.project.clips.count < 2 || model.busy)
+                        Button { if let id = model.selected { Task { await model.move(id, by: -1) } } } label: { Label("Earlier", systemImage: "arrow.left") }.disabled(!model.canMoveEarlier || model.busy).accessibilityLabel("Move earlier")
+                        Button { if let id = model.selected { Task { await model.move(id, by: 1) } } } label: { Label("Later", systemImage: "arrow.right") }.disabled(!model.canMoveLater || model.busy).accessibilityLabel("Move later")
+                        if selected.originalImage == nil {
+                            Button { Task { await model.duplicateSelected() } } label: { Label("Duplicate", systemImage: "plus.square.on.square") }.disabled(model.busy)
+                        }
+                    Button { model.focusSelectedClip(); adjusting = true } label: { Label("Adjust", systemImage: "slider.horizontal.3") }
                         .disabled(model.selected == nil || model.busy)
+                        .accessibilityLabel("Adjust selected clip")
                         .accessibilityIdentifier("timeline.adjust")
-                    Button("Frame") {
+                    Button {
                         if let clip = model.project.clips.first(where: { $0.id == model.selected }) { model.player.pause(); model.focusSelectedClip(); framingClip = clip }
-                    }.disabled(model.selected == nil || model.busy).accessibilityIdentifier("timeline.frame")
-                    Button("Speed") {
-                        if let clip = model.project.clips.first(where: { $0.id == model.selected && $0.originalImage == nil }) { speedClip = clip }
-                    }.disabled(model.busy || !model.project.clips.contains(where: { $0.id == model.selected && $0.originalImage == nil })).accessibilityIdentifier("timeline.speed")
+                    } label: { Label("Frame", systemImage: "crop") }.disabled(model.selected == nil || model.busy).accessibilityIdentifier("timeline.frame")
+                    if selected.originalImage == nil {
+                        Button { speedClip = selected } label: { Label("Speed", systemImage: "speedometer") }
+                            .disabled(model.busy).accessibilityIdentifier("timeline.speed")
+                    }
+                        }
+                    if let id = selectedOverlay, let layer = model.project.overlays?.first(where: { $0.id == id }) {
+                        Button { editingOverlay = layer } label: { Label("Edit", systemImage: "slider.horizontal.3") }.accessibilityLabel("Edit overlay")
+                        Button { Task { await model.duplicateOverlay(id) } } label: { Label("Duplicate", systemImage: "plus.square.on.square") }.disabled(model.busy).accessibilityLabel("Duplicate overlay")
+                        Button(role: .destructive) { overlayToDelete = layer } label: { Label("Delete", systemImage: "trash") }.disabled(model.busy).accessibilityLabel("Delete overlay")
+                    }
                     if !model.project.audio.isEmpty || model.selected != nil {
-                        Menu("Audio controls") {
+                        Menu {
                             if let id = model.selected {
                                 Button("Selected video audio") {
                                     Task {
@@ -154,9 +231,10 @@ struct TimelineEditorView: View {
                             ForEach(Array(model.project.audio.enumerated()), id: \.element.id) { index, audio in
                                 Button("Audio \(index + 1)") { editingAudio = audio }
                             }
-                        }.disabled(model.busy).accessibilityIdentifier("timeline.audioControls")
+                        } label: { Label("Audio", systemImage: "waveform") }
+                        .disabled(model.busy).accessibilityLabel("Audio controls").accessibilityIdentifier("timeline.audioControls")
                     }
-                    Menu("Overlays") {
+                    Menu {
                         Button("Add text") {
                             editingOverlay = ProjectOverlay(id: UUID(), content: .text, value: "", start: ProjectTime(.zero), duration: ProjectTime(CMTime(seconds: min(3, model.timelineDuration), preferredTimescale: 60000)))
                         }
@@ -164,13 +242,16 @@ struct TimelineEditorView: View {
                         ForEach(Array((model.project.overlays ?? []).enumerated()), id: \.element.id) { index, overlay in
                             Button("Edit overlay \(index + 1)") { editingOverlay = overlay }
                         }
-                    }.disabled(model.busy).accessibilityIdentifier("timeline.overlays")
+                    } label: { Label("Overlays", systemImage: "square.3.layers.3d") }
+                    .disabled(model.busy).accessibilityIdentifier("timeline.overlays")
                     if selectedOverlay != nil {
-                        Button("Deselect overlay") { selectedOverlay = nil }
+                        Button { selectedOverlay = nil } label: { Label("Deselect", systemImage: "checkmark.circle") }
+                            .accessibilityLabel("Deselect overlay")
                             .accessibilityIdentifier("overlay.canvas.deselect")
                     }
-                }
-                Button("Export timeline") { Task { await model.export() } }.disabled(model.busy)
+                    }
+                    .labelStyle(ContextToolLabelStyle()).buttonStyle(ContextToolStyle())
+                }.frame(height: 52)
                 if model.exporting {
                     if model.exportInFlight {
                         Text("Exporting…").accessibilityIdentifier("timeline.export.active")
@@ -180,13 +261,23 @@ struct TimelineEditorView: View {
                 }
                 if let output = model.output { ShareLink("Share timeline export", item: output) }
             } else { Text("Add a video to start a timeline.").foregroundStyle(.secondary) }
-            HStack {
-                Button("Add video") { pickingVideo = true }.disabled(model.busy || photosImporting)
+            HStack(spacing: VizWorkspaceStyle.spacing) {
+                Button { pickingVideo = true } label: {
+                    Label("Add video", systemImage: "folder")
+                        .frame(maxWidth: .infinity)
+                }.disabled(model.busy || photosImporting)
                 PhotosPicker(selection: $photoSelection, maxSelectionCount: 10, selectionBehavior: .ordered, matching: .any(of: [.videos, .images])) {
-                    Text("Photos & videos")
+                    Label("Photos & videos", systemImage: "photo.on.rectangle")
+                        .frame(maxWidth: .infinity)
                 }.disabled(model.busy || photosImporting).accessibilityIdentifier("timeline.photos")
-                Button("Add audio") { pickingAudio = true }.disabled(model.busy || photosImporting || model.project.clips.isEmpty)
+                Button { pickingAudio = true } label: {
+                    Label("Add audio", systemImage: "waveform")
+                        .frame(maxWidth: .infinity)
+                }.disabled(model.busy || photosImporting || model.project.clips.isEmpty)
             }
+            .font(.caption.weight(.medium))
+            .labelStyle(ImportToolLabelStyle())
+            .buttonStyle(WorkspaceToolStyle())
             if photosImporting {
                 ProgressView("Importing Photos…")
                 Button("Cancel Photos import") { photoImportTask?.cancel() }
@@ -197,9 +288,22 @@ struct TimelineEditorView: View {
             }
 #endif
         }
-        .padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(VizWorkspaceStyle.background).tint(VizWorkspaceStyle.accent)
         .navigationTitle("Timeline")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !model.project.clips.isEmpty {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { Task { await model.undo() } } label: { Image(systemName: "arrow.uturn.backward") }
+                        .disabled(!model.canUndo || model.busy).accessibilityLabel("Undo")
+                    Button { Task { await model.redo() } } label: { Image(systemName: "arrow.uturn.forward") }
+                        .disabled(!model.canRedo || model.busy).accessibilityLabel("Redo")
+                    Button("Export") { Task { await model.export() } }
+                        .disabled(model.busy).accessibilityLabel("Export timeline")
+                }
+            }
+        }
 #if DEBUG
         .overlay(alignment: .topLeading) {
             if ProcessInfo.processInfo.environment[Viz60Storage.testKey] != nil {
@@ -210,6 +314,9 @@ struct TimelineEditorView: View {
             }
         }
 #endif
+        .onChange(of: selectedOverlay) { _, selection in
+            if selection != nil { model.selected = nil }
+        }
         .onChange(of: model.project.overlays ?? []) { _, layers in
             if let selectedOverlay, !layers.contains(where: { $0.id == selectedOverlay }) { self.selectedOverlay = nil }
         }
@@ -265,6 +372,12 @@ struct TimelineEditorView: View {
             }
         }
         .onDisappear { photoImportTask?.cancel() }
+        .confirmationDialog("Delete overlay?", isPresented: Binding(
+            get: { overlayToDelete != nil }, set: { if !$0 { overlayToDelete = nil } }),
+            titleVisibility: .visible, presenting: overlayToDelete) { layer in
+                Button("Delete overlay", role: .destructive) { Task { await model.removeOverlay(layer.id) } }
+                Button("Cancel", role: .cancel) { overlayToDelete = nil }
+            } message: { _ in Text("This can be undone.") }
         .sheet(item: $editingAudio) { audio in
             AudioMixSheet(duration: audio.duration.time.seconds, mix: audio.mix) { mix in Task { await model.setAudioMix(audio.id, mix: mix) } }
         }

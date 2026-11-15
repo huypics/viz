@@ -54,7 +54,9 @@ struct TimelineClipView: View {
             // The two targets must remain inside short clips; two fixed 44 pt
             // views overflow the clip and can send a trim to its neighbor.
             .frame(width: min(44, max(1, width / 2)), height: 70).contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+            // A trim begins on a dedicated edge target. Give it precedence
+            // over the enclosing timeline's horizontal scroll gesture.
+            .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { value in if start { leftDelta = value.translation.width } else { rightDelta = value.translation.width } }
                 .onEnded { value in
                     let delta = Double(value.translation.width) * secondsPerPoint

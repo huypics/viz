@@ -35,7 +35,8 @@ struct TimelineAudioView: View {
     private func handle(start: Bool) -> some View {
         RoundedRectangle(cornerRadius: 3).fill(.white.opacity(0.9)).frame(width: 4, height: 23)
             .frame(width: 44, height: 44).contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+            // Edge drags edit this clip rather than scroll the shared timeline.
+            .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { value in if start { startOffset = value.translation.width } else { endOffset = value.translation.width } }
                 .onEnded { value in
                     let delta = Double(value.translation.width) / pointsPerSecond

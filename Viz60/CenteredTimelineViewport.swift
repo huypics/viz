@@ -1,0 +1,92 @@
+import SwiftUI
+
+/// All timeline rows share the same time axis. The half-viewport margins
+/// allow both endpoints to reach the fixed center playhead.
+struct CenteredTimelineViewport<Content: View>: View {
+    let time: Double
+    let duration: Double
+    let pointsPerSecond: Double
+    let contentHeight: CGFloat
+    let onSeek: (Double) -> Void
+    let onTrackingChanged: (Bool) -> Void
+    let onViewportWidth: (CGFloat) -> Void
+    let content: Content
+    @State private var position = ScrollPosition(x: 0)
+    @State private var userScrolling = false
+    @State private var rulerStart: Double?
+    @GestureState private var rulerTouch = false
+
+    init(time: Double, duration: Double, pointsPerSecond: Double, contentHeight: CGFloat,
+         onSeek: @escaping (Double) -> Void, onTrackingChanged: @escaping (Bool) -> Void,
+         onViewportWidth: @escaping (CGFloat) -> Void,
+         @ViewBuilder content: () -> Content) {
+        self.time = time; self.duration = duration; self.pointsPerSecond = pointsPerSecond
+        self.contentHeight = contentHeight; self.onSeek = onSeek; self.onTrackingChanged = onTrackingChanged
+        self.onViewportWidth = onViewportWidth; self.content = content()
+    }
+    var body: some View {
+        GeometryReader { geometry in
+            ScrollView([.horizontal, .vertical]) {
+                content
+                    .frame(width: max(1, duration * pointsPerSecond), height: max(contentHeight, geometry.size.height), alignment: .topLeading)
+                    .padding(.horizontal, geometry.size.width / 2)
+            }
+            .onAppear { onViewportWidth(geometry.size.width) }
+            .onChange(of: geometry.size.width) { _, width in onViewportWidth(width) }
+            .scrollIndicators(.hidden, axes: .horizontal)
+            .scrollIndicators(.visible, axes: .vertical)
+            .accessibilityIdentifier("timeline.centeredScroll")
+            .accessibilityHint("Scroll vertically to reveal additional tracks.")
+            .scrollPosition($position)
+            .onScrollPhaseChange { _, phase in
+                // A touch that becomes a tap must not pause playback.
+                let active = phase == .interacting || phase == .decelerating
+                if active != userScrolling { userScrolling = active; onTrackingChanged(active) }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in
+                guard userScrolling, pointsPerSecond > 0 else { return }
+                onSeek(min(max(0, Double(x) / pointsPerSecond), max(0, duration)))
+            }
+            .onChange(of: time) { _, value in
+                if !userScrolling { position.scrollTo(x: max(0, min(duration, value)) * pointsPerSecond) }
+            }
+            .onChange(of: pointsPerSecond) { _, value in
+                if !userScrolling { position.scrollTo(x: max(0, min(duration, time)) * value) }
+            }
+            .overlay(alignment: .top) {
+                ZStack {
+                    Color.black.opacity(0.6)
+                    Canvas { context, size in
+                        let step = max(1, pointsPerSecond)
+                        let phase = (max(0, time) * pointsPerSecond).truncatingRemainder(dividingBy: step)
+                        let first = size.width / 2 - phase
+                        var ticks = Path()
+                        for index in -Int(size.width / step + 2)...Int(size.width / step + 2) {
+                            let x = first + Double(index) * step
+                            if x >= 0 && x <= size.width { ticks.move(to: CGPoint(x: x, y: 7)); ticks.addLine(to: CGPoint(x: x, y: 13)) }
+                        }
+                        context.stroke(ticks, with: .color(.white.opacity(0.55)), lineWidth: 1)
+                    }.allowsHitTesting(false)
+                }
+                .frame(height: 20)
+                .contentShape(Rectangle())
+                .accessibilityLabel("Timeline scrub strip")
+                .accessibilityHint("Drag horizontally to seek. Use the playhead slider for precise accessibility adjustment.")
+                .accessibilityIdentifier("timeline.ruler")
+                .gesture(DragGesture(minimumDistance: 1)
+                    .updating($rulerTouch) { _, state, _ in state = true }
+                    .onChanged { value in
+                        if rulerStart == nil { rulerStart = time; onTrackingChanged(true) }
+                        guard let initial = rulerStart, pointsPerSecond > 0 else { return }
+                        let target = min(max(0, initial - value.translation.width / pointsPerSecond), max(0, duration))
+                        position.scrollTo(x: target * pointsPerSecond)
+                        onSeek(target)
+                    }
+                    .onEnded { _ in rulerStart = nil; onTrackingChanged(false) })
+            }
+            .onChange(of: rulerTouch) { _, active in
+                if !active, rulerStart != nil { rulerStart = nil; onTrackingChanged(false) }
+            }
+        }
+    }
+}

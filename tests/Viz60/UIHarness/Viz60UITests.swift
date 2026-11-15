@@ -267,6 +267,59 @@ final class Viz60UITests: XCTestCase {
 }
 
 extension Viz60UITests {
+    func testCenteredTimelineScrollSeeksAndKeepsPlayheadFixed() throws {
+        let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testNamespace]; app.launch()
+        let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let owner = app.staticTexts["timeline.test.projectID"]
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        let scroll = app.scrollViews["timeline.centeredScroll"], time = app.staticTexts["timeline.time"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 30)); XCTAssertTrue(time.exists)
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let before = clips.element(boundBy: 0).frame.minX
+        print("VIZ_CENTER_BEFORE scroll=\(scroll.frame) time=\(time.label) clip0=\(clips.element(boundBy: 0).frame) clip1=\(clips.element(boundBy: 1).frame)")
+        let beforeCapture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); beforeCapture.name = "centered-before"; beforeCapture.lifetime = .keepAlways; add(beforeCapture)
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.05))
+        start.press(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: -80, dy: 0)))
+        print("VIZ_CENTER_AFTER scroll=\(scroll.frame) time=\(time.label) clip0=\(clips.element(boundBy: 0).frame) clip1=\(clips.element(boundBy: 1).frame)")
+        let afterCapture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); afterCapture.name = "centered-after"; afterCapture.lifetime = .keepAlways; add(afterCapture)
+        expectation(for: NSPredicate { _, _ in
+            let value = Double(time.label.replacingOccurrences(of: ",", with: ".").split(separator: " ").first ?? "") ?? -1
+            return abs(value - 2.0) <= 0.15
+        }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let after = clips.element(boundBy: 0).frame.minX
+        XCTAssertEqual(after, before - 80, accuracy: 6, "The content must move under the fixed playhead")
+        let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); capture.name = "centered-timeline"; capture.lifetime = .keepAlways; add(capture)
+        let right = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.05))
+        right.press(forDuration: 0.15, thenDragTo: right.withOffset(CGVector(dx: 80, dy: 0)))
+        expectation(for: NSPredicate { _, _ in
+            let value = Double(time.label.replacingOccurrences(of: ",", with: ".").split(separator: " ").first ?? "") ?? -1
+            return abs(value) <= 0.15
+        }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        let zoom = app.sliders["timeline.zoom"]; XCTAssertTrue(zoom.exists); zoom.adjust(toNormalizedSliderPosition: 1)
+        let zoomStart = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.05))
+        zoomStart.press(forDuration: 0.15, thenDragTo: zoomStart.withOffset(CGVector(dx: -80, dy: 0)))
+        expectation(for: NSPredicate { _, _ in
+            let value = Double(time.label.replacingOccurrences(of: ",", with: ".").split(separator: " ").first ?? "") ?? -1
+            return abs(value - 0.8) <= 0.15
+        }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+    }
+    func testContextualClipToolsFollowSelection() throws {
+        let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testNamespace]; app.launch()
+        let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let owner = app.staticTexts["timeline.test.projectID"]
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        XCTAssertFalse(app.buttons["Split"].exists)
+        XCTAssertTrue(app.buttons["timeline.overlays"].exists)
+        let before = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); before.name = "workspace-no-selection"; before.lifetime = .keepAlways; add(before)
+        clips.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["Split"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["timeline.speed"].exists)
+        XCTAssertTrue(app.buttons["timeline.frame"].exists)
+        let after = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); after.name = "workspace-video-selected"; after.lifetime = .keepAlways; add(after)
+    }
     func testPrecisionTrimShortClipUndoAndReopen() throws {
         let app = makeApp(); app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60TimelineTestID", testNamespace]; app.launch()
         let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
@@ -2827,9 +2880,18 @@ extension Viz60UITests {
         expectation(for: NSPredicate { _, _ in (layer.value as? String ?? "") != before }, evaluatedWith: nil); waitForExpectations(timeout: 40)
         let after = layer.value as? String
         XCTAssertEqual(tracks.allElementsBoundByIndex.map(\.identifier), order, "Interaction must not reorder rendered layers")
+        // The editor intentionally limits its track viewport. Scroll the empty
+        // leading margin to reach a layer below the visible rows without
+        // dragging or modifying any clip.
+        let timeline = app.scrollViews["timeline.centeredScroll"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 10))
+        let scrollFrom = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.85))
+        requireOwned(); scrollFrom.press(forDuration: 0.1, thenDragTo: timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.25)))
+        XCTAssertTrue(tracks.element(boundBy: 1).isHittable, "The additional layer must become reachable after scrolling")
         requireOwned(); tracks.element(boundBy: 1).tap()
         XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10)); app.buttons["Cancel"].tap()
         expectation(for: NSPredicate { _, _ in !app.buttons["overlay.apply"].exists }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+        XCTAssertEqual(selectedMarker.label.uppercased(), upperID.uppercased(), "Scrolling must preserve the identity of the selected layer")
         let otherMove = app.descendants(matching: .any)["overlay.canvas.move.\(upperID)"]
         XCTAssertTrue(otherMove.waitForExistence(timeout: 10)); XCTAssertTrue(otherMove.isHittable, "Choosing another timeline row must switch the active layer")
         let deselect = app.buttons["overlay.canvas.deselect"]
