@@ -262,6 +262,24 @@ final class Viz60UITests: XCTestCase {
 }
 
 extension Viz60UITests {
+    // Diagnostic: activate the system-owned file cell, not its static-text
+    // child. Keep the filename-target tests separately so their evidence stays visible.
+    func testFilesPickerNamedCellActivation() throws {
+        let app = makeApp(); app.launch()
+        let button = app.buttons["import"]
+        XCTAssertTrue(button.waitForExistence(timeout: 20)); button.tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 5) { phone.tap() }
+        let cell = pickerCell(app, named: "viz60-picker-fixture")
+        XCTAssertTrue(cell.waitForExistence(timeout: 20)); XCTAssertTrue(cell.isHittable)
+        XCTAssertEqual(cell.identifier, "viz60-picker-fixture, mp4")
+        print("VIZ60_NAMED_CELL_ACTIVATION \(cell.debugDescription)")
+        print("VIZ60_FILES_APPLICATION_HIERARCHY \(app.debugDescription)")
+        cell.tap()
+        expectation(for: NSPredicate(format: "value CONTAINS %@", "|completed"), evaluatedWith: button)
+        waitForExpectations(timeout: 20)
+        XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
+    }
     // Compare Files' thumbnail accessibility target with its cell and filename
     // targets. This diagnostic must still complete the production import.
     func testFilesPickerThumbnailTarget() throws {
