@@ -139,10 +139,10 @@ struct TimelineEditorView: View {
                 }
                 CenteredTimelineViewport(time: model.playhead, duration: model.timelineDuration,
                                          pointsPerSecond: pointsPerSecond,
-                                         contentHeight: CGFloat(70 + model.project.audio.count * 45 + (model.project.overlays ?? []).count * 40),
+                                         contentHeight: CGFloat(70 + (model.project.audio.count + (model.project.overlays ?? []).count) * 46),
                                          onSeek: model.seek, onTrackingChanged: model.setScrubbing,
                                          onViewportWidth: { timelineViewportWidth = $0 }) {
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 0) {
                             ForEach(Array(model.project.clips.enumerated()), id: \.element.id) { index, clip in
                                 TimelineClipView(clip: clip, sourceURL: model.mediaURL(for: clip), index: index,
@@ -155,31 +155,31 @@ struct TimelineEditorView: View {
                         }
                         ForEach(model.project.audio) { audio in
                             HStack(spacing: 0) {
-                                Color.clear.frame(width: max(0, audio.timelineStart.time.seconds * pointsPerSecond))
+                                Color.clear.frame(width: max(0, audio.timelineStart.time.seconds * pointsPerSecond), height: 35)
                                 TimelineAudioView(audio: audio, pointsPerSecond: pointsPerSecond,
                                                   selected: selectedAudio == audio.id,
                                                   select: { selectedOverlay = nil; model.selected = nil; selectedAudio = audio.id }, move: { delta in
                                     await model.moveAudio(audio.id, delta: delta)
                                     revealAudioEndIfNeeded(audio.id)
                                 }, trim: { start, delta in await model.trimAudio(audio.id, startEdge: start, delta: delta) })
-                            }
+                            }.frame(height: 44)
                         }
                         ForEach(model.project.overlays ?? []) { overlay in
                             HStack(spacing: 0) {
-                                Color.clear.frame(width: max(0, overlay.start.time.seconds * pointsPerSecond))
+                                Color.clear.frame(width: max(0, overlay.start.time.seconds * pointsPerSecond), height: 35)
                                 TimelineOverlayTrack(overlay: overlay, pointsPerSecond: pointsPerSecond,
                                     select: { selectedAudio = nil; selectedOverlay = overlay.id; editingOverlay = overlay },
                                     move: { delta in await model.shiftOverlayTime(overlay.id, delta: delta) },
                                     trim: { start, delta in await model.trimOverlayTime(overlay.id, startEdge: start, delta: delta) })
-                            }
+                            }.frame(height: 44)
                         }
                     }
                 }
                 // Keep the main track and up to two layer rows visible. More
                 // layers remain reachable by scrolling within the viewport.
-                // Include the ruler in the viewport budget so a single audio
-                // row is fully visible beneath the main track.
-                .frame(height: min(180, (model.project.audio.isEmpty ? 100 : 165) + CGFloat((model.project.overlays ?? []).count * 40)))
+                // Reserve room for the ruler and up to two complete layer
+                // rows. Additional layers scroll within the viewport.
+                .frame(height: min(200, 100 + CGFloat(min(2, model.project.audio.count + (model.project.overlays ?? []).count)) * 50))
                 .overlay { Rectangle().fill(.white).frame(width: 2).allowsHitTesting(false).accessibilityHidden(true) }
 
                 if let selected = model.project.clips.first(where: { $0.id == model.selected }), selected.originalImage != nil {

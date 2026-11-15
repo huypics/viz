@@ -2031,6 +2031,11 @@ extension Viz60UITests {
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
         let track = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.overlay.")).firstMatch
         XCTAssertTrue(track.waitForExistence(timeout: 20))
+        let viewport = app.scrollViews["timeline.centeredScroll"]
+        XCTAssertLessThanOrEqual(track.frame.maxY, viewport.frame.maxY, "The first overlay row must be fully visible below the audio row")
+        let audioRow = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.audio.")).firstMatch
+        XCTAssertTrue(audioRow.exists)
+        XCTAssertLessThanOrEqual(audioRow.frame.maxY, track.frame.minY, "Audio and overlay rows must not overlap")
         let initialTiming = track.value as? String ?? ""
         XCTAssertFalse(initialTiming.isEmpty)
         print("VIZ60_OVERLAY_TRACK frame=\(track.frame) initial=\(initialTiming)")
