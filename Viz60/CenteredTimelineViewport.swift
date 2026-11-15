@@ -53,6 +53,9 @@ struct CenteredTimelineViewport<Content: View>: View {
             .onChange(of: pointsPerSecond) { _, value in
                 if !userScrolling { position.scrollTo(x: max(0, min(duration, time)) * value) }
             }
+            // Reserve space for the ruler. Drawing it over the scroll area
+            // lets vertically scrolled tracks sit underneath its drag target.
+            .padding(.top, 20)
             .overlay(alignment: .top) {
                 ZStack {
                     Color.black.opacity(0.6)

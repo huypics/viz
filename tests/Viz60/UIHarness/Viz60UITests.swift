@@ -274,12 +274,14 @@ extension Viz60UITests {
         XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
         let scroll = app.scrollViews["timeline.centeredScroll"], time = app.staticTexts["timeline.time"]
         XCTAssertTrue(scroll.waitForExistence(timeout: 30)); XCTAssertTrue(time.exists)
+        let ruler = app.descendants(matching: .any)["timeline.ruler"]
+        XCTAssertTrue(ruler.waitForExistence(timeout: 10), "The actual scrub band must be exposed")
         let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
         expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
         let before = clips.element(boundBy: 0).frame.minX
         print("VIZ_CENTER_BEFORE scroll=\(scroll.frame) time=\(time.label) clip0=\(clips.element(boundBy: 0).frame) clip1=\(clips.element(boundBy: 1).frame)")
         let beforeCapture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); beforeCapture.name = "centered-before"; beforeCapture.lifetime = .keepAlways; add(beforeCapture)
-        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.05))
+        let start = ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
         start.press(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: -80, dy: 0)))
         print("VIZ_CENTER_AFTER scroll=\(scroll.frame) time=\(time.label) clip0=\(clips.element(boundBy: 0).frame) clip1=\(clips.element(boundBy: 1).frame)")
         let afterCapture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); afterCapture.name = "centered-after"; afterCapture.lifetime = .keepAlways; add(afterCapture)
@@ -290,14 +292,14 @@ extension Viz60UITests {
         let after = clips.element(boundBy: 0).frame.minX
         XCTAssertEqual(after, before - 80, accuracy: 6, "The content must move under the fixed playhead")
         let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); capture.name = "centered-timeline"; capture.lifetime = .keepAlways; add(capture)
-        let right = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.05))
+        let right = ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
         right.press(forDuration: 0.15, thenDragTo: right.withOffset(CGVector(dx: 80, dy: 0)))
         expectation(for: NSPredicate { _, _ in
             let value = Double(time.label.replacingOccurrences(of: ",", with: ".").split(separator: " ").first ?? "") ?? -1
             return abs(value) <= 0.15
         }, evaluatedWith: nil); waitForExpectations(timeout: 30)
         let zoom = app.sliders["timeline.zoom"]; XCTAssertTrue(zoom.exists); zoom.adjust(toNormalizedSliderPosition: 1)
-        let zoomStart = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.05))
+        let zoomStart = ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
         zoomStart.press(forDuration: 0.15, thenDragTo: zoomStart.withOffset(CGVector(dx: -80, dy: 0)))
         expectation(for: NSPredicate { _, _ in
             let value = Double(time.label.replacingOccurrences(of: ",", with: ".").split(separator: " ").first ?? "") ?? -1
@@ -2778,6 +2780,10 @@ extension Viz60UITests {
         expectation(for: NSPredicate { _, _ in (layer.value as? String ?? "") != resized }, evaluatedWith: nil); waitForExpectations(timeout: 40)
         let initialTiming = ownedStaticTrack.value as? String ?? ""
         XCTAssertFalse(initialTiming.isEmpty)
+        let trackViewport = app.scrollViews["timeline.centeredScroll"]
+        print("VIZ60_JOURNEY_TRACK frame=\(ownedStaticTrack.frame) hittable=\(ownedStaticTrack.isHittable) viewport=\(trackViewport.frame) value=\(initialTiming)")
+        let trackCapture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        trackCapture.name = "journey-before-track-drag"; trackCapture.lifetime = .keepAlways; add(trackCapture)
         let trackPoint = ownedStaticTrack.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         requireOwned(); trackPoint.press(forDuration: 0.1, thenDragTo: trackPoint.withOffset(CGVector(dx: 25, dy: 0)))
         expectation(for: NSPredicate { _, _ in (ownedStaticTrack.value as? String ?? "") != initialTiming }, evaluatedWith: nil); waitForExpectations(timeout: 40)
