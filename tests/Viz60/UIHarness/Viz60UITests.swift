@@ -391,6 +391,8 @@ final class Viz60UITests: XCTestCase {
         app.terminate()
         app.launchArguments = []
         app.launch()
+        let resume = app.buttons["Resume quick trim"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 20)); resume.tap()
         XCTAssertTrue(preview.waitForExistence(timeout: 20), "Stored edit should reopen")
         XCTAssertEqual(start.value as? String, savedStart, "Start boundary should persist")
         XCTAssertEqual(end.value as? String, savedEnd, "End boundary should persist")
@@ -891,6 +893,8 @@ extension Viz60UITests {
         XCTAssertEqual(app.sliders["trim.start"].value as? String, beforeStart)
         XCTAssertEqual(app.sliders["trim.end"].value as? String, beforeEnd)
         app.terminate(); app.launchArguments = []; app.launch()
+        let resume = app.buttons["Resume quick trim"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 20)); resume.tap()
         XCTAssertTrue(preview.waitForExistence(timeout: 20), "Cancellation must not remove the project")
         XCTAssertEqual(app.sliders["trim.start"].value as? String, beforeStart)
         XCTAssertEqual(app.sliders["trim.end"].value as? String, beforeEnd)
@@ -1770,11 +1774,14 @@ extension Viz60UITests {
         alert.buttons["OK"].tap()
         // A rejected replacement must leave the restored edit usable immediately,
         // without relying on a second app relaunch to restore it.
+        let resume = app.buttons["Resume quick trim"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 20)); resume.tap()
         XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
         XCTAssertTrue((importButton.value as? String ?? "").hasPrefix(original))
         app.terminate(); app.launchArguments = []; app.launch()
         XCTAssertTrue(importButton.waitForExistence(timeout: 20))
         expectation(for: NSPredicate(format: "value BEGINSWITH %@", original), evaluatedWith: importButton); waitForExpectations(timeout: 30)
+        XCTAssertTrue(resume.waitForExistence(timeout: 20)); resume.tap()
         XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
     }
 }

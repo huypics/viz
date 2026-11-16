@@ -354,3 +354,5 @@ The centered timeline and initial selected-video/audio controls have simulator r
 ### Round 10.2 in progress
 
 Projects home, project-scoped storage, create/rename/duplicate/delete, search and thumbnail generation have initial simulator coverage; legacy timeline migration is not implemented and the earlier timeline remains separately accessible. Selected free Hugeicons have been integrated; coverage across all screens is incomplete. A direct timeline pinch has a focused playhead-preservation test. The full crop rectangle/rotation, refined filter browser, comprehensive visual QA and full product-journey gates remain open. See `QA/VIZ_10_2_EDITS_REFERENCE.md`.
+
+Round 10.2 final-source full regression remains NOT TESTED: the initial attempt was interrupted after a launch-navigation expectation failed (6 passed, 1 failed), and the corrected cancellation and adjacent recovery tests passed 4/4. Available storage is below the predeclared full-run budget. Project features, interaction coverage and product design remain incomplete; see `QA/VIZ_10_2_EDITS_REFERENCE.md`.
