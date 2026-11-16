@@ -22,12 +22,14 @@ struct TimelineClipView: View {
                                    start: clip.originalImage == nil ? clip.start.time : .zero,
                                    duration: clip.originalImage == nil ? clip.duration.time : CMTime(seconds: 3, preferredTimescale: 600))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
-            VStack {
-                Text("Clip \(index + 1)")
-                Text("\(max(0.1, clip.timelineDuration.seconds + Double(rightDelta - leftDelta) * secondsPerPoint), specifier: "%.1f") s").font(.caption)
-            }.padding(3).background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 5)).allowsHitTesting(false)
+            Text("\(max(0.1, clip.timelineDuration.seconds + Double(rightDelta - leftDelta) * secondsPerPoint), specifier: "%.1f") s")
+                .font(.caption2.weight(.semibold)).monospacedDigit()
+                .padding(.horizontal, 5).padding(.vertical, 2)
+                .background(.black.opacity(0.65), in: Capsule())
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(5).allowsHitTesting(false).accessibilityHidden(true)
             if selected { RoundedRectangle(cornerRadius: 8).stroke(VizWorkspaceStyle.accent, lineWidth: 2).allowsHitTesting(false) }
-            if targeted { Rectangle().fill(Color.mint).frame(width: 3).frame(maxWidth: .infinity, alignment: .leading).allowsHitTesting(false) }
+            if targeted { Rectangle().fill(VizWorkspaceStyle.accent).frame(width: 3).frame(maxWidth: .infinity, alignment: .leading).allowsHitTesting(false) }
             if selected {
                 HStack(spacing: 0) {
                     handle(start: true).offset(x: leftDelta)
@@ -50,7 +52,7 @@ struct TimelineClipView: View {
         .accessibilityAddTraits(.isButton)
     }
     private func handle(start: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 3).fill(Color.mint).frame(width: 5, height: 42)
+        RoundedRectangle(cornerRadius: 3).fill(VizWorkspaceStyle.accent).frame(width: 5, height: 42)
             // The two targets must remain inside short clips; two fixed 44 pt
             // views overflow the clip and can send a trim to its neighbor.
             .frame(width: min(44, max(1, width / 2)), height: 70).contentShape(Rectangle())

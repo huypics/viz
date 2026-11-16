@@ -34,8 +34,8 @@ private struct VizToolLabel: View {
 private struct WorkspaceToolStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.lineLimit(1).padding(.horizontal, 12).frame(minHeight: 44)
-            .background(VizWorkspaceStyle.surface.opacity(configuration.isPressed ? 0.65 : 1), in: RoundedRectangle(cornerRadius: VizWorkspaceStyle.corner))
+        configuration.label.lineLimit(1).padding(.horizontal, 8).frame(minHeight: 52)
+            .background(configuration.isPressed ? VizWorkspaceStyle.surface : .clear, in: RoundedRectangle(cornerRadius: VizWorkspaceStyle.corner))
             .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.35))
             .contentShape(Rectangle())
     }
@@ -221,7 +221,7 @@ struct TimelineEditorView: View {
                 // Reserve room for the ruler and up to two complete layer
                 // rows. Additional layers scroll within the viewport.
                 .frame(height: min(200, 100 + CGFloat(min(2, model.project.audio.count + (model.project.overlays ?? []).count)) * 50))
-                .overlay { Rectangle().fill(.white).frame(width: 2).allowsHitTesting(false).accessibilityHidden(true) }
+                .overlay { Rectangle().fill(VizWorkspaceStyle.accent).frame(width: 2).allowsHitTesting(false).accessibilityHidden(true) }
 
                 if let selected = model.project.clips.first(where: { $0.id == model.selected }), selected.originalImage != nil {
                     HStack {
