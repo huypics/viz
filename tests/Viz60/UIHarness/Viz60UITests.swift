@@ -15,9 +15,9 @@ final class Viz60UITests: XCTestCase {
         emptyShot.name = "projects-empty"; emptyShot.lifetime = .keepAlways; add(emptyShot)
         let create = app.buttons["projects.new"]
         XCTAssertTrue(create.waitForExistence(timeout: 10)); create.tap()
-        let name = app.alerts.textFields.firstMatch
+        let name = app.textFields["projects.create.name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5)); name.tap(); name.typeText("North")
-        app.alerts.buttons["Create"].tap()
+        app.buttons["projects.create.confirm"].tap()
         let identity = app.staticTexts["timeline.test.projectID"]
         XCTAssertTrue(identity.waitForExistence(timeout: 20)); let originalID = identity.label
         XCTAssertNotNil(UUID(uuidString: originalID))
@@ -70,9 +70,9 @@ final class Viz60UITests: XCTestCase {
         let projects = app.buttons["projects.new"]
         XCTAssertTrue(projects.waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["projects.new"].waitForExistence(timeout: 10)); app.buttons["projects.new"].tap()
-        let name = app.alerts.textFields.firstMatch
+        let name = app.textFields["projects.create.name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5)); name.tap(); name.typeText("Media original")
-        app.alerts.buttons["Create"].tap()
+        app.buttons["projects.create.confirm"].tap()
         let identity = app.staticTexts["timeline.test.projectID"]
         XCTAssertTrue(identity.waitForExistence(timeout: 20)); let originalID = identity.label
         let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
@@ -2751,9 +2751,9 @@ extension Viz60UITests {
         if catalog {
             let create = app.buttons["projects.new"]
             XCTAssertTrue(create.waitForExistence(timeout: 20)); create.tap()
-            let name = app.alerts.textFields.firstMatch
+            let name = app.textFields["projects.create.name"]
             XCTAssertTrue(name.waitForExistence(timeout: 10)); name.tap(); name.typeText("Mixed media")
-            app.alerts.buttons["Create"].tap()
+            app.buttons["projects.create.confirm"].tap()
             let identity = app.staticTexts["timeline.test.projectID"]
             XCTAssertTrue(identity.waitForExistence(timeout: 20)); expectedProject = identity.label
             XCTAssertNotNil(UUID(uuidString: expectedProject)); XCTAssertNotEqual(expectedProject.uppercased(), testNamespace.uppercased())

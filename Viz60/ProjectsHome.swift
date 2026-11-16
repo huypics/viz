@@ -7,7 +7,6 @@ struct ProjectsHome: View {
     @State private var entries: [VizProjectCatalog.Entry] = []
     @State private var search = ""
     @State private var sortByName = false
-    @State private var newName = ""
     @State private var creating = false
     @State private var renaming: VizProjectCatalog.Entry?
     @State private var deleting: VizProjectCatalog.Entry?
@@ -26,7 +25,7 @@ struct ProjectsHome: View {
                     Text("Your stories, in progress").font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button { newName = ""; creating = true } label: {
+                Button { creating = true } label: {
                     Label { Text("New project") } icon: { VizIcon.add.image.resizable().scaledToFit().frame(width: 18, height: 18) }
                         .font(.subheadline.weight(.semibold))
                 }.buttonStyle(.borderedProminent).tint(VizWorkspaceStyle.accent)
@@ -94,12 +93,13 @@ struct ProjectsHome: View {
         .navigationDestination(item: $newlyCreated) { item in
             TimelineEditorView(directory: catalog.directory(for: item.id), projectID: item.id)
         }
-        .alert("New project", isPresented: $creating) {
-            TextField("Project name", text: $newName)
-            Button("Cancel", role: .cancel) { }
-            Button("Create") {
-                do { newlyCreated = try catalog.create(name: newName); refresh() }
-                catch { self.error = error.localizedDescription }
+        .sheet(isPresented: $creating) {
+            ProjectCreateSheet { name in
+                let entry = try catalog.create(name: name)
+                refresh()
+                return entry
+            } created: { entry in
+                newlyCreated = entry
             }
         }
         .sheet(item: $renaming) { entry in
@@ -118,6 +118,37 @@ struct ProjectsHome: View {
     }
     private func refresh() { do { entries = try catalog.list() } catch { self.error = error.localizedDescription } }
     private func perform(_ action: () throws -> Void) { do { try action(); refresh() } catch { self.error = error.localizedDescription } }
+}
+
+private struct ProjectCreateSheet: View {
+    let create: (String) throws -> VizProjectCatalog.Entry
+    let created: (VizProjectCatalog.Entry) -> Void
+    @State private var name = ""
+    @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Project name", text: $name)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("projects.create.name")
+            }
+            .navigationTitle("New project").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create") {
+                        do { let entry = try create(name); dismiss(); created(entry) }
+                        catch { self.error = error.localizedDescription }
+                    }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("projects.create.confirm")
+                }
+            }
+            .alert("Unable to create project", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK") { error = nil }
+            } message: { Text(error ?? "") }
+        }.presentationDetents([.medium, .large])
+    }
 }
 
 private struct ProjectThumbnail: View {
