@@ -9,8 +9,13 @@ import Foundation
               abs(project.clips[0].timelineDuration.seconds - 3) < 0.0001 else { fatalError("Older project timing changed") }
         project.clips[0].speed = 2
         project.clips[0].framing = ClipFraming(fill: true, zoom: 1.5, x: 0.2, y: -0.1)
+        let previousFraming = #"{"fill":true,"zoom":1.5,"x":0.2,"y":-0.1}"#
+        let decodedPrevious = try JSONDecoder().decode(ClipFraming.self, from: Data(previousFraming.utf8))
+        guard decodedPrevious.rotationQuarterTurns == nil, decodedPrevious.isValid else { fatalError("Older framing did not decode") }
+        project.clips[0].framing?.rotationQuarterTurns = 1
         let restored = try JSONDecoder().decode(TimelineProject.self, from: JSONEncoder().encode(project))
-        guard restored == project, abs(restored.clips[0].timelineDuration.seconds - 1.5) < 0.0001 else { fatalError("New project state did not round-trip") }
+        guard restored == project, restored.clips[0].framing?.rotationQuarterTurns == 1,
+              abs(restored.clips[0].timelineDuration.seconds - 1.5) < 0.0001 else { fatalError("New project state did not round-trip") }
         print("PASS legacy defaults and speed/framing project round trip")
     }
 }

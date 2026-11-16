@@ -813,6 +813,12 @@ private struct ClipFramingSheet: View {
                 control("Zoom", value: $draft.zoom, range: 1...3, id: "clip.frame.zoom")
                 control("Horizontal position", value: $draft.x, range: -1...1, id: "clip.frame.x")
                 control("Vertical position", value: $draft.y, range: -1...1, id: "clip.frame.y")
+                Button("Rotate 90°") {
+                    let turns = ((draft.rotationQuarterTurns ?? 0) + 1) % 4
+                    draft.rotationQuarterTurns = turns == 0 ? nil : turns
+                }.frame(maxWidth: .infinity, minHeight: 44)
+                    .accessibilityValue("\((draft.rotationQuarterTurns ?? 0) * 90) degrees")
+                    .accessibilityIdentifier("clip.frame.rotate")
                 Button("Reset framing") { draft = ClipFraming() }.accessibilityIdentifier("clip.frame.reset")
                     .frame(maxWidth: .infinity, minHeight: 44)
                 }.padding()

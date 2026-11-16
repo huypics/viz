@@ -21,8 +21,11 @@ struct ClipFraming: Codable, Equatable {
     var zoom: Double = 1
     var x: Double = 0
     var y: Double = 0
+    /// Clockwise quarter turns, applied after the source's orientation metadata.
+    /// Optional so projects written before rotation support remain readable.
+    var rotationQuarterTurns: Int? = nil
     var isValid: Bool {
-        zoom.isFinite && (1...3).contains(zoom) && x.isFinite && (-1...1).contains(x) && y.isFinite && (-1...1).contains(y)
+        zoom.isFinite && (1...3).contains(zoom) && x.isFinite && (-1...1).contains(x) && y.isFinite && (-1...1).contains(y) && (0...3).contains(rotationQuarterTurns ?? 0)
     }
 }
 struct ProjectClip: Codable, Identifiable, Equatable {

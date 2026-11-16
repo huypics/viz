@@ -68,7 +68,7 @@ final class EffectCompositor: NSObject, AVVideoCompositing {
                 let settings = instruction.settings
                 let source = MTIImage(cvPixelBuffer: input, alphaType: .alphaIsOne)
                 let transform = instruction.transform
-                let oriented: MTIImage
+                var oriented: MTIImage
                 if transform.isIdentity { oriented = source }
                 else {
                     // AVFoundation uses a top-left image basis; MetalPetal's
@@ -80,6 +80,16 @@ final class EffectCompositor: NSObject, AVVideoCompositing {
                     filter.transform = CATransform3DMakeAffineTransform(matrix)
                     filter.viewport = filter.minimumEnclosingViewport
                     guard let result = filter.outputImage else { throw VideoEffects.EffectError.noSource }
+                    oriented = result
+                }
+                let quarterTurns = instruction.framing.rotationQuarterTurns ?? 0
+                guard (0...3).contains(quarterTurns) else { throw VideoEffects.EffectError.noSource }
+                if quarterTurns != 0 {
+                    let rotate = MTITransformFilter()
+                    rotate.inputImage = oriented
+                    rotate.transform = CATransform3DMakeRotation(-CGFloat(quarterTurns) * .pi / 2, 0, 0, 1)
+                    rotate.viewport = rotate.minimumEnclosingViewport
+                    guard let result = rotate.outputImage else { throw VideoEffects.EffectError.noSource }
                     oriented = result
                 }
                 let adjusted = oriented.adjusting(brightness: settings.brightness)
