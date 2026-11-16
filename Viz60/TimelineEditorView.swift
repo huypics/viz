@@ -211,23 +211,25 @@ struct TimelineEditorView: View {
                     HStack(spacing: 8) {
                         if let selected = model.project.clips.first(where: { $0.id == model.selected }) {
                         Button { Task { await model.splitSelected() } } label: { Label("Split", systemImage: "scissors") }.disabled(!model.canSplit || model.busy)
-                        Button { Task { await model.deleteSelected() } } label: { Label("Delete", systemImage: "trash") }.disabled(model.project.clips.count < 2 || model.busy)
-                        Button { if let id = model.selected { Task { await model.move(id, by: -1) } } } label: { Label("Earlier", systemImage: "arrow.left") }.disabled(!model.canMoveEarlier || model.busy).accessibilityLabel("Move earlier")
-                        Button { if let id = model.selected { Task { await model.move(id, by: 1) } } } label: { Label("Later", systemImage: "arrow.right") }.disabled(!model.canMoveLater || model.busy).accessibilityLabel("Move later")
-                        if selected.originalImage == nil {
-                            Button { Task { await model.duplicateSelected() } } label: { Label("Duplicate", systemImage: "plus.square.on.square") }.disabled(model.busy)
-                        }
-                    Button { model.focusSelectedClip(); adjusting = true } label: { Label("Adjust", systemImage: "slider.horizontal.3") }
-                        .disabled(model.selected == nil || model.busy)
-                        .accessibilityLabel("Adjust selected clip")
-                        .accessibilityIdentifier("timeline.adjust")
-                    Button {
-                        if let clip = model.project.clips.first(where: { $0.id == model.selected }) { model.player.pause(); model.focusSelectedClip(); framingClip = clip }
-                    } label: { Label("Frame", systemImage: "crop") }.disabled(model.selected == nil || model.busy).accessibilityIdentifier("timeline.frame")
+                    Button { precisionTrimClip = selected } label: { Label("Trim", systemImage: "slider.horizontal.below.rectangle") }
+                        .disabled(model.busy).accessibilityIdentifier("timeline.tool.trim")
                     if selected.originalImage == nil {
                         Button { speedClip = selected } label: { Label("Speed", systemImage: "speedometer") }
                             .disabled(model.busy).accessibilityIdentifier("timeline.speed")
                     }
+                    Button {
+                        if let clip = model.project.clips.first(where: { $0.id == model.selected }) { model.player.pause(); model.focusSelectedClip(); framingClip = clip }
+                    } label: { Label("Frame", systemImage: "crop") }.disabled(model.selected == nil || model.busy).accessibilityIdentifier("timeline.frame")
+                    Button { model.focusSelectedClip(); adjusting = true } label: { Label("Adjust", systemImage: "slider.horizontal.3") }
+                        .disabled(model.selected == nil || model.busy)
+                        .accessibilityLabel("Adjust selected clip")
+                        .accessibilityIdentifier("timeline.adjust")
+                        if selected.originalImage == nil {
+                            Button { Task { await model.duplicateSelected() } } label: { Label("Duplicate", systemImage: "plus.square.on.square") }.disabled(model.busy)
+                        }
+                        Button { if let id = model.selected { Task { await model.move(id, by: -1) } } } label: { Label("Earlier", systemImage: "arrow.left") }.disabled(!model.canMoveEarlier || model.busy).accessibilityLabel("Move earlier")
+                        Button { if let id = model.selected { Task { await model.move(id, by: 1) } } } label: { Label("Later", systemImage: "arrow.right") }.disabled(!model.canMoveLater || model.busy).accessibilityLabel("Move later")
+                        Button { Task { await model.deleteSelected() } } label: { Label("Delete", systemImage: "trash") }.disabled(model.project.clips.count < 2 || model.busy)
                         }
                     if let id = selectedOverlay, let layer = model.project.overlays?.first(where: { $0.id == id }) {
                         Button { editingOverlay = layer } label: { Label("Edit", systemImage: "slider.horizontal.3") }.accessibilityLabel("Edit overlay")

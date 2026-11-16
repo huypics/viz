@@ -326,12 +326,16 @@ extension Viz60UITests {
         XCTAssertTrue(app.buttons["timeline.frame"].exists)
         let toolbar = app.scrollViews["timeline.contextTools"]
         XCTAssertTrue(toolbar.waitForExistence(timeout: 10))
-        for name in ["Split", "Delete", "Move earlier", "Move later"] {
+        for name in ["Split", "timeline.tool.trim", "timeline.speed", "timeline.frame"] {
             let button = app.buttons[name]
             XCTAssertTrue(button.exists)
             XCTAssertTrue(toolbar.frame.contains(button.frame), "The initial contextual action \(name) must be fully visible")
         }
+        for name in ["Delete", "Move earlier", "Move later"] { XCTAssertTrue(app.buttons[name].exists) }
         let after = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); after.name = "workspace-video-selected"; after.lifetime = .keepAlways; add(after)
+        app.buttons["timeline.tool.trim"].tap()
+        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10), "Trim must open the precision editor")
+        app.buttons["Cancel"].tap()
     }
     func testPrecisionTrimShortClipUndoAndReopen() throws {
         let app = makeApp(); app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60TimelineTestID", testNamespace]; app.launch()
