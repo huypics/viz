@@ -259,12 +259,12 @@ struct TimelineEditorView: View {
                         Button { Task { await model.deleteSelected() } } label: { VizToolLabel(title: "Delete", icon: .delete) }.disabled(model.project.clips.count < 2 || model.busy)
                         }
                     if let id = selectedOverlay, let layer = model.project.overlays?.first(where: { $0.id == id }) {
-                        Button { editingOverlay = layer } label: { Label("Edit", systemImage: "slider.horizontal.3") }.accessibilityLabel("Edit overlay")
+                        Button { editingOverlay = layer } label: { VizToolLabel(title: "Edit", icon: .adjust) }.accessibilityLabel("Edit overlay")
                         Button { Task { await model.duplicateOverlay(id) } } label: { VizToolLabel(title: "Duplicate", icon: .duplicate) }.disabled(model.busy).accessibilityLabel("Duplicate overlay")
                         Button(role: .destructive) { overlayToDelete = layer } label: { VizToolLabel(title: "Delete", icon: .delete) }.disabled(model.busy).accessibilityLabel("Delete overlay")
                     }
                     if let id = selectedAudio, let audio = model.project.audio.first(where: { $0.id == id }) {
-                        Button { editingAudio = audio } label: { Label("Mix", systemImage: "slider.horizontal.3") }
+                        Button { editingAudio = audio } label: { VizToolLabel(title: "Mix", icon: .adjust) }
                             .disabled(model.busy).accessibilityLabel("Edit selected audio")
                             .accessibilityIdentifier("timeline.audio.edit")
                         Button {
