@@ -676,6 +676,8 @@ extension Viz60UITests {
         XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
         print("VIZ60_SIMILAR_NAME_NAMESPACE \(testNamespace)")
         app.terminate(); app.launch()
+        let resume = app.buttons["Resume quick trim"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 20)); resume.tap()
         XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
     }
     // Exercise the system picker's supported List-view filename path, including
@@ -702,6 +704,8 @@ extension Viz60UITests {
         XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
         print("VIZ60_LIST_NAMESPACE \(testNamespace)")
         app.terminate(); app.launch()
+        let resume = app.buttons["Resume quick trim"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 20)); resume.tap()
         XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
         // Restore the disposable picker's original Icons presentation so
         // subsequent diagnostics exercise their intended picker state.
