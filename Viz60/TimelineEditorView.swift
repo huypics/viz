@@ -19,7 +19,7 @@ enum VizIcon: String {
     case audio = "music-note-01", image = "image-01", add = "add-01", undo = "undo-02", redo = "redo-02"
     case play = "play", pause = "pause", film = "film-01", more = "more-horizontal"
     case earlier = "arrow-left-01", later = "arrow-right-01", volume = "volume-01", mute = "volume-off"
-    case layers = "layers-01", done = "tick-01"
+    case layers = "layers-01", done = "tick-01", zoom = "zoom-in-area"
     var image: Image { Image("huge-" + rawValue).renderingMode(.template) }
 }
 
@@ -93,6 +93,7 @@ struct TimelineEditorView: View {
     @State private var photosImporting = false
     @State private var photoImportTask: Task<Void, Never>?
     @State private var pointsPerSecond = 40.0
+    @State private var showingTimelineZoom = false
     @State private var timelineViewportWidth: CGFloat = 0
     @State private var adjusting = false
     @State private var framingClip: ProjectClip?
@@ -143,23 +144,29 @@ struct TimelineEditorView: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                HStack {
-                    Text("\(model.playhead, specifier: "%.1f") s").font(.caption.monospacedDigit()).frame(width: 72, alignment: .leading).accessibilityIdentifier("timeline.time")
+                HStack(spacing: 4) {
+                    Text("\(model.playhead, specifier: "%.1f") s").font(.caption.monospacedDigit()).frame(width: 50, alignment: .leading).accessibilityIdentifier("timeline.time")
                     TimelinePlayheadSlider(position: model.playhead, duration: model.timelineDuration,
                                            onSeek: model.seek, onTrackingChanged: model.setScrubbing)
                         .frame(height: 44)
-                }
-                // Keep editing controls near the thumb on taller displays.
-                // On compact displays this spacer collapses before controls do.
-                Spacer(minLength: 0)
-                HStack(spacing: 8) {
-                    Text("Timeline").font(.headline)
-                    Text("−").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
-                    Slider(value: $pointsPerSecond, in: 25...100)
-                        .accessibilityLabel("Timeline zoom")
-                        .accessibilityIdentifier("timeline.zoom")
-                        .frame(minWidth: 60)
-                    Text("+").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Button { showingTimelineZoom = true } label: {
+                        VizIcon.zoom.image.resizable().scaledToFit().frame(width: 20, height: 20)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Timeline zoom")
+                    .accessibilityValue("\(Int((pointsPerSecond / 40 * 100).rounded())) percent")
+                    .accessibilityIdentifier("timeline.zoom.open")
+                    .popover(isPresented: $showingTimelineZoom) {
+                        VStack(spacing: 12) {
+                            Text("Timeline zoom").font(.headline)
+                            Slider(value: $pointsPerSecond, in: 25...100)
+                                .accessibilityLabel("Timeline zoom")
+                                .accessibilityIdentifier("timeline.zoom")
+                            Button("Done") { showingTimelineZoom = false }
+                                .accessibilityIdentifier("timeline.zoom.done")
+                        }.padding().frame(width: 250)
+                            .presentationCompactAdaptation(.popover)
+                    }
                     Button {
                         precisionTrimClip = model.project.clips.first(where: { $0.id == model.selected })
                     } label: {
@@ -178,6 +185,7 @@ struct TimelineEditorView: View {
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }.disabled(model.busy).accessibilityLabel("Canvas").accessibilityIdentifier("timeline.canvas")
                 }
+                Spacer(minLength: 0)
                 CenteredTimelineViewport(time: model.playhead, duration: model.timelineDuration,
                                          pointsPerSecond: pointsPerSecond,
                                          contentHeight: CGFloat(70 + (model.project.audio.count + (model.project.overlays ?? []).count) * 46),

@@ -134,7 +134,7 @@ final class Viz60UITests: XCTestCase {
         let time = app.staticTexts["timeline.time"]
         func seconds() -> Double? { Double(time.label.replacingOccurrences(of: ",", with: ".").components(separatedBy: " ").first ?? "") }
         let before = try XCTUnwrap(seconds())
-        let zoom = app.sliders["timeline.zoom"]; XCTAssertTrue(zoom.exists); let initial = zoom.value as? String
+        let zoom = app.buttons["timeline.zoom.open"]; XCTAssertTrue(zoom.exists); let initial = zoom.value as? String
         let timeline = app.scrollViews["timeline.centeredScroll"]
         XCTAssertTrue(timeline.waitForExistence(timeout: 10)); timeline.pinch(withScale: 1.6, velocity: 1)
         expectation(for: NSPredicate { _, _ in (zoom.value as? String) != initial }, evaluatedWith: nil); waitForExpectations(timeout: 10)
@@ -143,6 +143,14 @@ final class Viz60UITests: XCTestCase {
         timeline.pinch(withScale: 0.65, velocity: -1)
         expectation(for: NSPredicate { _, _ in (zoom.value as? String) != enlarged }, evaluatedWith: nil); waitForExpectations(timeout: 10)
         XCTAssertEqual(try XCTUnwrap(seconds()), before, accuracy: 0.15)
+    }
+
+    private func adjustTimelineZoom(_ app: XCUIApplication, to value: CGFloat) {
+        let open = app.buttons["timeline.zoom.open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 10)); open.tap()
+        let zoom = app.sliders["timeline.zoom"]
+        XCTAssertTrue(zoom.waitForExistence(timeout: 10)); zoom.adjust(toNormalizedSliderPosition: value)
+        app.buttons["timeline.zoom.done"].tap()
     }
 
     private func makeApp() -> XCUIApplication {
@@ -438,7 +446,7 @@ extension Viz60UITests {
             let value = Double(time.label.replacingOccurrences(of: ",", with: ".").split(separator: " ").first ?? "") ?? -1
             return abs(value) <= 0.15
         }, evaluatedWith: nil); waitForExpectations(timeout: 30)
-        let zoom = app.sliders["timeline.zoom"]; XCTAssertTrue(zoom.exists); zoom.adjust(toNormalizedSliderPosition: 1)
+        adjustTimelineZoom(app, to: 1)
         let zoomStart = ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
         zoomStart.press(forDuration: 0.15, thenDragTo: zoomStart.withOffset(CGVector(dx: -80, dy: 0)))
         expectation(for: NSPredicate { _, _ in
@@ -1546,8 +1554,7 @@ extension Viz60UITests {
         let undo = app.buttons["Undo"], redo = app.buttons["Redo"]
         undo.tap(); expectation(for: NSPredicate(format: "count == 4"), evaluatedWith: clips); waitForExpectations(timeout: 30)
         redo.tap(); expectation(for: NSPredicate(format: "count == 5"), evaluatedWith: clips); waitForExpectations(timeout: 30)
-        let zoom = app.sliders["timeline.zoom"]
-        XCTAssertTrue(zoom.waitForExistence(timeout: 10)); zoom.adjust(toNormalizedSliderPosition: 0.65)
+        adjustTimelineZoom(app, to: 0.65)
         let preview = app.images["timeline.preview.frame"], timelineTime = app.staticTexts["timeline.time"]
         for value in [0.1, 0.4, 0.7, 0.9] {
             slider.adjust(toNormalizedSliderPosition: value)
@@ -3056,8 +3063,7 @@ extension Viz60UITests {
         requireOwned(); overlayEndPoint.press(forDuration: 0.1, thenDragTo: overlayEndPoint.withOffset(CGVector(dx: -15, dy: 0)))
         expectation(for: NSPredicate { _, _ in (ownedStaticTrack.value as? String ?? "") != movedTiming }, evaluatedWith: nil); waitForExpectations(timeout: 40)
         requireOwned()
-        let zoom = app.sliders["timeline.zoom"]
-        XCTAssertTrue(zoom.waitForExistence(timeout: 10)); zoom.adjust(toNormalizedSliderPosition: 0.65)
+        adjustTimelineZoom(app, to: 0.65)
         // Deselect through the production control before parity captures so
         // editing handles are not mistaken for rendered video content.
         let deselect = app.buttons["overlay.canvas.deselect"]
