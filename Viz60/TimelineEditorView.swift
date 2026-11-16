@@ -490,11 +490,12 @@ struct TimelineEditorView: View {
         }
         .sheet(isPresented: $adjusting) {
             if let clip = model.project.clips.first(where: { $0.id == model.selected }) {
-                ClipAdjustmentsSheet(clip: clip,
+                ClipAdjustmentsSheet(clip: clip, player: model.player, previewState: model.stillPreview,
+                    isPlaying: model.isPlaying, canvas: model.project.canvas?.size,
                     preview: { model.previewAdjustments(clip.id, $0) },
                     cancel: { model.discardAdjustmentDraft(clip.id) },
                     apply: { values in Task { await model.setAdjustments(clip.id, values) } })
-                    .presentationDetents([.medium, .large])
+                    .presentationDetents([.large])
             }
         }
         .fileImporter(isPresented: $pickingVideo, allowedContentTypes: [.movie]) { result in Task { await model.add(result, audio: false) } }
@@ -885,19 +886,35 @@ private struct FramingGestureControl: UIViewRepresentable {
 
 private struct ClipAdjustmentsSheet: View {
     let clip: ProjectClip
+    let player: AVPlayer
+    @ObservedObject var previewState: TimelineStillPreview
+    let isPlaying: Bool
+    let canvas: CGSize?
     let preview: (ClipAdjustments) -> Void
     let cancel: () -> Void
     let apply: (ClipAdjustments) -> Void
     @State private var draft: ClipAdjustments
     @State private var applied = false
     @Environment(\.dismiss) private var dismiss
-    init(clip: ProjectClip, preview: @escaping (ClipAdjustments) -> Void, cancel: @escaping () -> Void, apply: @escaping (ClipAdjustments) -> Void) {
-        self.clip = clip; self.preview = preview; self.cancel = cancel; self.apply = apply
+    init(clip: ProjectClip, player: AVPlayer, previewState: TimelineStillPreview, isPlaying: Bool, canvas: CGSize?, preview: @escaping (ClipAdjustments) -> Void, cancel: @escaping () -> Void, apply: @escaping (ClipAdjustments) -> Void) {
+        self.clip = clip; self.player = player; self.previewState = previewState; self.isPlaying = isPlaying; self.canvas = canvas
+        self.preview = preview; self.cancel = cancel; self.apply = apply
         _draft = State(initialValue: clip.adjustments ?? ClipAdjustments())
     }
     var body: some View {
         NavigationStack {
             Form {
+                ZStack {
+                    Color.black
+                    VideoPlayer(player: player).allowsHitTesting(false)
+                    TimelineStillPreviewOverlay(preview: previewState, player: player, isPlaying: isPlaying, showsPlayControl: false)
+                        .allowsHitTesting(false)
+                }
+                .aspectRatio(canvas.map { $0.width / max(1, $0.height) } ?? 1, contentMode: .fit)
+                .frame(maxHeight: 200)
+                .frame(maxWidth: .infinity)
+                .listRowInsets(EdgeInsets())
+                .accessibilityLabel("Adjustment preview")
                 HStack {
                     Text("Enable adjustments")
                     Spacer()
@@ -909,6 +926,8 @@ private struct ClipAdjustmentsSheet: View {
                 adjustment("Saturation", value: $draft.saturation, range: 0...2, id: "clip.effect.saturation")
             }
             .navigationTitle("Adjust clip")
+            .navigationBarTitleDisplayMode(.inline)
+            .tint(VizWorkspaceStyle.accent)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Apply") { applied = true; apply(draft); dismiss() }.accessibilityIdentifier("clip.effect.apply") }
