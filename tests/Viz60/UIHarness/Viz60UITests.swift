@@ -41,6 +41,13 @@ final class Viz60UITests: XCTestCase {
         rename.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count) + "South")
         app.buttons["projects.rename.save"].tap()
         XCTAssertTrue(app.staticTexts["South"].waitForExistence(timeout: 10))
+        let sort = app.buttons["projects.sort"]
+        XCTAssertTrue(sort.exists); sort.tap(); app.buttons["Name"].tap()
+        XCTAssertLessThan(app.buttons["projects.open." + originalID].frame.minX,
+                          app.buttons["projects.open." + copyID].frame.minX)
+        sort.tap(); app.buttons["Recently edited"].tap()
+        XCTAssertLessThan(app.buttons["projects.open." + copyID].frame.minX,
+                          app.buttons["projects.open." + originalID].frame.minX)
         XCTAssertTrue(app.buttons["projects.open." + originalID].exists)
         app.buttons["projects.open." + originalID].tap()
         XCTAssertTrue(identity.waitForExistence(timeout: 20)); XCTAssertEqual(identity.label, originalID)

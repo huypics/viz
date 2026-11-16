@@ -6,6 +6,7 @@ struct ProjectsHome: View {
     private let catalog = VizProjectCatalog()
     @State private var entries: [VizProjectCatalog.Entry] = []
     @State private var search = ""
+    @State private var sortByName = false
     @State private var newName = ""
     @State private var creating = false
     @State private var renaming: VizProjectCatalog.Entry?
@@ -14,7 +15,8 @@ struct ProjectsHome: View {
     @State private var newlyCreated: VizProjectCatalog.Entry?
     @State private var error: String?
     private var visible: [VizProjectCatalog.Entry] {
-        search.isEmpty ? entries : entries.filter { $0.name.localizedCaseInsensitiveContains(search) }
+        let matches = search.isEmpty ? entries : entries.filter { $0.name.localizedCaseInsensitiveContains(search) }
+        return sortByName ? matches.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } : matches
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -40,6 +42,18 @@ struct ProjectsHome: View {
                 Spacer()
             } else {
                 TextField("Search projects", text: $search).textFieldStyle(.roundedBorder).accessibilityIdentifier("projects.search")
+                HStack {
+                    Text("Your projects").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Menu {
+                        Button("Recently edited") { sortByName = false }
+                        Button("Name") { sortByName = true }
+                    } label: {
+                        Text(sortByName ? "Name" : "Recent")
+                            .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            .frame(minHeight: 44)
+                    }.accessibilityLabel("Sort projects").accessibilityIdentifier("projects.sort")
+                }
                 ScrollView {
                     if visible.isEmpty {
                         Text("No projects match your search")
