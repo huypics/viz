@@ -346,3 +346,7 @@ Round 10 redo final-source checkpoint `5eec978` ran 80 tests: 78 passed, two Fil
 Round 10 redo checkpoint `5d83484` completed 80 UI tests: 78 passed, two Files Icons-view filename cases failed, none skipped. Three-row visibility and non-overlap received focused three-size coverage; the full requested design and product journey remain incomplete. UI/UX, engine stabilization and device/release readiness are **NOT ACCEPTED**. See `QA/VIZ_60_ROUND_10_REDO.md`.
 
 Round 10 redo checkpoint `42a7b0c` ran 80 tests: 78 passed, two Files Icons-view filename cases failed, none skipped. Three-size focused toolbar containment passed, but the requested complete UI/UX and full product journey remain incomplete. Engine and device/release readiness are also NOT ACCEPTED. See `QA/VIZ_60_ROUND_10_REDO.md`.
+
+### Round 10 redo status (bd97db8)
+
+The centered timeline and initial selected-video/audio controls have simulator regression coverage; they do not complete the requested product redesign. Project entry, full crop and rotation interaction, discoverable contextual tools, full filter browser and the complete picker-to-export journey remain feature/verification gaps. Final-source simulator regression: 78/80 passed, with the two known Icons-view filename failures unresolved. Multi-state accessibility and physical-device acceptance remain unverified. See `QA/VIZ_60_ROUND_10_REDO.md` for measurements and evidence.
