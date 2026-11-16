@@ -601,6 +601,8 @@ private struct VisualOverlaySheet: View {
             }
             .scrollDismissesKeyboard(.immediately)
             .navigationTitle("Overlay")
+            .navigationBarTitleDisplayMode(.inline)
+            .tint(VizWorkspaceStyle.accent)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -643,20 +645,28 @@ private struct AudioMixSheet: View {
         NavigationStack {
             Form {
                 Toggle("Mute", isOn: $draft.muted).accessibilityIdentifier("audio.mix.mute")
-                Text("Volume: \(Int(draft.volume * 100))%")
-                TimelinePlayheadSlider(position: Double(draft.volume), duration: 1,
-                                       onSeek: { draft.volume = Float($0) }, onTrackingChanged: { _ in },
-                                       identifier: "audio.mix.volume").frame(height: 44)
-                Text("Fade in: \(draft.fadeIn, specifier: "%.1f") s")
-                TimelinePlayheadSlider(position: draft.fadeIn, duration: max(0.01, duration / 2),
-                                       onSeek: { draft.fadeIn = $0 }, onTrackingChanged: { _ in },
-                                       identifier: "audio.mix.fadeIn").frame(height: 44)
-                Text("Fade out: \(draft.fadeOut, specifier: "%.1f") s")
-                TimelinePlayheadSlider(position: draft.fadeOut, duration: max(0.01, duration / 2),
-                                       onSeek: { draft.fadeOut = $0 }, onTrackingChanged: { _ in },
-                                       identifier: "audio.mix.fadeOut").frame(height: 44)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Volume: \(Int(draft.volume * 100))%")
+                    TimelinePlayheadSlider(position: Double(draft.volume), duration: 1,
+                                           onSeek: { draft.volume = Float($0) }, onTrackingChanged: { _ in },
+                                           identifier: "audio.mix.volume").frame(height: 44)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Fade in: \(draft.fadeIn, specifier: "%.1f") s")
+                    TimelinePlayheadSlider(position: draft.fadeIn, duration: max(0.01, duration / 2),
+                                           onSeek: { draft.fadeIn = $0 }, onTrackingChanged: { _ in },
+                                           identifier: "audio.mix.fadeIn").frame(height: 44)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Fade out: \(draft.fadeOut, specifier: "%.1f") s")
+                    TimelinePlayheadSlider(position: draft.fadeOut, duration: max(0.01, duration / 2),
+                                           onSeek: { draft.fadeOut = $0 }, onTrackingChanged: { _ in },
+                                           identifier: "audio.mix.fadeOut").frame(height: 44)
+                }
             }
             .navigationTitle("Audio")
+            .navigationBarTitleDisplayMode(.inline)
+            .tint(VizWorkspaceStyle.accent)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Apply") { apply(draft); dismiss() }.accessibilityIdentifier("audio.mix.apply") }

@@ -56,6 +56,7 @@ struct TimelinePlayheadSlider: UIViewRepresentable {
     func makeUIView(context: Context) -> UISlider {
         let slider = PlayheadControl()
         slider.minimumValue = 0; slider.maximumValue = 1
+        slider.minimumTrackTintColor = UIColor(VizWorkspaceStyle.accent)
         slider.accessibilityIdentifier = identifier
         slider.touchChanged = { [weak coordinator = context.coordinator] value in coordinator?.touchChanged(value) }
         slider.didRelease = { [weak slider, weak coordinator = context.coordinator] in
