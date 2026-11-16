@@ -18,6 +18,8 @@ enum VizIcon: String {
     case frame = "crop", adjust = "settings-01", duplicate = "copy-01", delete = "delete-01"
     case audio = "music-note-01", image = "image-01", add = "add-01", undo = "undo-02", redo = "redo-02"
     case play = "play", pause = "pause", film = "film-01", more = "more-horizontal"
+    case earlier = "arrow-left-01", later = "arrow-right-01", volume = "volume-01", mute = "volume-off"
+    case layers = "layers-01", done = "tick-01"
     var image: Image { Image("huge-" + rawValue).renderingMode(.template) }
 }
 
@@ -254,8 +256,8 @@ struct TimelineEditorView: View {
                         if selected.originalImage == nil {
                             Button { Task { await model.duplicateSelected() } } label: { VizToolLabel(title: "Duplicate", icon: .duplicate) }.disabled(model.busy)
                         }
-                        Button { if let id = model.selected { Task { await model.move(id, by: -1) } } } label: { Label("Earlier", systemImage: "arrow.left") }.disabled(!model.canMoveEarlier || model.busy).accessibilityLabel("Move earlier")
-                        Button { if let id = model.selected { Task { await model.move(id, by: 1) } } } label: { Label("Later", systemImage: "arrow.right") }.disabled(!model.canMoveLater || model.busy).accessibilityLabel("Move later")
+                        Button { if let id = model.selected { Task { await model.move(id, by: -1) } } } label: { VizToolLabel(title: "Earlier", icon: .earlier) }.disabled(!model.canMoveEarlier || model.busy).accessibilityLabel("Move earlier")
+                        Button { if let id = model.selected { Task { await model.move(id, by: 1) } } } label: { VizToolLabel(title: "Later", icon: .later) }.disabled(!model.canMoveLater || model.busy).accessibilityLabel("Move later")
                         Button { Task { await model.deleteSelected() } } label: { VizToolLabel(title: "Delete", icon: .delete) }.disabled(model.project.clips.count < 2 || model.busy)
                         }
                     if let id = selectedOverlay, let layer = model.project.overlays?.first(where: { $0.id == id }) {
@@ -271,7 +273,7 @@ struct TimelineEditorView: View {
                             var mix = audio.mix ?? AudioClipMix()
                             mix.muted.toggle()
                             Task { await model.setAudioMix(id, mix: mix) }
-                        } label: { Label((audio.mix?.muted ?? false) ? "Unmute" : "Mute", systemImage: (audio.mix?.muted ?? false) ? "speaker.wave.2" : "speaker.slash") }
+                        } label: { VizToolLabel(title: (audio.mix?.muted ?? false) ? "Unmute" : "Mute", icon: (audio.mix?.muted ?? false) ? .volume : .mute) }
                             .disabled(model.busy).accessibilityIdentifier("timeline.audio.mute")
                         Button(role: .destructive) { audioToDelete = audio } label: { VizToolLabel(title: "Delete", icon: .delete) }
                             .disabled(model.busy).accessibilityLabel("Delete selected audio")
@@ -304,10 +306,10 @@ struct TimelineEditorView: View {
                         ForEach(Array((model.project.overlays ?? []).enumerated()), id: \.element.id) { index, overlay in
                             Button("Edit overlay \(index + 1)") { editingOverlay = overlay }
                         }
-                    } label: { Label("Overlays", systemImage: "square.3.layers.3d") }
+                    } label: { VizToolLabel(title: "Overlays", icon: .layers) }
                     .disabled(model.busy).accessibilityIdentifier("timeline.overlays")
                     if selectedOverlay != nil {
-                        Button { selectedOverlay = nil } label: { Label("Deselect", systemImage: "checkmark.circle") }
+                        Button { selectedOverlay = nil } label: { VizToolLabel(title: "Deselect", icon: .done) }
                             .accessibilityLabel("Deselect overlay")
                             .accessibilityIdentifier("overlay.canvas.deselect")
                     }
