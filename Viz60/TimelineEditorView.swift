@@ -895,6 +895,7 @@ private struct ClipAdjustmentsSheet: View {
     let apply: (ClipAdjustments) -> Void
     @State private var draft: ClipAdjustments
     @State private var applied = false
+    @State private var comparing = false
     @Environment(\.dismiss) private var dismiss
     init(clip: ProjectClip, player: AVPlayer, previewState: TimelineStillPreview, isPlaying: Bool, canvas: CGSize?, preview: @escaping (ClipAdjustments) -> Void, cancel: @escaping () -> Void, apply: @escaping (ClipAdjustments) -> Void) {
         self.clip = clip; self.player = player; self.previewState = previewState; self.isPlaying = isPlaying; self.canvas = canvas
@@ -916,6 +917,16 @@ private struct ClipAdjustmentsSheet: View {
                 .listRowInsets(EdgeInsets())
                 .accessibilityLabel("Adjustment preview")
                 HStack {
+                    Button("Reset") { draft = ClipAdjustments() }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("clip.effect.reset")
+                    Spacer()
+                    Button(comparing ? "Show edit" : "Compare") {
+                        comparing.toggle()
+                        preview(comparing ? ClipAdjustments() : draft)
+                    }.buttonStyle(.borderless).accessibilityIdentifier("clip.effect.compare")
+                }
+                HStack {
                     Text("Enable adjustments")
                     Spacer()
                     Toggle("Enable adjustments", isOn: $draft.enabled).labelsHidden()
@@ -933,7 +944,7 @@ private struct ClipAdjustmentsSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Apply") { applied = true; apply(draft); dismiss() }.accessibilityIdentifier("clip.effect.apply") }
             }
         }
-        .onChange(of: draft) { _, value in preview(value) }
+        .onChange(of: draft) { _, value in if !comparing { preview(value) } }
         .onDisappear { if !applied { cancel() } }
     }
     private func adjustment(_ title: String, value: Binding<Float>, range: ClosedRange<Float>, id: String) -> some View {

@@ -1309,6 +1309,13 @@ extension Viz60UITests {
         let slider = app.sliders["clip.effect.brightness"]; XCTAssertTrue(slider.exists)
         slider.adjust(toNormalizedSliderPosition: 0.85)
         let after = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); after.name = "draft-after"; after.lifetime = .keepAlways; add(after)
+        let editedValue = String(describing: slider.value ?? "nil")
+        let compare = app.buttons["clip.effect.compare"]
+        XCTAssertTrue(compare.waitForExistence(timeout: 10)); compare.tap()
+        XCTAssertEqual(compare.label, "Show edit")
+        XCTAssertEqual(String(describing: slider.value ?? "nil"), editedValue)
+        let comparison = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); comparison.name = "draft-comparison"; comparison.lifetime = .keepAlways; add(comparison)
+        compare.tap(); XCTAssertEqual(compare.label, "Compare")
         app.sliders["clip.effect.contrast"].adjust(toNormalizedSliderPosition: 0.8)
         let contrast = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); contrast.name = "draft-contrast"; contrast.lifetime = .keepAlways; add(contrast)
         app.sliders["clip.effect.saturation"].adjust(toNormalizedSliderPosition: 0.2)
