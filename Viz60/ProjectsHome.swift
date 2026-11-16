@@ -17,10 +17,10 @@ struct ProjectsHome: View {
         search.isEmpty ? entries : entries.filter { $0.name.localizedCaseInsensitiveContains(search) }
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Projects").font(.largeTitle.bold())
+                    Text("Projects").font(.system(.largeTitle, design: .rounded, weight: .bold))
                     Text("Your stories, in progress").font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -41,29 +41,34 @@ struct ProjectsHome: View {
             } else {
                 TextField("Search projects", text: $search).textFieldStyle(.roundedBorder).accessibilityIdentifier("projects.search")
                 ScrollView {
-                    LazyVStack(spacing: 10) {
+                    if visible.isEmpty {
+                        Text("No projects match your search")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity).padding(.top, 48)
+                    }
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 20) {
                         ForEach(visible) { entry in
-                            HStack(spacing: 14) {
+                            VStack(alignment: .leading, spacing: 8) {
                                 NavigationLink {
                                     TimelineEditorView(directory: catalog.directory(for: entry.id), projectID: entry.id)
                                 } label: {
-                                    HStack(spacing: 14) {
+                                    VStack(alignment: .leading, spacing: 8) {
                                         ProjectThumbnail(directory: catalog.directory(for: entry.id))
-                                        VStack(alignment: .leading, spacing: 5) {
-                                            Text(entry.name).font(.headline).lineLimit(1)
-                                            Text(entry.modified, style: .relative).font(.caption).foregroundStyle(.secondary)
-                                        }
-                                        Spacer()
+                                        Text(entry.name).font(.subheadline.weight(.semibold)).lineLimit(1)
                                     }.contentShape(Rectangle())
                                 }.buttonStyle(.plain).accessibilityIdentifier("projects.open.\(entry.id.uuidString)")
-                                Menu {
-                                    Button("Rename") { renaming = entry }
-                                    Button("Duplicate") { perform { _ = try catalog.duplicate(entry.id) } }
-                                    Button("Delete", role: .destructive) { deleting = entry; showingDelete = true }
-                                } label: { VizIcon.more.image.resizable().scaledToFit().frame(width: 22, height: 22).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                                    .accessibilityLabel("Options for \(entry.name)")
-                                    .accessibilityIdentifier("projects.options.\(entry.id.uuidString)")
-                            }.padding(10).background(VizWorkspaceStyle.surface.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
+                                HStack {
+                                    Text(entry.modified, style: .relative).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    Spacer(minLength: 0)
+                                    Menu {
+                                        Button("Rename") { renaming = entry }
+                                        Button("Duplicate") { perform { _ = try catalog.duplicate(entry.id) } }
+                                        Button("Delete", role: .destructive) { deleting = entry; showingDelete = true }
+                                    } label: { VizIcon.more.image.resizable().scaledToFit().frame(width: 20, height: 20).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                                        .accessibilityLabel("Options for \(entry.name)")
+                                        .accessibilityIdentifier("projects.options.\(entry.id.uuidString)")
+                                }
+                            }
                         }
                     }
                 }
@@ -105,11 +110,13 @@ private struct ProjectThumbnail: View {
     let directory: URL
     @State private var image: UIImage?
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 10).fill(VizWorkspaceStyle.surface)
-            if let image { Image(uiImage: image).resizable().scaledToFill().frame(width: 64, height: 72).clipped() }
-            else { VizIcon.film.image.resizable().scaledToFit().frame(width: 26, height: 26).foregroundStyle(.secondary) }
-        }.frame(width: 64, height: 72).clipShape(RoundedRectangle(cornerRadius: 10))
+        GeometryReader { geometry in
+            ZStack {
+                VizWorkspaceStyle.surface
+                if let image { Image(uiImage: image).resizable().scaledToFill().frame(width: geometry.size.width, height: geometry.size.height).clipped() }
+                else { VizIcon.film.image.resizable().scaledToFit().frame(width: 30, height: 30).foregroundStyle(.secondary) }
+            }.frame(width: geometry.size.width, height: geometry.size.height).clipShape(RoundedRectangle(cornerRadius: 12))
+        }.aspectRatio(4 / 3, contentMode: .fit)
             .accessibilityHidden(true)
             .task(id: directory) {
                 guard let project = try? TimelineProjectStore(directory: directory).load(),
