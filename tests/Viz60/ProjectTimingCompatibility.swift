@@ -11,11 +11,14 @@ import Foundation
         project.clips[0].framing = ClipFraming(fill: true, zoom: 1.5, x: 0.2, y: -0.1)
         let previousFraming = #"{"fill":true,"zoom":1.5,"x":0.2,"y":-0.1}"#
         let decodedPrevious = try JSONDecoder().decode(ClipFraming.self, from: Data(previousFraming.utf8))
-        guard decodedPrevious.rotationQuarterTurns == nil, decodedPrevious.isValid else { fatalError("Older framing did not decode") }
+        guard decodedPrevious.rotationQuarterTurns == nil, decodedPrevious.crop == nil, decodedPrevious.isValid else { fatalError("Older framing did not decode") }
         project.clips[0].framing?.rotationQuarterTurns = 1
+        project.clips[0].framing?.crop = CanvasCrop(x: 0.1, y: 0.2, width: 0.7, height: 0.6)
         let restored = try JSONDecoder().decode(TimelineProject.self, from: JSONEncoder().encode(project))
-        guard restored == project, restored.clips[0].framing?.rotationQuarterTurns == 1,
+        guard restored == project, restored.clips[0].framing?.rotationQuarterTurns == 1, restored.clips[0].framing?.crop?.isValid == true,
               abs(restored.clips[0].timelineDuration.seconds - 1.5) < 0.0001 else { fatalError("New project state did not round-trip") }
+        guard !CanvasCrop(x: 0.8, y: 0, width: 0.4, height: 1).isValid,
+              !CanvasCrop(x: 0, y: 0, width: 0.01, height: 1).isValid else { fatalError("Invalid crop was accepted") }
         print("PASS legacy defaults and speed/framing project round trip")
     }
 }

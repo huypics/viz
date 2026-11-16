@@ -15,6 +15,18 @@ struct ClipAdjustments: Codable, Equatable {
     var contrast: Float = 1
     var saturation: Float = 1
 }
+/// Crop coordinates use the top-left of the already-framed project canvas.
+struct CanvasCrop: Codable, Equatable {
+    var x: Double = 0
+    var y: Double = 0
+    var width: Double = 1
+    var height: Double = 1
+    var isValid: Bool {
+        x.isFinite && y.isFinite && width.isFinite && height.isFinite && x >= 0 && y >= 0 &&
+        width >= 0.1 && height >= 0.1 && x + width <= 1.000001 && y + height <= 1.000001
+    }
+}
+
 /// Framing is relative to the project canvas, after source orientation.
 struct ClipFraming: Codable, Equatable {
     var fill = false
@@ -24,8 +36,9 @@ struct ClipFraming: Codable, Equatable {
     /// Clockwise quarter turns, applied after the source's orientation metadata.
     /// Optional so projects written before rotation support remain readable.
     var rotationQuarterTurns: Int? = nil
+    var crop: CanvasCrop? = nil
     var isValid: Bool {
-        zoom.isFinite && (1...3).contains(zoom) && x.isFinite && (-1...1).contains(x) && y.isFinite && (-1...1).contains(y) && (0...3).contains(rotationQuarterTurns ?? 0)
+        zoom.isFinite && (1...3).contains(zoom) && x.isFinite && (-1...1).contains(x) && y.isFinite && (-1...1).contains(y) && (0...3).contains(rotationQuarterTurns ?? 0) && (crop?.isValid ?? true)
     }
 }
 struct ProjectClip: Codable, Identifiable, Equatable {

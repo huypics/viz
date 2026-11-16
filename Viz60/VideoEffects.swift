@@ -99,7 +99,7 @@ final class EffectCompositor: NSObject, AVVideoCompositing {
                     oriented = result
                 }
                 let adjusted = settings.applying(to: oriented)
-                let image: MTIImage
+                var image: MTIImage
                 if let canvas = instruction.canvas, adjusted.size != canvas || instruction.framing != ClipFraming() {
                     let framing = instruction.framing
                     guard framing.isValid else { throw VideoEffects.EffectError.noSource }
@@ -114,6 +114,22 @@ final class EffectCompositor: NSObject, AVVideoCompositing {
                     guard let result = fit.outputImage else { throw VideoEffects.EffectError.noSource }
                     image = result
                 } else { image = adjusted }
+                if let crop = instruction.framing.crop, let canvas = instruction.canvas, crop != CanvasCrop() {
+                    guard crop.isValid else { throw VideoEffects.EffectError.noSource }
+                    let rect = CGRect(x: crop.x * image.size.width, y: crop.y * image.size.height,
+                                      width: min(crop.width, 1 - crop.x) * image.size.width,
+                                      height: min(crop.height, 1 - crop.y) * image.size.height)
+                    guard let cropped = image.cropped(to: rect), cropped.size.width > 0, cropped.size.height > 0 else {
+                        throw VideoEffects.EffectError.noSource
+                    }
+                    let scale = min(canvas.width / cropped.size.width, canvas.height / cropped.size.height)
+                    let fitCrop = MTITransformFilter()
+                    fitCrop.inputImage = cropped
+                    fitCrop.transform = CATransform3DMakeScale(scale, scale, 1)
+                    fitCrop.viewport = CGRect(x: -canvas.width / 2, y: -canvas.height / 2, width: canvas.width, height: canvas.height)
+                    guard let result = fitCrop.outputImage else { throw VideoEffects.EffectError.noSource }
+                    image = result
+                }
                 let finalImage: MTIImage
                 let active = instruction.overlays.filter {
                     CMTimeRangeContainsTime(CMTimeRange(start: $0.layer.start.time, duration: $0.layer.duration.time), time: request.compositionTime)

@@ -526,6 +526,50 @@ extension Viz60UITests {
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 30)
         XCTAssertEqual(clips.element(boundBy: 0).label, trimmed)
     }
+    func testCropRectanglePersistsAndExports() throws {
+        let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testNamespace]; app.launch()
+        let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let owner = app.staticTexts["timeline.test.projectID"]
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        clips.element(boundBy: 0).tap()
+        let frame = app.buttons["timeline.frame"]; XCTAssertTrue(frame.waitForExistence(timeout: 10)); frame.tap()
+        let crop = app.buttons["clip.frame.crop"]; XCTAssertTrue(crop.waitForExistence(timeout: 10)); crop.tap()
+        let rectangle = app.descendants(matching: .any)["clip.crop.move"]
+        let handle = app.descendants(matching: .any)["clip.crop.bottomRight"]
+        XCTAssertTrue(rectangle.waitForExistence(timeout: 10)); XCTAssertTrue(handle.waitForExistence(timeout: 10))
+        let before = rectangle.value as? String
+        let point = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: -55, dy: -35)))
+        expectation(for: NSPredicate { _, _ in (rectangle.value as? String) != before }, evaluatedWith: nil); waitForExpectations(timeout: 10)
+        let changed = try XCTUnwrap(rectangle.value as? String)
+        let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); capture.name = "crop-rectangle"; capture.lifetime = .keepAlways; add(capture)
+        app.buttons["Cancel crop"].tap(); crop.tap()
+        XCTAssertTrue(rectangle.waitForExistence(timeout: 10)); XCTAssertEqual(rectangle.value as? String, before, "Cancelling crop must restore the previous rectangle")
+        let secondPoint = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        secondPoint.press(forDuration: 0.1, thenDragTo: secondPoint.withOffset(CGVector(dx: -55, dy: -35)))
+        expectation(for: NSPredicate { _, _ in (rectangle.value as? String) == changed }, evaluatedWith: nil); waitForExpectations(timeout: 10)
+        app.buttons["clip.frame.crop.done"].tap(); app.buttons["clip.frame.apply"].tap()
+        let undo = app.buttons["Undo"]; XCTAssertTrue(undo.waitForExistence(timeout: 10))
+        expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: undo); waitForExpectations(timeout: 30); undo.tap()
+        XCTAssertTrue(frame.waitForExistence(timeout: 20)); frame.tap(); crop.tap()
+        XCTAssertTrue(rectangle.waitForExistence(timeout: 10)); XCTAssertEqual(rectangle.value as? String, before)
+        app.buttons["Cancel crop"].tap(); app.buttons["Cancel"].tap()
+        let redo = app.buttons["Redo"]; XCTAssertTrue(redo.waitForExistence(timeout: 10))
+        expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: redo); waitForExpectations(timeout: 30); redo.tap()
+        expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: undo); waitForExpectations(timeout: 30)
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        clips.element(boundBy: 0).tap(); XCTAssertTrue(frame.waitForExistence(timeout: 10)); frame.tap(); crop.tap()
+        XCTAssertTrue(rectangle.waitForExistence(timeout: 10)); XCTAssertEqual(rectangle.value as? String, changed)
+        app.buttons["Cancel crop"].tap(); app.buttons["Cancel"].tap()
+        let export = app.buttons["Export timeline"]; XCTAssertTrue(export.waitForExistence(timeout: 10)); export.tap()
+        XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
+        print("VIZ103_CROP_NAMESPACE \(testNamespace) rectangle=\(changed)")
+    }
+
     func testFramingRotationPersistsAndExports() throws {
         let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testNamespace]; app.launch()
         let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
@@ -2947,6 +2991,7 @@ extension Viz60UITests {
         var savedSpeed: String?
         var savedFrameZoom: String?
         var savedFrameX: String?
+        var savedCrop: String?
         if catalog {
             let firstClip = clips.element(boundBy: 0)
             editedClipID = firstClip.identifier
@@ -2972,6 +3017,18 @@ extension Viz60UITests {
             requireOwned(); framePreview.pinch(withScale: 1.4, velocity: 1)
             expectation(for: NSPredicate { _, _ in (zoom.value as? String) != initialZoom }, evaluatedWith: nil); waitForExpectations(timeout: 20)
             savedFrameZoom = zoom.value as? String; savedFrameX = x.value as? String
+            let rotate = app.buttons["clip.frame.rotate"]; XCTAssertTrue(rotate.waitForExistence(timeout: 10)); requireOwned(); rotate.tap()
+            XCTAssertEqual(rotate.value as? String, "90 degrees")
+            let crop = app.buttons["clip.frame.crop"]; XCTAssertTrue(crop.waitForExistence(timeout: 10)); requireOwned(); crop.tap()
+            let rectangle = app.descendants(matching: .any)["clip.crop.move"]
+            let handle = app.descendants(matching: .any)["clip.crop.bottomRight"]
+            XCTAssertTrue(rectangle.waitForExistence(timeout: 10)); XCTAssertTrue(handle.waitForExistence(timeout: 10))
+            let originalCrop = rectangle.value as? String
+            let cropPoint = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            requireOwned(); cropPoint.press(forDuration: 0.1, thenDragTo: cropPoint.withOffset(CGVector(dx: -20, dy: -30)))
+            expectation(for: NSPredicate { _, _ in (rectangle.value as? String) != originalCrop }, evaluatedWith: nil); waitForExpectations(timeout: 10)
+            savedCrop = rectangle.value as? String
+            requireOwned(); app.buttons["clip.frame.crop.done"].tap()
             requireOwned(); app.buttons["clip.frame.apply"].tap()
         }
         let export = app.buttons["Export timeline"]
@@ -3012,6 +3069,16 @@ extension Viz60UITests {
             let enabled = app.switches["clip.effect.enabled"]; XCTAssertTrue(enabled.waitForExistence(timeout: 15)); enabled.tap()
             app.sliders["clip.effect.brightness"].adjust(toNormalizedSliderPosition: value)
             app.buttons["clip.effect.apply"].tap()
+            expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
+        }
+        if catalog {
+            requireOwned(); clips.element(boundBy: 0).tap()
+            let adjust = app.buttons["timeline.adjust"]; XCTAssertTrue(adjust.waitForExistence(timeout: 15)); requireOwned(); adjust.tap()
+            let looks = app.buttons["Looks"]; XCTAssertTrue(looks.waitForExistence(timeout: 10)); looks.tap()
+            let vivid = app.buttons["clip.look.vivid"]; XCTAssertTrue(vivid.waitForExistence(timeout: 15))
+            XCTAssertTrue(app.images["clip.look.preview.vivid"].waitForExistence(timeout: 30))
+            vivid.tap(); XCTAssertEqual(vivid.value as? String, "Selected")
+            requireOwned(); app.buttons["clip.effect.apply"].tap()
             expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
         }
         requireOwned()
@@ -3241,6 +3308,11 @@ extension Viz60UITests {
             XCTAssertTrue(app.buttons["timeline.frame"].waitForExistence(timeout: 10)); requireOwned(); app.buttons["timeline.frame"].tap()
             let zoom = app.sliders["clip.frame.zoom"], x = app.sliders["clip.frame.x"]
             XCTAssertTrue(zoom.waitForExistence(timeout: 10)); XCTAssertEqual(zoom.value as? String, savedFrameZoom); XCTAssertEqual(x.value as? String, savedFrameX)
+            let rotate = app.buttons["clip.frame.rotate"]; XCTAssertTrue(rotate.waitForExistence(timeout: 10)); XCTAssertEqual(rotate.value as? String, "90 degrees")
+            let crop = app.buttons["clip.frame.crop"]; XCTAssertTrue(crop.waitForExistence(timeout: 10)); crop.tap()
+            let rectangle = app.descendants(matching: .any)["clip.crop.move"]
+            XCTAssertTrue(rectangle.waitForExistence(timeout: 10)); XCTAssertEqual(rectangle.value as? String, savedCrop)
+            app.buttons["Cancel crop"].tap()
             app.buttons["Cancel"].tap()
         }
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)

@@ -796,6 +796,8 @@ private struct ClipFramingSheet: View {
     @State private var applied = false
     @State private var dragOrigin: CGPoint?
     @State private var zoomOrigin: Double?
+    @State private var cropEditing = false
+    @State private var cropDraft = CanvasCrop()
     @Environment(\.dismiss) private var dismiss
     init(clip: ProjectClip, player: AVPlayer, previewState: TimelineStillPreview, isPlaying: Bool,
          canvas: CGSize?, preview: @escaping (ClipFraming) -> Void, cancel: @escaping () -> Void,
@@ -817,6 +819,9 @@ private struct ClipFramingSheet: View {
                             Rectangle().stroke(.white.opacity(0.35), lineWidth: 1).padding(1).allowsHitTesting(false)
                         }
                         .overlay {
+                            if cropEditing {
+                                CanvasCropOverlay(crop: $cropDraft)
+                            } else {
                             FramingGestureControl(
                                 pan: { translation in
                                     if dragOrigin == nil { dragOrigin = CGPoint(x: draft.x, y: draft.y) }
@@ -832,16 +837,25 @@ private struct ClipFramingSheet: View {
                                 }, pinchEnd: { zoomOrigin = nil }, pinchCancel: {
                                     if let origin = zoomOrigin { draft.zoom = origin }; zoomOrigin = nil
                                 })
+                            }
                         }
                     }
                     .aspectRatio(canvas.map { $0.width / max(1, $0.height) } ?? 1, contentMode: .fit)
                     .frame(maxHeight: 240)
+                if !cropEditing {
                 Picker("Canvas fit", selection: $draft.fill) {
                     Text("Fit").tag(false); Text("Fill").tag(true)
                 }.pickerStyle(.segmented).accessibilityIdentifier("clip.frame.mode")
                 control("Zoom", value: $draft.zoom, range: 1...3, id: "clip.frame.zoom")
                 control("Horizontal position", value: $draft.x, range: -1...1, id: "clip.frame.x")
                 control("Vertical position", value: $draft.y, range: -1...1, id: "clip.frame.y")
+                Button("Edit crop rectangle") {
+                    cropDraft = draft.crop ?? CanvasCrop()
+                    var uncropped = draft; uncropped.crop = nil
+                    preview(uncropped)
+                    cropEditing = true
+                }.frame(maxWidth: .infinity, minHeight: 44).disabled(cropEditing)
+                    .accessibilityIdentifier("clip.frame.crop")
                 Button("Rotate 90°") {
                     let turns = ((draft.rotationQuarterTurns ?? 0) + 1) % 4
                     draft.rotationQuarterTurns = turns == 0 ? nil : turns
@@ -850,6 +864,12 @@ private struct ClipFramingSheet: View {
                     .accessibilityIdentifier("clip.frame.rotate")
                 Button("Reset framing") { draft = ClipFraming() }.accessibilityIdentifier("clip.frame.reset")
                     .frame(maxWidth: .infinity, minHeight: 44)
+                } else {
+                    control("Crop left", value: Binding(get: { cropDraft.x }, set: { cropDraft.x = min($0, max(0, 1 - cropDraft.width)) }), range: 0...max(0.001, 1 - cropDraft.width), id: "clip.crop.x")
+                    control("Crop top", value: Binding(get: { cropDraft.y }, set: { cropDraft.y = min($0, max(0, 1 - cropDraft.height)) }), range: 0...max(0.001, 1 - cropDraft.height), id: "clip.crop.y")
+                    control("Crop width", value: Binding(get: { cropDraft.width }, set: { cropDraft.width = min($0, 1 - cropDraft.x) }), range: 0.1...max(0.100001, 1 - cropDraft.x), id: "clip.crop.width")
+                    control("Crop height", value: Binding(get: { cropDraft.height }, set: { cropDraft.height = min($0, 1 - cropDraft.y) }), range: 0.1...max(0.100001, 1 - cropDraft.y), id: "clip.crop.height")
+                }
                 }.padding()
             }
             .background(VizWorkspaceStyle.background)
@@ -857,8 +877,22 @@ private struct ClipFramingSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .tint(VizWorkspaceStyle.accent)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Apply") { applied = true; apply(draft); dismiss() }.accessibilityIdentifier("clip.frame.apply") }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(cropEditing ? "Cancel crop" : "Cancel") {
+                        if cropEditing { cropEditing = false; preview(draft) } else { dismiss() }
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if cropEditing {
+                        Button("Done crop") {
+                            draft.crop = cropDraft == CanvasCrop() ? nil : cropDraft
+                            cropEditing = false
+                            preview(draft)
+                        }.accessibilityIdentifier("clip.frame.crop.done")
+                    } else {
+                        Button("Apply") { applied = true; apply(draft); dismiss() }.accessibilityIdentifier("clip.frame.apply")
+                    }
+                }
             }
         }
         .onChange(of: draft) { _, value in preview(value) }
@@ -869,6 +903,68 @@ private struct ClipFramingSheet: View {
             Text("\(title): \(value.wrappedValue, specifier: "%.2f")")
             Slider(value: value, in: range).accessibilityIdentifier(id)
         }
+    }
+}
+
+/// Rectangle coordinates are normalized to the project canvas, not the source file.
+private struct CanvasCropOverlay: View {
+    @Binding var crop: CanvasCrop
+    @State private var start: CanvasCrop?
+    @GestureState private var dragActive = false
+    var body: some View {
+        GeometryReader { geometry in
+            let size = geometry.size
+            let x = crop.x * size.width, y = crop.y * size.height
+            let width = crop.width * size.width, height = crop.height * size.height
+            ZStack(alignment: .topLeading) {
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .frame(width: width, height: height)
+                    .overlay { Rectangle().stroke(VizWorkspaceStyle.accent, lineWidth: 2) }
+                    .position(x: x + width / 2, y: y + height / 2)
+                    .gesture(drag(size: size, edge: 0))
+                    .accessibilityLabel("Move crop rectangle")
+                    .accessibilityValue(String(format: "%.3f,%.3f,%.3f,%.3f", crop.x, crop.y, crop.width, crop.height))
+                    .accessibilityIdentifier("clip.crop.move")
+                handle(size: size, x: x, y: y, edge: 1, label: "Crop top left")
+                handle(size: size, x: x + width, y: y + height, edge: 2, label: "Crop bottom right")
+            }
+        }.onChange(of: dragActive) { _, active in
+            if !active, let initial = start { crop = initial; start = nil }
+        }
+    }
+    private func handle(size: CGSize, x: CGFloat, y: CGFloat, edge: Int, label: String) -> some View {
+        let centerX = min(max(22, x), max(22, size.width - 22))
+        let centerY = min(max(22, y), max(22, size.height - 22))
+        return Circle().fill(VizWorkspaceStyle.accent).frame(width: 12, height: 12)
+            .offset(x: x - centerX, y: y - centerY)
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+            .position(x: centerX, y: centerY)
+            .highPriorityGesture(drag(size: size, edge: edge))
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(edge == 1 ? "clip.crop.topLeft" : "clip.crop.bottomRight")
+    }
+    private func drag(size: CGSize, edge: Int) -> some Gesture {
+        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+            .updating($dragActive) { _, active, _ in active = true }
+            .onChanged { value in
+                guard size.width > 0, size.height > 0 else { return }
+                if start == nil { start = crop }
+                guard let initial = start else { return }
+                let dx = Double(value.translation.width / size.width), dy = Double(value.translation.height / size.height)
+                if edge == 0 {
+                    crop.x = min(max(0, initial.x + dx), 1 - initial.width)
+                    crop.y = min(max(0, initial.y + dy), 1 - initial.height)
+                } else if edge == 1 {
+                    let right = initial.x + initial.width, bottom = initial.y + initial.height
+                    crop.x = min(max(0, initial.x + dx), right - 0.1)
+                    crop.y = min(max(0, initial.y + dy), bottom - 0.1)
+                    crop.width = right - crop.x; crop.height = bottom - crop.y
+                } else {
+                    crop.width = min(max(0.1, initial.width + dx), 1 - initial.x)
+                    crop.height = min(max(0.1, initial.height + dy), 1 - initial.y)
+                }
+            }
+            .onEnded { _ in start = nil }
     }
 }
 
