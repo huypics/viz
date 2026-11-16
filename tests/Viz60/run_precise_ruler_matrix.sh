@@ -19,4 +19,5 @@ echo "Temporary harness: $harness"
 xcodebuild -project "$harness/VizUIHarness.xcodeproj" -scheme VizInteractionUITests \
   -destination "platform=iOS Simulator,id=$1" -derivedDataPath /tmp/Viz103RulerHarnessDerived \
   -resultBundlePath "$2" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
-  -only-testing:VizInteractionUITests/Viz60UITests/testRound103PreciseRulerMatrix test
+  -only-testing:VizInteractionUITests/Viz60UITests/testRound103PreciseRulerMatrix \
+  -only-testing:VizInteractionUITests/Viz60UITests/testRound103PreciseRulerShortProject test
