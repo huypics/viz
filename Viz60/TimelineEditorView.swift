@@ -40,10 +40,22 @@ private struct ContextToolLabelStyle: LabelStyle {
     }
 }
 
+private struct ContextToolWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 72
+}
+
+private extension EnvironmentValues {
+    var contextToolWidth: CGFloat {
+        get { self[ContextToolWidthKey.self] }
+        set { self[ContextToolWidthKey.self] = newValue }
+    }
+}
+
 private struct ContextToolStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.contextToolWidth) private var width
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.frame(width: 72, height: 52)
+        configuration.label.frame(width: width, height: 52)
             .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.35))
             .background(configuration.isPressed ? VizWorkspaceStyle.surface : .clear,
                         in: RoundedRectangle(cornerRadius: VizWorkspaceStyle.corner))
@@ -194,7 +206,8 @@ struct TimelineEditorView: View {
                             .accessibilityIdentifier("timeline.photo.duplicate")
                     }.font(.caption).disabled(model.busy)
                 }
-                ScrollView(.horizontal, showsIndicators: false) {
+                GeometryReader { toolbarGeometry in
+                ScrollView(.horizontal, showsIndicators: true) {
                     HStack(spacing: 8) {
                         if let selected = model.project.clips.first(where: { $0.id == model.selected }) {
                         Button { Task { await model.splitSelected() } } label: { Label("Split", systemImage: "scissors") }.disabled(!model.canSplit || model.busy)
@@ -271,6 +284,12 @@ struct TimelineEditorView: View {
                     }
                     }
                     .labelStyle(ContextToolLabelStyle()).buttonStyle(ContextToolStyle())
+                    .environment(\.contextToolWidth, max(60, (toolbarGeometry.size.width - 24) / 4))
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.viewAligned)
+                .accessibilityIdentifier("timeline.contextTools")
+                .accessibilityHint("Scroll horizontally for more editing tools.")
                 }.frame(height: 52)
                 if model.exporting {
                     if model.exportInFlight {
