@@ -12,6 +12,23 @@ enum VizWorkspaceStyle {
     static let spacing: CGFloat = 8
 }
 
+/// Free Hugeicons Stroke Rounded, bundled as template vectors.
+enum VizIcon: String {
+    case split = "scissor", trim = "sliders-horizontal", speed = "dashboard-speed-01"
+    case frame = "crop", adjust = "settings-01", duplicate = "copy-01", delete = "delete-01"
+    case audio = "music-note-01", image = "image-01", add = "add-01", undo = "undo-02", redo = "redo-02"
+    case play = "play", pause = "pause", film = "film-01", more = "more-horizontal"
+    var image: Image { Image("huge-" + rawValue).renderingMode(.template) }
+}
+
+private struct VizToolLabel: View {
+    let title: String
+    let icon: VizIcon
+    var body: some View {
+        Label { Text(title) } icon: { icon.image.resizable().scaledToFit().frame(width: 22, height: 22) }
+    }
+}
+
 private struct WorkspaceToolStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
@@ -64,7 +81,10 @@ private struct ContextToolStyle: ButtonStyle {
 }
 
 struct TimelineEditorView: View {
-    @StateObject private var model = TimelineEditorModel()
+    @StateObject private var model: TimelineEditorModel
+    init(directory: URL? = nil, projectID: UUID? = nil) {
+        _model = StateObject(wrappedValue: TimelineEditorModel(directory: directory, projectID: projectID))
+    }
     @State private var pickingVideo = false
     @State private var pickingAudio = false
     @State private var photoSelection: [PhotosPickerItem] = []
@@ -107,7 +127,7 @@ struct TimelineEditorView: View {
                     .overlay(alignment: .bottom) {
                         if model.isPlaying {
                             Button { model.player.pause() } label: {
-                                Image(systemName: "pause.fill").padding(10).background(.black.opacity(0.75), in: Circle())
+                                VizIcon.pause.image.resizable().scaledToFit().frame(width: 20, height: 20).padding(10).background(.black.opacity(0.75), in: Circle())
                             }
                             .accessibilityLabel("Pause")
                             .accessibilityIdentifier("timeline.preview.pause")
@@ -130,29 +150,36 @@ struct TimelineEditorView: View {
                 // Keep editing controls near the thumb on taller displays.
                 // On compact displays this spacer collapses before controls do.
                 Spacer(minLength: 0)
-                HStack {
+                HStack(spacing: 8) {
                     Text("Timeline").font(.headline)
-                    Spacer()
-                    Button("Precision trim") {
+                    Text("−").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Slider(value: $pointsPerSecond, in: 25...100)
+                        .accessibilityLabel("Timeline zoom")
+                        .accessibilityIdentifier("timeline.zoom")
+                        .frame(minWidth: 60)
+                    Text("+").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Button {
                         precisionTrimClip = model.project.clips.first(where: { $0.id == model.selected })
+                    } label: {
+                        VizIcon.trim.image.resizable().scaledToFit().frame(width: 20, height: 20)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
-                    .font(.subheadline.weight(.medium))
                     .disabled(model.selected == nil || model.busy)
+                    .accessibilityLabel("Precision trim")
                     .accessibilityIdentifier("timeline.precisionTrim")
-                }
-                HStack {
-                    Text("Zoom").font(.caption)
-                    Slider(value: $pointsPerSecond, in: 25...100).accessibilityIdentifier("timeline.zoom")
-                    Menu("Canvas") {
+                    Menu {
                         Button("9:16") { Task { await model.setCanvasAspect(width: 9, height: 16) } }
                         Button("16:9") { Task { await model.setCanvasAspect(width: 16, height: 9) } }
                         Button("1:1") { Task { await model.setCanvasAspect(width: 1, height: 1) } }
-                    }.disabled(model.busy).accessibilityIdentifier("timeline.canvas")
+                    } label: {
+                        VizIcon.frame.image.resizable().scaledToFit().frame(width: 20, height: 20)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.disabled(model.busy).accessibilityLabel("Canvas").accessibilityIdentifier("timeline.canvas")
                 }
                 CenteredTimelineViewport(time: model.playhead, duration: model.timelineDuration,
                                          pointsPerSecond: pointsPerSecond,
                                          contentHeight: CGFloat(70 + (model.project.audio.count + (model.project.overlays ?? []).count) * 46),
-                                         onSeek: model.seek, onTrackingChanged: model.setScrubbing,
+                                         onSeek: model.seek, onZoom: { pointsPerSecond = $0 }, onTrackingChanged: model.setScrubbing,
                                          onViewportWidth: { timelineViewportWidth = $0 }) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 0) {
@@ -210,31 +237,31 @@ struct TimelineEditorView: View {
                 ScrollView(.horizontal, showsIndicators: true) {
                     HStack(spacing: 8) {
                         if let selected = model.project.clips.first(where: { $0.id == model.selected }) {
-                        Button { Task { await model.splitSelected() } } label: { Label("Split", systemImage: "scissors") }.disabled(!model.canSplit || model.busy)
-                    Button { precisionTrimClip = selected } label: { Label("Trim", systemImage: "slider.horizontal.below.rectangle") }
+                        Button { Task { await model.splitSelected() } } label: { VizToolLabel(title: "Split", icon: .split) }.disabled(!model.canSplit || model.busy)
+                    Button { precisionTrimClip = selected } label: { VizToolLabel(title: "Trim", icon: .trim) }
                         .disabled(model.busy).accessibilityIdentifier("timeline.tool.trim")
                     if selected.originalImage == nil {
-                        Button { speedClip = selected } label: { Label("Speed", systemImage: "speedometer") }
+                        Button { speedClip = selected } label: { VizToolLabel(title: "Speed", icon: .speed) }
                             .disabled(model.busy).accessibilityIdentifier("timeline.speed")
                     }
                     Button {
                         if let clip = model.project.clips.first(where: { $0.id == model.selected }) { model.player.pause(); model.focusSelectedClip(); framingClip = clip }
-                    } label: { Label("Frame", systemImage: "crop") }.disabled(model.selected == nil || model.busy).accessibilityIdentifier("timeline.frame")
-                    Button { model.focusSelectedClip(); adjusting = true } label: { Label("Adjust", systemImage: "slider.horizontal.3") }
+                    } label: { VizToolLabel(title: "Frame", icon: .frame) }.disabled(model.selected == nil || model.busy).accessibilityIdentifier("timeline.frame")
+                    Button { model.focusSelectedClip(); adjusting = true } label: { VizToolLabel(title: "Adjust", icon: .adjust) }
                         .disabled(model.selected == nil || model.busy)
                         .accessibilityLabel("Adjust selected clip")
                         .accessibilityIdentifier("timeline.adjust")
                         if selected.originalImage == nil {
-                            Button { Task { await model.duplicateSelected() } } label: { Label("Duplicate", systemImage: "plus.square.on.square") }.disabled(model.busy)
+                            Button { Task { await model.duplicateSelected() } } label: { VizToolLabel(title: "Duplicate", icon: .duplicate) }.disabled(model.busy)
                         }
                         Button { if let id = model.selected { Task { await model.move(id, by: -1) } } } label: { Label("Earlier", systemImage: "arrow.left") }.disabled(!model.canMoveEarlier || model.busy).accessibilityLabel("Move earlier")
                         Button { if let id = model.selected { Task { await model.move(id, by: 1) } } } label: { Label("Later", systemImage: "arrow.right") }.disabled(!model.canMoveLater || model.busy).accessibilityLabel("Move later")
-                        Button { Task { await model.deleteSelected() } } label: { Label("Delete", systemImage: "trash") }.disabled(model.project.clips.count < 2 || model.busy)
+                        Button { Task { await model.deleteSelected() } } label: { VizToolLabel(title: "Delete", icon: .delete) }.disabled(model.project.clips.count < 2 || model.busy)
                         }
                     if let id = selectedOverlay, let layer = model.project.overlays?.first(where: { $0.id == id }) {
                         Button { editingOverlay = layer } label: { Label("Edit", systemImage: "slider.horizontal.3") }.accessibilityLabel("Edit overlay")
-                        Button { Task { await model.duplicateOverlay(id) } } label: { Label("Duplicate", systemImage: "plus.square.on.square") }.disabled(model.busy).accessibilityLabel("Duplicate overlay")
-                        Button(role: .destructive) { overlayToDelete = layer } label: { Label("Delete", systemImage: "trash") }.disabled(model.busy).accessibilityLabel("Delete overlay")
+                        Button { Task { await model.duplicateOverlay(id) } } label: { VizToolLabel(title: "Duplicate", icon: .duplicate) }.disabled(model.busy).accessibilityLabel("Duplicate overlay")
+                        Button(role: .destructive) { overlayToDelete = layer } label: { VizToolLabel(title: "Delete", icon: .delete) }.disabled(model.busy).accessibilityLabel("Delete overlay")
                     }
                     if let id = selectedAudio, let audio = model.project.audio.first(where: { $0.id == id }) {
                         Button { editingAudio = audio } label: { Label("Mix", systemImage: "slider.horizontal.3") }
@@ -246,7 +273,7 @@ struct TimelineEditorView: View {
                             Task { await model.setAudioMix(id, mix: mix) }
                         } label: { Label((audio.mix?.muted ?? false) ? "Unmute" : "Mute", systemImage: (audio.mix?.muted ?? false) ? "speaker.wave.2" : "speaker.slash") }
                             .disabled(model.busy).accessibilityIdentifier("timeline.audio.mute")
-                        Button(role: .destructive) { audioToDelete = audio } label: { Label("Delete", systemImage: "trash") }
+                        Button(role: .destructive) { audioToDelete = audio } label: { VizToolLabel(title: "Delete", icon: .delete) }
                             .disabled(model.busy).accessibilityLabel("Delete selected audio")
                             .accessibilityIdentifier("timeline.audio.delete")
                     }
@@ -266,7 +293,7 @@ struct TimelineEditorView: View {
                             ForEach(Array(model.project.audio.enumerated()), id: \.element.id) { index, audio in
                                 Button("Audio \(index + 1)") { editingAudio = audio }
                             }
-                        } label: { Label("Audio", systemImage: "waveform") }
+                        } label: { VizToolLabel(title: "Audio", icon: .audio) }
                         .disabled(model.busy).accessibilityLabel("Audio controls").accessibilityIdentifier("timeline.audioControls")
                     }
                     Menu {
@@ -304,15 +331,15 @@ struct TimelineEditorView: View {
             } else { Text("Add a video to start a timeline.").foregroundStyle(.secondary) }
             HStack(spacing: VizWorkspaceStyle.spacing) {
                 Button { pickingVideo = true } label: {
-                    Label("Add video", systemImage: "folder")
+                    VizToolLabel(title: "Add video", icon: .add)
                         .frame(maxWidth: .infinity)
                 }.disabled(model.busy || photosImporting)
                 PhotosPicker(selection: $photoSelection, maxSelectionCount: 10, selectionBehavior: .ordered, matching: .any(of: [.videos, .images])) {
-                    Label("Photos & videos", systemImage: "photo.on.rectangle")
+                    VizToolLabel(title: "Photos & videos", icon: .image)
                         .frame(maxWidth: .infinity)
                 }.disabled(model.busy || photosImporting).accessibilityIdentifier("timeline.photos")
                 Button { pickingAudio = true } label: {
-                    Label("Add audio", systemImage: "waveform")
+                    VizToolLabel(title: "Add audio", icon: .audio)
                         .frame(maxWidth: .infinity)
                 }.disabled(model.busy || photosImporting || model.project.clips.isEmpty)
             }
@@ -336,9 +363,9 @@ struct TimelineEditorView: View {
         .toolbar {
             if !model.project.clips.isEmpty {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { Task { await model.undo() } } label: { Image(systemName: "arrow.uturn.backward") }
+                    Button { Task { await model.undo() } } label: { VizIcon.undo.image.resizable().scaledToFit().frame(width: 20, height: 20) }
                         .disabled(!model.canUndo || model.busy).accessibilityLabel("Undo")
-                    Button { Task { await model.redo() } } label: { Image(systemName: "arrow.uturn.forward") }
+                    Button { Task { await model.redo() } } label: { VizIcon.redo.image.resizable().scaledToFit().frame(width: 20, height: 20) }
                         .disabled(!model.canRedo || model.busy).accessibilityLabel("Redo")
                     Button("Export") { Task { await model.export() } }
                         .disabled(model.busy).accessibilityLabel("Export timeline")
@@ -640,7 +667,7 @@ private struct TimelineStillPreviewOverlay: View {
         }.allowsHitTesting(false)
             .overlay(alignment: .bottom) {
                 if showsPlayControl, !isPlaying, preview.image != nil {
-                    Button { player.play() } label: { Image(systemName: "play.fill").padding(10).background(.black.opacity(0.75), in: Circle()) }
+                    Button { player.play() } label: { VizIcon.play.image.resizable().scaledToFit().frame(width: 20, height: 20).padding(10).background(.black.opacity(0.75), in: Circle()) }
                         .disabled(preview.state == .pending)
                         .accessibilityLabel("Play")
                         .accessibilityIdentifier("timeline.preview.play")

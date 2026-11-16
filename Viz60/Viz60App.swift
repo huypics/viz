@@ -17,11 +17,12 @@ struct Viz60App: App {
 struct SliceView: View {
     @StateObject private var editor = SliceEditor()
     @State private var importing = false
+    @State private var showingQuickEditor = false
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 20) {
-                if editor.player.currentItem != nil {
+                if showingQuickEditor, editor.player.currentItem != nil {
                     VideoPlayer(player: editor.player)
                         .aspectRatio(editor.aspectRatio, contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 16))
@@ -55,27 +56,34 @@ struct SliceView: View {
                         Button("Cancel export") { editor.cancelExport() }.accessibilityIdentifier("export.cancel")
                     }
                     if let output = editor.output { ShareLink("Share export", item: output) }
+                    Button("Back to Projects") { showingQuickEditor = false }
+                        .disabled(editor.exporting || editor.importing)
                     #if DEBUG
                     if ProcessInfo.processInfo.arguments.contains("-Viz60ControlledCancel") {
                         Text(editor.controlledExportStatus).accessibilityIdentifier("export.test.status")
                     }
                     #endif
                 } else {
-                    Spacer()
-                    Image(systemName: "film.stack").font(.system(size: 45)).foregroundStyle(.mint)
-                    Text("Start with a video").font(.title2.bold())
-                    Text("Choose a video from Files to preview and trim.").foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Spacer()
+                    ProjectsHome()
                 }
-                NavigationLink("Open timeline editor") { TimelineEditorView() }.disabled(editor.exporting || editor.importing)
-                #if DEBUG
-                Button("Choose video") { importing = true }.buttonStyle(.bordered).disabled(editor.exporting || editor.importing).accessibilityIdentifier("import").accessibilityValue(editor.mediaIdentifier + "|" + editor.importTrace)
-                #else
-                Button("Choose video") { importing = true }.buttonStyle(.bordered).disabled(editor.exporting || editor.importing).accessibilityIdentifier("import")
-                #endif
+                if !showingQuickEditor, editor.player.currentItem != nil {
+                    Button("Resume quick trim") { showingQuickEditor = true }
+                        .disabled(editor.exporting || editor.importing)
+                }
+                HStack(spacing: 12) {
+                    NavigationLink { TimelineEditorView() } label: {
+                        Text("Earlier timeline").frame(maxWidth: .infinity, minHeight: 44)
+                    }.accessibilityLabel("Open timeline editor").disabled(editor.exporting || editor.importing)
+                    #if DEBUG
+                    Button("Quick trim") { importing = true }.frame(maxWidth: .infinity, minHeight: 44).disabled(editor.exporting || editor.importing).accessibilityIdentifier("import").accessibilityValue(editor.mediaIdentifier + "|" + editor.importTrace)
+                    #else
+                    Button("Quick trim") { importing = true }.frame(maxWidth: .infinity, minHeight: 44).disabled(editor.exporting || editor.importing).accessibilityIdentifier("import")
+                    #endif
+                }.font(.footnote.weight(.medium)).foregroundStyle(.secondary)
             }
             .padding().frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(.black).navigationTitle("Viz").navigationBarTitleDisplayMode(.inline)
+            .background(VizWorkspaceStyle.background).tint(VizWorkspaceStyle.accent)
+            .navigationTitle("Viz").navigationBarTitleDisplayMode(.inline)
             #if DEBUG
             .task {
                 if ProcessInfo.processInfo.arguments.contains("-Viz60GPUCompositorProbe") {
@@ -94,6 +102,7 @@ struct SliceView: View {
                 } else { fixtureName = "fixture.mp4" }
                 let fixture = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(fixtureName)
                 await editor.importVideo(.success(fixture))
+                if editor.error == nil, editor.player.currentItem != nil { showingQuickEditor = true }
                 guard ProcessInfo.processInfo.arguments.contains("-Viz60Smoke"), editor.duration.seconds > 2 else { return }
                 if ProcessInfo.processInfo.arguments.contains("-Viz60FilterSmoke") { editor.effectEnabled = true }
                 editor.startSeconds = 0.5
@@ -107,7 +116,11 @@ struct SliceView: View {
             }
             #endif
             .fileImporter(isPresented: $importing, allowedContentTypes: [.movie]) { result in
-                Task { await editor.importVideo(result) }
+                let selected = (try? result.get()) != nil
+                Task {
+                    await editor.importVideo(result)
+                    if selected, editor.error == nil, editor.player.currentItem != nil { showingQuickEditor = true }
+                }
             }
             .alert("Unable to continue", isPresented: Binding(get: { editor.error != nil }, set: { if !$0 { editor.error = nil } })) {
                 Button("OK") { editor.error = nil }

@@ -350,3 +350,7 @@ Round 10 redo checkpoint `42a7b0c` ran 80 tests: 78 passed, two Files Icons-view
 ### Round 10 redo status (bd97db8)
 
 The centered timeline and initial selected-video/audio controls have simulator regression coverage; they do not complete the requested product redesign. Project entry, full crop and rotation interaction, discoverable contextual tools, full filter browser and the complete picker-to-export journey remain feature/verification gaps. Final-source simulator regression: 78/80 passed, with the two known Icons-view filename failures unresolved. Multi-state accessibility and physical-device acceptance remain unverified. See `QA/VIZ_60_ROUND_10_REDO.md` for measurements and evidence.
+
+### Round 10.2 in progress
+
+Projects home, project-scoped storage, create/rename/duplicate/delete, search and thumbnail generation have initial simulator coverage; legacy timeline migration is not implemented and the earlier timeline remains separately accessible. Selected free Hugeicons have been integrated; coverage across all screens is incomplete. A direct timeline pinch has a focused playhead-preservation test. The full crop rectangle/rotation, refined filter browser, comprehensive visual QA and full product-journey gates remain open. See `QA/VIZ_10_2_EDITS_REFERENCE.md`.

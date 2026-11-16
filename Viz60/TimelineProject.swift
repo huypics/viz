@@ -99,11 +99,26 @@ struct TimelineProjectStore {
     /// In UI-test builds, the namespace also identifies the one project that
     /// the test may modify. Never fall back to or overwrite another project.
     func verifyTestOwnership(_ projectID: UUID? = nil) throws {
+        // Catalog entries must already exist. A stale navigation target may not
+        // silently recreate a deleted project or import into a different store.
+        let path = directory.standardizedFileURL
+        let catalog = Viz60Storage.directory("Viz60Projects").standardizedFileURL
+        if path.deletingLastPathComponent() == catalog {
+            guard let expected = UUID(uuidString: path.lastPathComponent),
+                  FileManager.default.fileExists(atPath: metadata.path),
+                  projectID == nil || projectID == expected else { throw CocoaError(.fileReadNoSuchFile) }
+            let saved = try JSONDecoder().decode(TimelineProject.self, from: Data(contentsOf: metadata))
+            guard saved.id == expected else { throw CocoaError(.fileReadCorruptFile) }
+        }
 #if DEBUG
         if let namespace = ProcessInfo.processInfo.environment[Viz60Storage.testKey] {
-            guard !Viz60Storage.invalidTestConfiguration, let expected = UUID(uuidString: namespace),
-                  directory.standardizedFileURL == Viz60Storage.directory("Viz60Timeline").standardizedFileURL,
-                  projectID == nil || projectID == expected else { throw CocoaError(.fileWriteNoPermission) }
+            guard !Viz60Storage.invalidTestConfiguration, let namespaceID = UUID(uuidString: namespace) else { throw CocoaError(.fileWriteNoPermission) }
+            let legacy = Viz60Storage.directory("Viz60Timeline").standardizedFileURL
+            let expected: UUID
+            if path == legacy { expected = namespaceID }
+            else if path.deletingLastPathComponent() == catalog, let id = UUID(uuidString: path.lastPathComponent) { expected = id }
+            else { throw CocoaError(.fileWriteNoPermission) }
+            guard projectID == nil || projectID == expected else { throw CocoaError(.fileWriteNoPermission) }
             if FileManager.default.fileExists(atPath: metadata.path) {
                 let saved = try JSONDecoder().decode(TimelineProject.self, from: Data(contentsOf: metadata))
                 guard saved.id == expected else { throw CocoaError(.fileWriteNoPermission) }

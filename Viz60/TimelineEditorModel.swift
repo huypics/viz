@@ -84,10 +84,14 @@ import CoreMedia
     var canMoveEarlier: Bool { selected.flatMap { id in project.clips.firstIndex { $0.id == id } }.map { $0 > 0 } ?? false }
     var canMoveLater: Bool { selected.flatMap { id in project.clips.firstIndex { $0.id == id } }.map { $0 + 1 < project.clips.count } ?? false }
     func mediaURL(for clip: ProjectClip) -> URL { store.directory.appendingPathComponent(clip.filename) }
-    private let store = TimelineProjectStore(directory: Viz60Storage.directory("Viz60Timeline"))
-    init() {
+    private let store: TimelineProjectStore
+    private let requiresExistingProject: Bool
+    init(directory: URL? = nil, projectID: UUID? = nil) {
+        store = TimelineProjectStore(directory: directory ?? Viz60Storage.directory("Viz60Timeline"))
+        requiresExistingProject = projectID != nil
+        if let projectID { project.id = projectID }
 #if DEBUG
-        if let namespace = ProcessInfo.processInfo.environment[Viz60Storage.testKey], let id = UUID(uuidString: namespace) {
+        if projectID == nil, let namespace = ProcessInfo.processInfo.environment[Viz60Storage.testKey], let id = UUID(uuidString: namespace) {
             project.id = id
         }
 #endif
@@ -165,8 +169,15 @@ import CoreMedia
         }
     }
     private func reopen() async {
-        guard FileManager.default.fileExists(atPath: store.metadata.path) else { return }
-        do { let saved = try store.load(); try await install(saved, remember: false) }
+        guard FileManager.default.fileExists(atPath: store.metadata.path) else {
+            if requiresExistingProject { error = "This project is missing and could not be opened." }
+            return
+        }
+        do {
+            let saved = try store.load()
+            if saved.clips.isEmpty { project = saved }
+            else { try await install(saved, remember: false) }
+        }
         catch { self.error = error.localizedDescription }
     }
     private func install(_ next: TimelineProject, remember: Bool = true) async throws {

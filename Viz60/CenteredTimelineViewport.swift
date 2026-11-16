@@ -8,6 +8,7 @@ struct CenteredTimelineViewport<Content: View>: View {
     let pointsPerSecond: Double
     let contentHeight: CGFloat
     let onSeek: (Double) -> Void
+    let onZoom: (Double) -> Void
     let onTrackingChanged: (Bool) -> Void
     let onViewportWidth: (CGFloat) -> Void
     let content: Content
@@ -17,13 +18,16 @@ struct CenteredTimelineViewport<Content: View>: View {
     @State private var verticalOffset: CGFloat = 0
     @State private var rulerStart: Double?
     @GestureState private var rulerTouch = false
+    @GestureState private var pinchActive = false
+    @State private var pinchStart: Double?
 
     init(time: Double, duration: Double, pointsPerSecond: Double, contentHeight: CGFloat,
-         onSeek: @escaping (Double) -> Void, onTrackingChanged: @escaping (Bool) -> Void,
+         onSeek: @escaping (Double) -> Void, onZoom: @escaping (Double) -> Void,
+         onTrackingChanged: @escaping (Bool) -> Void,
          onViewportWidth: @escaping (CGFloat) -> Void,
          @ViewBuilder content: () -> Content) {
         self.time = time; self.duration = duration; self.pointsPerSecond = pointsPerSecond
-        self.contentHeight = contentHeight; self.onSeek = onSeek; self.onTrackingChanged = onTrackingChanged
+        self.contentHeight = contentHeight; self.onSeek = onSeek; self.onZoom = onZoom; self.onTrackingChanged = onTrackingChanged
         self.onViewportWidth = onViewportWidth; self.content = content()
     }
     var body: some View {
@@ -51,7 +55,7 @@ struct CenteredTimelineViewport<Content: View>: View {
             }
             .onScrollGeometryChange(for: CGPoint.self) { $0.contentOffset } action: { old, current in
                 verticalOffset = max(0, current.y)
-                guard userScrolling, pointsPerSecond > 0, abs(current.x - old.x) > 0.1 else { return }
+                guard userScrolling, pinchStart == nil, pointsPerSecond > 0, abs(current.x - old.x) > 0.1 else { return }
                 if !horizontalTracking {
                     horizontalTracking = true
                     onTrackingChanged(true)
@@ -62,7 +66,18 @@ struct CenteredTimelineViewport<Content: View>: View {
                 if !userScrolling { position.scrollTo(point: CGPoint(x: max(0, min(duration, value)) * pointsPerSecond, y: verticalOffset)) }
             }
             .onChange(of: pointsPerSecond) { _, value in
-                if !userScrolling { position.scrollTo(point: CGPoint(x: max(0, min(duration, time)) * value, y: verticalOffset)) }
+                if !userScrolling || pinchStart != nil { position.scrollTo(point: CGPoint(x: max(0, min(duration, time)) * value, y: verticalOffset)) }
+            }
+            .simultaneousGesture(MagnifyGesture()
+                .updating($pinchActive) { _, active, _ in active = true }
+                .onChanged { value in
+                    if pinchStart == nil { pinchStart = pointsPerSecond }
+                    guard let initial = pinchStart else { return }
+                    onZoom(min(100, max(25, initial * Double(value.magnification))))
+                }
+                .onEnded { _ in pinchStart = nil })
+            .onChange(of: pinchActive) { _, active in
+                if !active { pinchStart = nil }
             }
             // Reserve space for the ruler. Drawing it over the scroll area
             // lets vertically scrolled tracks sit underneath its drag target.

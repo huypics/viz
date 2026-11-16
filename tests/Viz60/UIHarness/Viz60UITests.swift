@@ -7,6 +7,137 @@ final class Viz60UITests: XCTestCase {
         // A failed fixture/target assertion must stop the test before later taps.
         continueAfterFailure = false
     }
+    func testProjectsCreateDuplicateRenameAndReopen() throws {
+        let app = makeApp(); app.launch()
+        let projects = app.buttons["projects.new"]
+        XCTAssertTrue(projects.waitForExistence(timeout: 20))
+        let emptyShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        emptyShot.name = "projects-empty"; emptyShot.lifetime = .keepAlways; add(emptyShot)
+        let create = app.buttons["projects.new"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10)); create.tap()
+        let name = app.alerts.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5)); name.tap(); name.typeText("North")
+        app.alerts.buttons["Create"].tap()
+        let identity = app.staticTexts["timeline.test.projectID"]
+        XCTAssertTrue(identity.waitForExistence(timeout: 20)); let originalID = identity.label
+        XCTAssertNotNil(UUID(uuidString: originalID))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts["North"].waitForExistence(timeout: 10))
+        let originalOptions = app.buttons["projects.options." + originalID]
+        XCTAssertTrue(originalOptions.waitForExistence(timeout: 10)); originalOptions.tap(); app.buttons["Duplicate"].tap()
+        XCTAssertTrue(app.staticTexts["North copy"].waitForExistence(timeout: 10))
+        let projectsShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        projectsShot.name = "projects-multiple"; projectsShot.lifetime = .keepAlways; add(projectsShot)
+        let options = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "projects.options."))
+        XCTAssertEqual(options.count, 2)
+        let copy = options.allElementsBoundByIndex.first { $0.identifier != originalOptions.identifier }
+        let copyID = try XCTUnwrap(copy?.identifier.replacingOccurrences(of: "projects.options.", with: ""))
+        XCTAssertNotNil(UUID(uuidString: copyID)); XCTAssertNotEqual(copyID, originalID)
+        let copyOptions = app.buttons["projects.options." + copyID]
+        XCTAssertTrue(copyOptions.exists); copyOptions.tap(); app.buttons["Rename"].tap()
+        let rename = app.textFields["projects.rename.name"]
+        XCTAssertTrue(rename.waitForExistence(timeout: 5)); rename.tap()
+        let value = rename.value as? String ?? ""
+        rename.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count) + "South")
+        app.buttons["projects.rename.save"].tap()
+        XCTAssertTrue(app.staticTexts["South"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["projects.open." + originalID].exists)
+        app.buttons["projects.open." + originalID].tap()
+        XCTAssertTrue(identity.waitForExistence(timeout: 20)); XCTAssertEqual(identity.label, originalID)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["projects.open." + copyID].waitForExistence(timeout: 10)); app.buttons["projects.open." + copyID].tap()
+        XCTAssertTrue(identity.waitForExistence(timeout: 20)); XCTAssertEqual(identity.label, copyID)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(copyOptions.waitForExistence(timeout: 10)); copyOptions.tap(); app.buttons["Delete"].tap()
+        app.alerts.buttons["Delete"].tap()
+        XCTAssertFalse(app.buttons["projects.open." + copyID].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["projects.open." + originalID].exists)
+        app.terminate(); app.launch(); XCTAssertTrue(projects.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["projects.open." + originalID].waitForExistence(timeout: 10))
+    }
+
+    func testDuplicateProjectKeepsIndependentMediaAndEdits() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testNamespace]
+        app.launch()
+        let projects = app.buttons["projects.new"]
+        XCTAssertTrue(projects.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["projects.new"].waitForExistence(timeout: 10)); app.buttons["projects.new"].tap()
+        let name = app.alerts.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5)); name.tap(); name.typeText("Media original")
+        app.alerts.buttons["Create"].tap()
+        let identity = app.staticTexts["timeline.test.projectID"]
+        XCTAssertTrue(identity.waitForExistence(timeout: 20)); let originalID = identity.label
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 45)
+        let originalLabel = clips.element(boundBy: 0).label
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let originalOptions = app.buttons["projects.options." + originalID]
+        XCTAssertTrue(originalOptions.waitForExistence(timeout: 10)); originalOptions.tap(); app.buttons["Duplicate"].tap()
+        let options = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "projects.options."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: options); waitForExpectations(timeout: 15)
+        let copied = options.allElementsBoundByIndex.first { $0.identifier != originalOptions.identifier }
+        let copiedID = try XCTUnwrap(copied?.identifier.replacingOccurrences(of: "projects.options.", with: ""))
+        XCTAssertNotEqual(copiedID, originalID)
+        print("VIZ102_PROJECT_COPY namespace=\(testNamespace) original=\(originalID) copy=\(copiedID)")
+        app.buttons["projects.open." + copiedID].tap()
+        XCTAssertTrue(identity.waitForExistence(timeout: 20)); XCTAssertEqual(identity.label, copiedID)
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        let clip = clips.element(boundBy: 0); XCTAssertEqual(clip.label, originalLabel); clip.tap()
+        let trim = app.buttons["timeline.tool.trim"]
+        XCTAssertTrue(trim.waitForExistence(timeout: 10)); trim.tap()
+        let start = app.steppers["clip.precision.start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        for _ in 0..<4 { start.buttons["clip.precision.start-Increment"].tap() }
+        app.buttons["clip.precision.apply"].tap()
+        expectation(for: NSPredicate { _, _ in clip.label != originalLabel }, evaluatedWith: nil); waitForExpectations(timeout: 30)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["projects.open." + originalID].waitForExistence(timeout: 10)); app.buttons["projects.open." + originalID].tap()
+        XCTAssertTrue(identity.waitForExistence(timeout: 20)); XCTAssertEqual(identity.label, originalID)
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        XCTAssertEqual(clips.element(boundBy: 0).label, originalLabel)
+    }
+
+    func testProjectsHomeAfterQuickTrimRestore() throws {
+        let app = makeApp(); app.launch()
+        let home = app.buttons["projects.new"]
+        XCTAssertTrue(home.waitForExistence(timeout: 20))
+        let pick = app.buttons["import"]; XCTAssertTrue(pick.exists); pick.tap()
+        let browse = app.buttons["Browse"]; if browse.waitForExistence(timeout: 3) { browse.tap() }
+        let phone = app.staticTexts["On My iPhone"]; if phone.waitForExistence(timeout: 3) { phone.tap() }
+        let file = pickerCell(app, named: "viz60-import-A")
+        XCTAssertTrue(file.waitForExistence(timeout: 20)); tapPickerThumbnail(file)
+        XCTAssertTrue(app.otherElements["preview"].waitForExistence(timeout: 30) || app.descendants(matching: .any)["preview"].waitForExistence(timeout: 5))
+        app.terminate(); app.launch()
+        XCTAssertTrue(home.waitForExistence(timeout: 20))
+        let resume = app.buttons["Resume quick trim"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 20)); resume.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["preview"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Back to Projects"].exists); app.buttons["Back to Projects"].tap()
+        XCTAssertTrue(home.waitForExistence(timeout: 10))
+    }
+
+    func testTimelinePinchZoomPreservesPlayhead() throws {
+        let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testNamespace]; app.launch()
+        let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let identity = app.staticTexts["timeline.test.projectID"]
+        XCTAssertTrue(identity.waitForExistence(timeout: 20)); XCTAssertEqual(identity.label.uppercased(), testNamespace.uppercased())
+        let slider = app.sliders["timeline.playhead"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 20)); slider.adjust(toNormalizedSliderPosition: 0.4)
+        let time = app.staticTexts["timeline.time"]
+        func seconds() -> Double? { Double(time.label.replacingOccurrences(of: ",", with: ".").components(separatedBy: " ").first ?? "") }
+        let before = try XCTUnwrap(seconds())
+        let zoom = app.sliders["timeline.zoom"]; XCTAssertTrue(zoom.exists); let initial = zoom.value as? String
+        let timeline = app.scrollViews["timeline.centeredScroll"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 10)); timeline.pinch(withScale: 1.6, velocity: 1)
+        expectation(for: NSPredicate { _, _ in (zoom.value as? String) != initial }, evaluatedWith: nil); waitForExpectations(timeout: 10)
+        XCTAssertEqual(try XCTUnwrap(seconds()), before, accuracy: 0.15)
+        let enlarged = zoom.value as? String
+        timeline.pinch(withScale: 0.65, velocity: -1)
+        expectation(for: NSPredicate { _, _ in (zoom.value as? String) != enlarged }, evaluatedWith: nil); waitForExpectations(timeout: 10)
+        XCTAssertEqual(try XCTUnwrap(seconds()), before, accuracy: 0.15)
+    }
+
     private func makeApp() -> XCUIApplication {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite.uitest")
         app.launchEnvironment["VIZ60_UI_TEST_NAMESPACE"] = testNamespace
@@ -2590,18 +2721,32 @@ extension Viz60UITests {
     /// Separate physical-gesture coverage; the strict accessibility case above
     /// remains in the suite and is not treated as passing by this variant.
     func testFullMixedMediaOverlayJourneyPhysical() throws { try exerciseFullMixedMediaJourney(requireAccessibleMove: false) }
-    private func exerciseFullMixedMediaJourney(requireAccessibleMove: Bool) throws {
+    func testFullMixedMediaOverlayJourneyCatalog() throws { try exerciseFullMixedMediaJourney(requireAccessibleMove: false, catalog: true) }
+    private func exerciseFullMixedMediaJourney(requireAccessibleMove: Bool, catalog: Bool = false) throws {
         let app = makeApp()
         let id = testNamespace
         app.launchArguments = ["-Viz60TimelineIsolated", "-Viz60CapturePreviewParity", "-Viz60TimelineTestID", id]
         app.launch()
         let open = app.buttons["Open timeline editor"]
         print("VIZ60_FULL_JOURNEY_NAMESPACE \(testNamespace)")
-        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        var expectedProject = testNamespace
+        if catalog {
+            let create = app.buttons["projects.new"]
+            XCTAssertTrue(create.waitForExistence(timeout: 20)); create.tap()
+            let name = app.alerts.textFields.firstMatch
+            XCTAssertTrue(name.waitForExistence(timeout: 10)); name.tap(); name.typeText("Mixed media")
+            app.alerts.buttons["Create"].tap()
+            let identity = app.staticTexts["timeline.test.projectID"]
+            XCTAssertTrue(identity.waitForExistence(timeout: 20)); expectedProject = identity.label
+            XCTAssertNotNil(UUID(uuidString: expectedProject)); XCTAssertNotEqual(expectedProject.uppercased(), testNamespace.uppercased())
+            print("VIZ102_CATALOG_JOURNEY_PROJECT \(expectedProject)")
+        } else {
+            XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        }
         func requireOwned() {
             let identity = app.staticTexts["timeline.test.projectID"]
-            XCTAssertTrue(identity.waitForExistence(timeout: 20), "Missing project identity; refusing edit")
-            XCTAssertEqual(identity.label.uppercased(), testNamespace.uppercased(), "Wrong project; refusing edit")
+            if !identity.exists { XCTAssertTrue(identity.waitForExistence(timeout: 20), "Missing project identity; refusing edit") }
+            XCTAssertEqual(identity.label.uppercased(), expectedProject.uppercased(), "Wrong project; refusing edit")
         }
         requireOwned()
         let photosButton = app.buttons["timeline.photos"]
@@ -2637,6 +2782,37 @@ extension Viz60UITests {
         XCTAssertTrue(audio.waitForExistence(timeout: 40))
         let canvas = app.buttons["timeline.canvas"]; XCTAssertTrue(canvas.waitForExistence(timeout: 15)); requireOwned(); canvas.tap()
         let portrait = app.buttons["9:16"]; XCTAssertTrue(portrait.waitForExistence(timeout: 10)); portrait.tap()
+        var editedClipID: String?
+        var savedSpeed: String?
+        var savedFrameZoom: String?
+        var savedFrameX: String?
+        if catalog {
+            let firstClip = clips.element(boundBy: 0)
+            editedClipID = firstClip.identifier
+            requireOwned(); firstClip.tap()
+            let speed = app.buttons["timeline.speed"]
+            XCTAssertTrue(speed.waitForExistence(timeout: 15)); requireOwned(); speed.tap()
+            let speedSlider = app.sliders["clip.speed.value"]
+            XCTAssertTrue(speedSlider.waitForExistence(timeout: 10))
+            let initialSpeed = speedSlider.value as? String
+            requireOwned(); speedSlider.adjust(toNormalizedSliderPosition: 0.55)
+            savedSpeed = speedSlider.value as? String
+            XCTAssertNotEqual(savedSpeed, initialSpeed)
+            requireOwned(); app.buttons["clip.speed.apply"].tap()
+            let frameButton = app.buttons["timeline.frame"]
+            XCTAssertTrue(frameButton.waitForExistence(timeout: 15)); requireOwned(); frameButton.tap()
+            let framePreview = app.descendants(matching: .any)["clip.frame.preview"]
+            let zoom = app.sliders["clip.frame.zoom"], x = app.sliders["clip.frame.x"]
+            XCTAssertTrue(framePreview.waitForExistence(timeout: 15)); XCTAssertTrue(zoom.exists); XCTAssertTrue(x.exists)
+            let initialZoom = zoom.value as? String, initialX = x.value as? String
+            let center = framePreview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            requireOwned(); center.press(forDuration: 0.1, thenDragTo: center.withOffset(CGVector(dx: 30, dy: 0)))
+            expectation(for: NSPredicate { _, _ in (x.value as? String) != initialX }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+            requireOwned(); framePreview.pinch(withScale: 1.4, velocity: 1)
+            expectation(for: NSPredicate { _, _ in (zoom.value as? String) != initialZoom }, evaluatedWith: nil); waitForExpectations(timeout: 20)
+            savedFrameZoom = zoom.value as? String; savedFrameX = x.value as? String
+            requireOwned(); app.buttons["clip.frame.apply"].tap()
+        }
         let export = app.buttons["Export timeline"]
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
         let original = clips.allElementsBoundByIndex.map(\.identifier)
@@ -2884,13 +3060,29 @@ extension Viz60UITests {
         print("VIZ60_FULL_JOURNEY_FINAL_IDS \(finalIDs.joined(separator: ","))")
         print("VIZ60_FULL_JOURNEY_AUDIO \(finalAudio ?? "missing")")
         requireOwned(); export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 90))
-        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        app.terminate(); app.launch()
+        if catalog {
+            let project = app.buttons["projects.open." + expectedProject]
+            XCTAssertTrue(project.waitForExistence(timeout: 20)); project.tap()
+        } else { XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap() }
         requireOwned()
         openOverlayMenu(); XCTAssertTrue(app.buttons["Edit overlay 4"].waitForExistence(timeout: 30))
         app.navigationBars["Timeline"].tap()
         expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: audioTracks); waitForExpectations(timeout: 40)
         expectation(for: NSPredicate { _, _ in clips.allElementsBoundByIndex.map(\.identifier) == finalIDs }, evaluatedWith: nil); waitForExpectations(timeout: 40)
         XCTAssertEqual(audio.value as? String, finalAudio)
+        if catalog, let editedClipID {
+            let edited = app.buttons[editedClipID]
+            XCTAssertTrue(edited.waitForExistence(timeout: 20)); requireOwned(); edited.tap()
+            XCTAssertTrue(app.buttons["timeline.speed"].waitForExistence(timeout: 10)); requireOwned(); app.buttons["timeline.speed"].tap()
+            let speedSlider = app.sliders["clip.speed.value"]
+            XCTAssertTrue(speedSlider.waitForExistence(timeout: 10)); XCTAssertEqual(speedSlider.value as? String, savedSpeed)
+            app.buttons["Cancel"].tap()
+            XCTAssertTrue(app.buttons["timeline.frame"].waitForExistence(timeout: 10)); requireOwned(); app.buttons["timeline.frame"].tap()
+            let zoom = app.sliders["clip.frame.zoom"], x = app.sliders["clip.frame.x"]
+            XCTAssertTrue(zoom.waitForExistence(timeout: 10)); XCTAssertEqual(zoom.value as? String, savedFrameZoom); XCTAssertEqual(x.value as? String, savedFrameX)
+            app.buttons["Cancel"].tap()
+        }
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: export); waitForExpectations(timeout: 30)
         export.tap(); XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 90), "Reopened project must export")
     }
