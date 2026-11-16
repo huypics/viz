@@ -1767,6 +1767,41 @@ extension Viz60UITests {
         expectation(for: settled, evaluatedWith: nil); waitForExpectations(timeout: 20)
     }
 
+    func testExactTimelineSeekPreservesRequestedTime() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TouchSeekFixture", "-Viz60TimelineTestID", UUID().uuidString]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 45)
+        let controls = app.buttons["timeline.zoom.open"]; XCTAssertTrue(controls.waitForExistence(timeout: 10))
+        let time = app.staticTexts["timeline.time"]
+        let preview = app.images["timeline.preview.frame"]
+        for (index, target) in [0.0, 18.3, 45.75, 78.69, 91.5, 137.25, 164.7, 183.0].enumerated() {
+            controls.tap()
+            let zoom = app.sliders["timeline.zoom"]; XCTAssertTrue(zoom.waitForExistence(timeout: 10))
+            zoom.adjust(toNormalizedSliderPosition: index.isMultiple(of: 2) ? 0 : 1)
+            let field = app.textFields["timeline.seek.exact"]; XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap()
+            let existing = field.value as? String ?? ""
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count) + String(format: "%.2f", target))
+            app.buttons["timeline.seek.go"].tap()
+            let requested = NSPredicate { _, _ in
+                let value = Double((time.value as? String ?? "").replacingOccurrences(of: ",", with: "."))
+                return value.map { abs($0 - target) < 0.001 } ?? false
+            }
+            expectation(for: requested, evaluatedWith: nil); waitForExpectations(timeout: 20)
+            let ready = NSPredicate { _, _ in
+                let value = Double((preview.value as? String ?? "").replacingOccurrences(of: ",", with: "."))
+                return value.map { abs($0 - target) <= 1.0 / 30.0 + 0.001 } ?? false
+            }
+            expectation(for: ready, evaluatedWith: nil); waitForExpectations(timeout: 30)
+            print("VIZ60_EXACT_SEEK requested=\(target) model=\(time.value ?? "nil") submitted=\(preview.value ?? "nil")")
+            if target == 78.69 {
+                let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); capture.name = "exact-seek"; capture.lifetime = .keepAlways; add(capture)
+            }
+        }
+    }
+
     func testTimelineSeekTargetPosition() throws {
         let app = makeApp()
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TouchSeekFixture", "-Viz60SeekTrace", "-Viz60TimelineTestID", UUID().uuidString]

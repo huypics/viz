@@ -94,6 +94,7 @@ struct TimelineEditorView: View {
     @State private var photoImportTask: Task<Void, Never>?
     @State private var pointsPerSecond = 40.0
     @State private var showingTimelineZoom = false
+    @State private var exactSeekText = ""
     @State private var timelineViewportWidth: CGFloat = 0
     @State private var adjusting = false
     @State private var framingClip: ProjectClip?
@@ -146,14 +147,16 @@ struct TimelineEditorView: View {
                     }
                 HStack(spacing: 4) {
                     Text("\(model.playhead, specifier: "%.1f") s").font(.caption.monospacedDigit()).frame(width: 50, alignment: .leading).accessibilityIdentifier("timeline.time")
+                        .accessibilityValue(String(format: "%.3f", model.playhead))
                     TimelinePlayheadSlider(position: model.playhead, duration: model.timelineDuration,
                                            onSeek: model.seek, onTrackingChanged: model.setScrubbing)
                         .frame(height: 44)
-                    Button { showingTimelineZoom = true } label: {
+                    Button { exactSeekText = String(format: "%.3f", model.playhead); showingTimelineZoom = true } label: {
                         VizIcon.zoom.image.resizable().scaledToFit().frame(width: 20, height: 20)
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .accessibilityLabel("Timeline zoom")
+                    .accessibilityHint("Adjust zoom or enter an exact time in seconds.")
                     .accessibilityValue("\(Int((pointsPerSecond / 40 * 100).rounded())) percent")
                     .accessibilityIdentifier("timeline.zoom.open")
                     .popover(isPresented: $showingTimelineZoom) {
@@ -162,6 +165,22 @@ struct TimelineEditorView: View {
                             Slider(value: $pointsPerSecond, in: 25...100)
                                 .accessibilityLabel("Timeline zoom")
                                 .accessibilityIdentifier("timeline.zoom")
+                            Text("Go to time").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, alignment: .leading)
+                            HStack {
+                                TextField("Seconds", text: $exactSeekText)
+                                    .keyboardType(.decimalPad)
+                                    .textFieldStyle(.roundedBorder)
+                                    .accessibilityLabel("Exact time in seconds")
+                                    .accessibilityIdentifier("timeline.seek.exact")
+                                Button("Go") {
+                                    guard let seconds = Double(exactSeekText.replacingOccurrences(of: ",", with: ".")),
+                                          seconds.isFinite, (0...model.timelineDuration).contains(seconds) else { return }
+                                    showingTimelineZoom = false
+                                    model.seek(seconds)
+                                }
+                                .disabled(!(Double(exactSeekText.replacingOccurrences(of: ",", with: ".")).map { $0.isFinite && (0...model.timelineDuration).contains($0) } ?? false))
+                                .accessibilityIdentifier("timeline.seek.go")
+                            }
                             Button("Done") { showingTimelineZoom = false }
                                 .accessibilityIdentifier("timeline.zoom.done")
                         }.padding().frame(width: 250)
