@@ -776,8 +776,8 @@ private struct ClipFramingSheet: View {
     }
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
+            ScrollView {
+                VStack(spacing: 18) {
                     GeometryReader { geometry in
                         ZStack {
                             Color.black
@@ -806,8 +806,6 @@ private struct ClipFramingSheet: View {
                     }
                     .aspectRatio(canvas.map { $0.width / max(1, $0.height) } ?? 1, contentMode: .fit)
                     .frame(maxHeight: 240)
-                    .listRowInsets(EdgeInsets())
-                }
                 Picker("Canvas fit", selection: $draft.fill) {
                     Text("Fit").tag(false); Text("Fill").tag(true)
                 }.pickerStyle(.segmented).accessibilityIdentifier("clip.frame.mode")
@@ -815,7 +813,10 @@ private struct ClipFramingSheet: View {
                 control("Horizontal position", value: $draft.x, range: -1...1, id: "clip.frame.x")
                 control("Vertical position", value: $draft.y, range: -1...1, id: "clip.frame.y")
                 Button("Reset framing") { draft = ClipFraming() }.accessibilityIdentifier("clip.frame.reset")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                }.padding()
             }
+            .background(VizWorkspaceStyle.background)
             .navigationTitle("Frame clip")
             .navigationBarTitleDisplayMode(.inline)
             .tint(VizWorkspaceStyle.accent)
