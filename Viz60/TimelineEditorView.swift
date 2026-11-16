@@ -2,6 +2,8 @@ import SwiftUI
 import AVKit
 import UniformTypeIdentifiers
 import PhotosUI
+import Metal
+import MetalPetal
 
 /// Shared tokens for the editing workspace; media pixels are never tinted.
 enum VizWorkspaceStyle {
@@ -517,7 +519,7 @@ struct TimelineEditorView: View {
         }
         .sheet(isPresented: $adjusting) {
             if let clip = model.project.clips.first(where: { $0.id == model.selected }) {
-                ClipAdjustmentsSheet(clip: clip, player: model.player, previewState: model.stillPreview,
+                ClipAdjustmentsSheet(clip: clip, sourceURL: model.mediaURL(for: clip), player: model.player, previewState: model.stillPreview,
                     isPlaying: model.isPlaying, canvas: model.project.canvas?.size,
                     preview: { model.previewAdjustments(clip.id, $0) },
                     cancel: { model.discardAdjustmentDraft(clip.id) },
@@ -917,8 +919,21 @@ private struct FramingGestureControl: UIViewRepresentable {
     }
 }
 
+private struct ClipLook: Identifiable {
+    let id: String
+    let title: String
+    let adjustments: ClipAdjustments
+    static let all: [ClipLook] = [
+        ClipLook(id: "original", title: "Original", adjustments: ClipAdjustments()),
+        ClipLook(id: "mono", title: "Mono", adjustments: ClipAdjustments(enabled: true, brightness: 0, contrast: 1, saturation: 0)),
+        ClipLook(id: "vivid", title: "Vivid", adjustments: ClipAdjustments(enabled: true, brightness: 0, contrast: 1.1, saturation: 1.35)),
+        ClipLook(id: "soft", title: "Soft", adjustments: ClipAdjustments(enabled: true, brightness: 0.04, contrast: 0.9, saturation: 0.9))
+    ]
+}
+
 private struct ClipAdjustmentsSheet: View {
     let clip: ProjectClip
+    let sourceURL: URL
     let player: AVPlayer
     @ObservedObject var previewState: TimelineStillPreview
     let isPlaying: Bool
@@ -929,9 +944,12 @@ private struct ClipAdjustmentsSheet: View {
     @State private var draft: ClipAdjustments
     @State private var applied = false
     @State private var comparing = false
+    @State private var browsingLooks = false
+    @State private var thumbnails: [String: UIImage] = [:]
+    @State private var thumbnailFailed = false
     @Environment(\.dismiss) private var dismiss
-    init(clip: ProjectClip, player: AVPlayer, previewState: TimelineStillPreview, isPlaying: Bool, canvas: CGSize?, preview: @escaping (ClipAdjustments) -> Void, cancel: @escaping () -> Void, apply: @escaping (ClipAdjustments) -> Void) {
-        self.clip = clip; self.player = player; self.previewState = previewState; self.isPlaying = isPlaying; self.canvas = canvas
+    init(clip: ProjectClip, sourceURL: URL, player: AVPlayer, previewState: TimelineStillPreview, isPlaying: Bool, canvas: CGSize?, preview: @escaping (ClipAdjustments) -> Void, cancel: @escaping () -> Void, apply: @escaping (ClipAdjustments) -> Void) {
+        self.clip = clip; self.sourceURL = sourceURL; self.player = player; self.previewState = previewState; self.isPlaying = isPlaying; self.canvas = canvas
         self.preview = preview; self.cancel = cancel; self.apply = apply
         _draft = State(initialValue: clip.adjustments ?? ClipAdjustments())
     }
@@ -949,6 +967,39 @@ private struct ClipAdjustmentsSheet: View {
                 .frame(maxWidth: .infinity)
                 .listRowInsets(EdgeInsets())
                 .accessibilityLabel("Adjustment preview")
+                Picker("Editing mode", selection: $browsingLooks) {
+                    Text("Adjust").tag(false)
+                    Text("Looks").tag(true)
+                }.pickerStyle(.segmented).accessibilityIdentifier("clip.look.mode")
+                if browsingLooks {
+                Section("Looks") {
+                    if thumbnailFailed {
+                        Text("Preview thumbnails unavailable").font(.caption).foregroundStyle(.secondary)
+                    }
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        HStack(spacing: 12) {
+                            ForEach(ClipLook.all) { look in
+                                Button { draft = look.adjustments } label: {
+                                    VStack(spacing: 6) {
+                                        ZStack {
+                                            RoundedRectangle(cornerRadius: 8).fill(VizWorkspaceStyle.surface)
+                                            if let image = thumbnails[look.id] {
+                                                Image(uiImage: image).resizable().scaledToFill().frame(width: 72, height: 72).clipped()
+                                                    .accessibilityLabel("\(look.title) preview")
+                                                    .accessibilityIdentifier("clip.look.preview.\(look.id)")
+                                            } else if !thumbnailFailed { ProgressView() }
+                                        }.frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 8))
+                                            .overlay { RoundedRectangle(cornerRadius: 8).stroke(draft == look.adjustments ? VizWorkspaceStyle.accent : .clear, lineWidth: 2) }
+                                        Text(look.title).font(.caption)
+                                    }
+                                }.buttonStyle(.borderless)
+                                    .accessibilityValue(draft == look.adjustments ? "Selected" : "Not selected")
+                                    .accessibilityIdentifier("clip.look.\(look.id)")
+                            }
+                        }.padding(.vertical, 4)
+                    }.accessibilityLabel("Clip looks")
+                }
+                }
                 HStack {
                     Button("Reset") { draft = ClipAdjustments() }
                         .buttonStyle(.borderless)
@@ -959,6 +1010,7 @@ private struct ClipAdjustmentsSheet: View {
                         preview(comparing ? ClipAdjustments() : draft)
                     }.buttonStyle(.borderless).accessibilityIdentifier("clip.effect.compare")
                 }
+                if !browsingLooks {
                 HStack {
                     Text("Enable adjustments")
                     Spacer()
@@ -968,6 +1020,7 @@ private struct ClipAdjustmentsSheet: View {
                 adjustment("Brightness", value: $draft.brightness, range: -0.5...0.5, id: "clip.effect.brightness")
                 adjustment("Contrast", value: $draft.contrast, range: 0.5...1.5, id: "clip.effect.contrast")
                 adjustment("Saturation", value: $draft.saturation, range: 0...2, id: "clip.effect.saturation")
+                }
             }
             .navigationTitle("Adjust clip")
             .navigationBarTitleDisplayMode(.inline)
@@ -976,6 +1029,36 @@ private struct ClipAdjustmentsSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Apply") { applied = true; apply(draft); dismiss() }.accessibilityIdentifier("clip.effect.apply") }
             }
+        }
+        .task(id: browsingLooks) {
+            guard browsingLooks, thumbnails.isEmpty, !thumbnailFailed else { return }
+            let url = sourceURL
+            let time = clip.originalImage == nil ? clip.start.time : CMTime.zero
+            let worker = Task.detached(priority: .utility) { () -> [String: UIImage]? in
+                do {
+                    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+                    generator.appliesPreferredTrackTransform = true
+                    generator.maximumSize = CGSize(width: 144, height: 144)
+                    let cg = try await withTaskCancellationHandler {
+                        try await generator.image(at: time).image
+                    } onCancel: { generator.cancelAllCGImageGeneration() }
+                    guard !Task.isCancelled else { return nil }
+                    guard let device = MTLCreateSystemDefaultDevice() else { return nil }
+                    let context = try MTIContext(device: device)
+                    let source = MTIImage(cgImage: cg, isOpaque: true)
+                    var images: [String: UIImage] = [:]
+                    for look in ClipLook.all {
+                        guard !Task.isCancelled else { return nil }
+                        let value = look.adjustments
+                        let settings = value.enabled ? VideoEffectSettings(brightness: value.brightness, contrast: value.contrast, saturation: value.saturation) : VideoEffectSettings(brightness: 0, contrast: 1, saturation: 1)
+                        images[look.id] = UIImage(cgImage: try context.makeCGImage(from: settings.applying(to: source)))
+                    }
+                    return images
+                } catch { return nil }
+            }
+            let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled else { return }
+            if let result { thumbnails = result } else { thumbnailFailed = true }
         }
         .onChange(of: draft) { _, value in if !comparing { preview(value) } }
         .onDisappear { if !applied { cancel() } }

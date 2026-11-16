@@ -1233,6 +1233,36 @@ extension Viz60UITests {
 }
 
 extension Viz60UITests {
+    func testClipLooksCancelApplyAndReopen() throws {
+        let app = makeApp(); app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testNamespace]; app.launch()
+        let open = app.buttons["Open timeline editor"]; XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let owner = app.staticTexts["timeline.test.projectID"]
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        clips.element(boundBy: 0).tap()
+        let adjust = app.buttons["timeline.adjust"]; XCTAssertTrue(adjust.waitForExistence(timeout: 10)); adjust.tap()
+        let looks = app.buttons["Looks"]; XCTAssertTrue(looks.waitForExistence(timeout: 10)); looks.tap()
+        let mono = app.buttons["clip.look.mono"]
+        XCTAssertTrue(mono.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.images["clip.look.preview.mono"].waitForExistence(timeout: 30), "A rendered thumbnail must be available")
+        mono.tap(); XCTAssertEqual(mono.value as? String, "Selected")
+        let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); capture.name = "looks-mono-draft"; capture.lifetime = .keepAlways; add(capture)
+        app.buttons["Cancel"].tap(); XCTAssertTrue(adjust.waitForExistence(timeout: 20)); adjust.tap()
+        XCTAssertTrue(looks.waitForExistence(timeout: 10)); looks.tap()
+        XCTAssertTrue(mono.waitForExistence(timeout: 10)); XCTAssertEqual(mono.value as? String, "Not selected", "Cancel must discard the look")
+        mono.tap(); app.buttons["clip.effect.apply"].tap()
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
+        clips.element(boundBy: 0).tap(); XCTAssertTrue(adjust.waitForExistence(timeout: 10)); adjust.tap()
+        XCTAssertTrue(looks.waitForExistence(timeout: 10)); looks.tap()
+        XCTAssertTrue(mono.waitForExistence(timeout: 10)); XCTAssertEqual(mono.value as? String, "Selected")
+        app.buttons["Cancel"].tap()
+        let export = app.buttons["Export timeline"]; XCTAssertTrue(export.waitForExistence(timeout: 10)); export.tap()
+        XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 120))
+        print("VIZ103_LOOKS_NAMESPACE \(testNamespace)")
+    }
     func testTimelineClipAdjustmentsPersistAndExport() throws {
         let app = makeApp()
         let testID = UUID().uuidString

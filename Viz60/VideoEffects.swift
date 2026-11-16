@@ -9,6 +9,12 @@ struct VideoEffectSettings: Equatable {
     var brightness: Float = 0.06
     var contrast: Float = 1.08
     var saturation: Float = 1.12
+
+    func applying(to image: MTIImage) -> MTIImage {
+        image.adjusting(brightness: brightness)
+            .adjusting(contrast: contrast)
+            .adjusting(saturation: saturation)
+    }
 }
 
 private final class EffectInstruction: NSObject, AVVideoCompositionInstructionProtocol {
@@ -92,9 +98,7 @@ final class EffectCompositor: NSObject, AVVideoCompositing {
                     guard let result = rotate.outputImage else { throw VideoEffects.EffectError.noSource }
                     oriented = result
                 }
-                let adjusted = oriented.adjusting(brightness: settings.brightness)
-                    .adjusting(contrast: settings.contrast)
-                    .adjusting(saturation: settings.saturation)
+                let adjusted = settings.applying(to: oriented)
                 let image: MTIImage
                 if let canvas = instruction.canvas, adjusted.size != canvas || instruction.framing != ClipFraming() {
                     let framing = instruction.framing
