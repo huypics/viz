@@ -785,6 +785,8 @@ private struct ClipSpeedSheet: View {
                 Button("Reset speed") { logarithm = 0 }.accessibilityIdentifier("clip.speed.reset")
             }
             .navigationTitle("Clip speed")
+            .navigationBarTitleDisplayMode(.inline)
+            .tint(VizWorkspaceStyle.accent)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Apply") { apply(min(10, max(0.1, pow(10, logarithm)))); dismiss() }.accessibilityIdentifier("clip.speed.apply") }

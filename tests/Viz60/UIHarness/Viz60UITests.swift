@@ -639,6 +639,7 @@ extension Viz60UITests {
         expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 30)
         let first = clips.element(boundBy: 0); first.tap()
         let speed = app.buttons["timeline.speed"]; XCTAssertTrue(speed.waitForExistence(timeout: 10)); speed.tap()
+        let speedPanel = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); speedPanel.name = "speed-panel"; speedPanel.lifetime = .keepAlways; add(speedPanel)
         let value = app.sliders["clip.speed.value"]; XCTAssertTrue(value.waitForExistence(timeout: 10)); value.adjust(toNormalizedSliderPosition: 0.65)
         app.buttons["clip.speed.apply"].tap()
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: speed); waitForExpectations(timeout: 30)
