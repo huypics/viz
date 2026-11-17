@@ -1,0 +1,13 @@
+# Viz 4.3.2 regression
+
+Testing uses only iPhone 18 Pro / iOS 27.2 simulator DDE8FC55-14EF-48A9-8D90-5BEF422CB461 and synthetic fixture media. Results are recorded below. Full acceptance additionally requires stress fixtures, export-order decoding, frame-level timing, and real-device measurements; no claim is made for unexecuted scenarios.
+
+The baseline full suite ran 28 cases: 27 passed, with the fixed-duration 13-second drag expectation failing at 0.339 s. The traced geometry and revised test are described in `VIZ_432_GESTURE_AUDIT.md`. The changed build passed the focused long-drag, unselected drag and scroll-reversal tests, plus both edge-scroll cases, layer trim, control non-overlap and a clip-reorder/persistence/export case in separate targeted runs. The first targeted run included two diagnostic-element lookup failures before that DEBUG probe was corrected. Its first unselected-drag assertion also failed by 0.002 s against a presumed 0.8±0.12 s synthesized-finger distance; the replacement checks actual forward movement and preserved duration rather than claiming an unobserved exact touch displacement.
+
+## Final run — 2026-11-11
+
+Final source built successfully for the specified simulator. The complete suite ran **32 tests, 0 failures**, including the UI reorder followed by reopen and decoded mixed-media export, unselected text dragging, slow scrub/reverse, layer-control non-overlap, both edge-scroll cases and trim. Result bundle: `/tmp/Viz432Tests/Logs/Test/Test-VizInteractionUITests-2026.11.11_14-44-14-+0700.xcresult`. Full-suite runtime is not a performance metric.
+
+The final suite's first automatic screenshot of the non-overlap case was partially drawn despite the accessibility assertion passing; a separately repeated test passed and produced the complete inspected synthetic screenshot `QA/Viz432/unobstructed-timeline.png`. The cause of the incomplete capture is unverified; it is not evidence of a diagnosed application rendering failure. Simulator recordings were kept in `/tmp` because one captured preexisting project thumbnails; they are not suitable for publication or a comparable before/after performance claim.
+
+PASS for the tested small fixture: coordinate-based long drag, one unselected text drag, one scrub-and-reverse sequence, adjacent clip reorder and decoded output order, both edge auto-scroll directions, trim and right-edge undo/redo/reopen. UNVERIFIED: 60/180 s stress projects, 10 rapid scrubs, simultaneous direction reversal within one drag, gesture interruption, reorder cancellation or edge auto-scroll, repeated reliability for all layer types, real displayed-frame latency, peak memory/CPU/GPU, and physical-device performance. Full 4.3.2 acceptance is not established.

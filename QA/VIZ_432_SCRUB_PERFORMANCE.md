@@ -1,0 +1,9 @@
+# Viz 4.3.2 scrub and performance
+
+The existing seek queue already retains at most one active seek and one latest pending time. Both periodic AVPlayer observers previously wrote playhead values even during a direct scroll or a pending seek. They now suppress those intermediate updates while a timeline gesture owns the playhead or a seek remains pending. This removes a potential feedback route; no measured visual improvement is claimed without a comparable displayed-frame measurement.
+
+The existing DEBUG instrumentation includes layer-gesture traces, display-link callback intervals and seek/build signposts. Display-link callbacks and seek completions are not displayed-frame timestamps. A baseline simulator recording was captured locally, but includes app launch and simulator transitions and is not a controlled gesture measurement; it is not committed. No reliable comparable frame-presentation, CPU/GPU, peak-memory or hitch series was obtained. Physical-device performance is unverified.
+
+A targeted UI run of a slow scrub and subsequent reverse observed actual content offsets 420 → 490 → 420 pt. This demonstrates direction change for that sequence only; it does not measure finger-to-screen response or decoded/displayed frame latency. No like-for-like baseline timing series was collected, and performance non-regression is unverified. The pre-existing cold-render outlier remains unresolved.
+
+The final suite's slow scrub/reverse again measured 420 → 490 → 420 pt. This is content geometry, not a latency or frame-rate benchmark. The recording sampled during an early targeted run was not comparable with the baseline recording and captured existing project thumbnails, so it is not published. A final-suite screenshot was partially drawn; a repeated capture was complete. Whether the partial capture reflects a screenshot timing artifact or an application issue is unverified.

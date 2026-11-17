@@ -1,0 +1,81 @@
+# Viz 6 rewrite: first vertical slice
+
+`Viz60.xcodeproj` is a separate app with a separate bundle identifier and data container. It does not call the legacy project, player, audio, or export engine. The old app and saved data remain untouched on their original branch and in the checkpoint tag. This is an early development slice, not a migration or a replacement for the legacy app.
+
+The slice copies an imported Files video into its own temporary sandbox, asynchronously loads video duration and orientation, previews an AVPlayerItem, represents export boundaries as CMTime, and exports an AVAssetExportSession time range. Sliders currently bridge through Double; no frame-accurate multi-track model exists yet. The output is shared via the system share sheet. The DEBUG smoke mode imports an app-container synthetic fixture, chooses 0.5–1.5 s, and copies the export to Documents for inspection. It does not exercise the Files UI.
+
+Next engineering work: define a persistent rational-time project/timeline model; separate import, model, player and export services; build cancellable and generation-safe seek behavior; enforce trim bounds during playback; support Photos and audio; add undo/persistence; then build composition/overlay support and parity tests. Current export has no progress reporting, cancellation, 720p/1080p controls, explicit HDR handling or multi-track support. Import error cleanup and concurrent interactions need hardening. This slice must not be used as production project storage.
+
+MetalPetal is not yet added or used. Its [upstream MIT license](https://github.com/MetalPetal/MetalPetal/blob/master/LICENSE) permits commercial use subject to retaining its copyright and permission notice; verify pinned release, transitive dependencies and bundle notices before integration. Existing third-party and asset obligations are documented in `ASSET_LICENSES.md` and `APP_STORE_RIGHTS_AUDIT.md`; this new target does not bundle the legacy assets.
+
+Historical CoreMedia audio-queue crash: unresolved P0 in Viz 5; no claim is made about its cause or the rewrite's stress behavior.
+
+Follow-up: the single-clip slice now saves a small session record and owned media under Application Support rather than temporary storage. A periodic observer pauses and returns to the start after reaching the end while playing. This is not yet an exact boundary observer, a full project store, or proof that arbitrary native-player scrubbing stays within the range. Prior imports are deliberately retained until a safe cleanup policy exists. A real system-picker selection, cancelled and failed import recovery, and security-scoped providers still require UI-driven validation.
+
+The following continuation disables trim changes during export/import and deletes the immediately preceding owned clip only after the replacement session was saved successfully. Previously orphaned files are not reclaimed; session restoration/import concurrency, full cancellation and resource cleanup need further investigation. Local Files picker selection is UI-tested; remote providers and security-scoped lifecycle are not proven.
+
+Continuation adds generation checking before an asynchronous restore/import installs a player item, export cancellation through the owned session, and verified session read-back before removing the immediately preceding source. An old restore arriving after a new import is rejected, but the ordering has not yet been forced in a test. The active-export cancellation test currently fails to reach the cancel control before its synthetic export completes. Do not treat cancellation or release safety as validated.
+
+Engine experiment: `TimelineEngine` creates a CMTime sequential video composition with independently placed audio; its host integration test verifies one synthetic export, but it is not yet wired into preview, UI or persistence. Mixed video geometry is explicitly rejected. MetalPetal 1.25.2 is pinned with MIT notice. `VideoEffects` builds one effect definition for player and export, but the iOS simulator's video pixel buffers fail both attempted Metal texture bridges; the control is restricted to an explicit DEBUG launch argument until resolved. Do not describe GPU video as verified.
+
+The initial timeline workspace now persists owned media and exact rational source ranges in a separate JSON project, reconstructs an AVComposition for both preview and export, and exposes basic selection, adjacent reordering and in-session undo/redo. It is a limited sequential timeline, not a full multitrack editor: video positions are implicit and contiguous; trim, drag, deletion, audio timing edits and thumbnails are absent. UI-test fixtures use a separate DEBUG project directory and wait for restoration before adding synthetic media. Media cleanup is deliberately conservative to avoid deleting referenced assets.
+
+Direct-interaction continuation adds system long-press drag/drop reorder, local trim-handle offsets committed at release, split/delete, a playhead slider, horizontal zoom scaling and an audio strip moved in absolute project time. The sequential video model still cannot represent gaps/overlaps; thumbnail generation and audio trim are absent. Actual touch tests cover one synthetic path only. A DEBUG diagnostic recorded both incompatible and IOSurface/Metal-compatible decoded BGRA buffers, while the package's video-compositor output bridge remains unresolved. On the simulator only, the experimental filter uses a Core Image fallback with the same user parameters for preview/export; math parity with the Metal path and actual displayed preview parity are unverified.
+
+The continuation adds bounded asynchronous source-range thumbnail sampling and an injectable single-clip export lifecycle. The compositor's real video-buffer bridge remains unresolved; the DEBUG diagnostic proves only that a separately allocated compatible BGRA destination can receive an adjusted MetalPetal frame on this simulator. The attempted audio-trim UI was removed after failing real interaction checks; a model helper alone is not an exposed feature. Real in-flight AVFoundation cancellation remains inconclusive.
+
+### DEBUG compositor probe
+
+`GPUCompositorProbe` exercises a separate, diagnostic `AVVideoCompositing` request using BGRA buffers requested with IOSurface and Metal compatibility, obtains the output via the AVFoundation render context, and renders shared MetalPetal adjustment parameters into it. It is enabled only by a DEBUG launch argument and is not the production compositor. Its simulator result establishes a test path for examining source and destination allocation; it does not establish production preview/export parity or hardware compatibility. See `VIZ_60_MIGRATION.md` for measurements and limitations.
+
+### Single-clip production effect path
+
+The single-clip editor now builds a custom AVFoundation compositor for the enabled effect and uses the same immutable settings for its player item and export session. The compositor serializes MetalPetal rendering, allocates output with the active request's render context, and uses generation-based pending-request cancellation. It explicitly rejects non-identity preferred transforms; supported orientation/color coverage and the timeline editor integration remain open. The separate DEBUG probe remains for buffer diagnostics and is not the production path.
+
+### Per-clip timeline adjustments
+
+Timeline clip metadata may contain optional adjustment settings, preserving decoding of projects saved before this field existed. The existing sequential composition is accompanied by one immutable compositor instruction per clip's half-open timeline range. Both the player item and export session receive instructions generated from the saved project. Disabled clips use neutral parameters when another clip requires compositing. Adjustment Apply is a persisted undoable transaction and rebuilds the player once; it does not yet preview slider movements live. Geometry restrictions and HDR limitations remain unchanged.
+
+The effect compositor now applies a source track's preferred transform using MetalPetal before color adjustment, with output dimensions based on the transformed bounds. This supports the tested single-source orientation cases but does not implement per-segment mixed-geometry fitting or a persisted project canvas. Initial export/source mismatches remain under investigation; see the migration QA log.
+
+### Mixed geometry and draft presentation (current)
+
+The timeline retains each source asset through track insertion, persists a canvas derived from the first clip's oriented bounds, and uses separate composition tracks plus per-clip transform instructions when geometry differs. MetalPetal applies a centered basis conversion and aspect fit onto that canvas; the same instructions serve the player and exporter. Existing matching-geometry projects retain the shared-track fast path. Adjustment drafts are generation-scoped presentation updates on the current item; Apply commits and Cancel restores project settings. Preview updates can still temporarily return stale player-output frames and have not been validated on hardware, HDR or all affine transforms. This supersedes earlier descriptions of mixed geometry and draft preview as unimplemented, not the outstanding limitations recorded in the migration QA log.
+
+### Photos, seek ownership and color policy
+
+The timeline Photos picker accepts ordered video selections through a file-backed `Transferable`, copies each provider file to temporary app storage while its URL is valid, and then calls the same owned-media import path as Files. Still images are not supported. Known PQ/HLG and BT.2020/P3-tagged inputs are rejected before timeline or single-clip installation because this SDR renderer has no validated wide-gamut pipeline; untagged and other color formats remain unverified.
+
+A proposed generation-scoped, latest-only timeline seek scheduler was withdrawn after UI position tests regressed; the prior direct-seek behavior remains. A completed AVPlayer seek is not evidence of a presented frame: timestamp-gated frame readiness and displayed-pixel freshness remain unresolved.
+
+Timeline export uses the existing cancellable export lifecycle, including cancellation during preparation; that lifecycle removes unsuccessful output. Actual in-flight AVFoundation cancellation and all resource-cleanup cases remain independently unverified until exercised.
+
+The playhead retains the native slider and adds a simultaneous track-tap gesture mapped to the current timeline duration. This is a separate interaction from seeking and does not certify frame readiness. Its inset-based mapping has only narrow simulator coverage; precision under different sizes and accessibility layouts is still open.
+
+### Playhead touch ownership
+
+A UIKit slider subclass now maps finger coordinates to a normalized timeline position and owns direct-touch callbacks. A generation-scoped release retains touch ownership through UIKit's synchronous touch-up event sequence, suppressing competing internal value callbacks until the next main-queue turn; then the visual/accessibility value is resynchronized to the model. A non-touch UIKit accessibility adjustment remains available outside this interval. A stable time-label frame prevents the control from shifting as time text changes. This is a touch-ownership fix only: the model still stores playhead as `Double`, and AVPlayer seek completion and actual presented-frame readiness are not coordinated.
+
+### Current production timeline (round 2)
+
+The preceding sections are a chronological history, not current feature status. `TimelineProject` persists sequential visual clips, independently timed audio clips and the project canvas. `TimelineEngine` builds the AVFoundation composition from those saved values; per-clip MetalPetal instructions and canvas transforms are shared by preview and export. Still images are retained as owned originals and represented to this composition by cached H.264 proxies. This approach is lossy and has unresolved alpha, color and 4K coverage. Tagged HDR/wide-gamut inputs are rejected; unknown tags remain an open risk.
+
+`TimelineSeekCoordinator` serializes seeks and retains the latest pending seek; while paused, `TimelineStillPreview` independently asks `AVAssetImageGenerator` to render using the active item and its video composition. Request generation, item, composition and timeline-segment identity gate submission. When the returned timestamp is earlier than requested, `TimelineSampleInterval` decodes source sample boundaries to check whether that source frame covers the target; exact-time returns and static proxies do not require this check. This is a second decode path, not a second effect or timeline definition. Its image is submitted to a SwiftUI overlay, but submission is not proof of presentation, and active-playback handoff is not verified. The timeline playhead remains a `Double` UI/model value converted to `CMTime` for seeking, not a wholly rational-time authority.
+
+The output grid derives from non-still source timing metadata and applies a minimum 30 fps grid for detected VFR; arbitrary VFR transition timestamps may be quantized. Unknown/misreported metadata, resource use during overlapping decodes, sound mixing, physical hardware and long-run cache bounds remain open. Current feature status is in the round-2 matrix in `VIZ_60_MIGRATION.md`; this document does not assert feature parity or release readiness.
+
+### Round 3 audio mix (validation in progress)
+
+`TimelineEngine` constructs an explicit unity-gain AVFoundation audio mix for compositions with multiple audio tracks; the preview player item and export session each receive the mix for their independently built copy of the same saved timeline. Zero- and one-audio-track compositions use the previous no-mix path. This is not audio pre-rendering and does not provide per-track volume, fades, limiting or clipping prevention. The synthetic overlapping export passed the narrow host marker test; real audible playback, loud overlaps and historical crash stress are not yet verified.
+
+### Round 4 independent-audio envelopes
+
+Each independent timeline audio clip may persist an optional volume, mute and fade setting; absence means the legacy unity/no-fade behavior. The composition builder clamps each fade to half the current clip duration and configures AVAudioMix ramps in timeline time. The same built mix is assigned to preview and export; an explicit mix is also created for a single adjusted track. The audio controls sheet commits through the existing atomic project install and undo history. Source-video gain, live audio-adjustment preview, limiting and full user-workflow validation are not implemented. `tests/Viz60/generate_envelope_tone.py` and `AudioEnvelopeIntegration.swift` exercise synthetic mix/encoded-output gain; they do not measure speaker output.
+
+### Round 5 test storage
+
+The UI harness targets a separate simulator bundle and passes a unique UUID namespace per test. DEBUG fixture launches fail closed without a valid namespace; test timeline and single-clip storage live below that namespace. Fixture seeding verifies all timeline source files before import. `tests/Viz60/run_isolated_ui_tests.sh` builds the separate bundle, copies an explicit set of synthetic fixtures and serializes runs on the same simulator. Production launches retain their existing storage paths. Full-suite verification of the changed harness is still pending.
+
+## Round 5 timeline visual layers
+
+`ProjectOverlay` persists rational-time text and imported image/GIF layers in the existing timeline. Layer geometry is normalized to the project canvas. `VisualOverlayResource` prepares reusable images and a bounded GIF-frame cache; `VideoEffects` applies active layers through the existing MetalPetal compositor in project order for both preview and export. Timeline row gestures commit model commands through the existing undo history. This implementation does not yet provide direct canvas gestures, broad GIF-format validation, or a complete feature-parity workflow. The shared pipeline does not by itself establish displayed-pixel parity or hardware performance.

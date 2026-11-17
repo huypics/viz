@@ -94,3 +94,11 @@ The shared editing-sheet actions are also used by Text and Sound/Volume. Speed u
 ## Viz 3.0 initial timeline refinement
 
 The radius token family now defines 5/8/12/16/24-point values. The main media cell and its selection outline use the same 5-point contour. The Layers affordance is a compact 32-point capsule in a fixed leading timeline column with a 44-point hit region; no column is shown without secondary layers. It does not overlay scrolling track content, and expanded rows continue to use a 5-point gap. Enabled shared sheet Apply icons use the mint accent. Other screens and controls have not been exhaustively audited for shape consistency.
+
+### Viz 4.0 exploration
+
+The provisional canvas-first, expandable-timeline direction and alternatives are documented in [QA/Viz40/CONCEPTS.md](QA/Viz40/CONCEPTS.md). These are schematic proposals; no redesign or validated new visual system is claimed in this iteration.
+
+### Viz 4.3 debug layout experiments
+
+A DEBUG-only header menu exposes Canvas First, Timeline First and Focus Mode around the existing editor components. Timeline First permits a 260-point secondary-track cap and starts expanded in the automated fixture; Focus Mode insets the timeline and shows clip tools after selection while retaining the project dock. This is an experiment, not a complete replacement design or a completed corner/accessibility audit. The default production canvas path remains the selected layout.

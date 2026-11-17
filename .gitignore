@@ -23,3 +23,17 @@ QA/Screenshots/
 QA/Viz30/*.mp4
 QA/Viz30/*.png
 QA/Viz30/*.mov
+
+# Local Viz 4.0 visual/performance evidence can contain personal media.
+QA/Viz40/*.png
+QA/Viz40/*.jpg
+QA/Viz40/*.jpeg
+QA/Viz40/*.mov
+QA/Viz40/*.mp4
+QA/Viz40/*.trace
+
+# Local Xcode test and profiling products.
+*.xcresult/
+*.trace/
+*.xcactivitylog
+build/

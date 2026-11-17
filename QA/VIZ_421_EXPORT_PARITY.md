@@ -1,0 +1,11 @@
+# Viz 4.2.1 export parity
+
+The main-track export and sampled crop preview share `ClipFrameCompositor` for crop, grade and project-space layer order. Sharing code does not establish independent ground truth. The prior 4.2 image matrix compared export to the production crop renderer and therefore is not independent parity evidence. The previous video and mixed-media tests sampled simple colors; they do not establish numbered-grid geometry, filters, mirrored/rotated metadata, or crop-preview parity.
+
+Still required: independent coordinate-derived references for all aspect ratios and requested rotations, mirrored and orientation-metadata video/image sources, filter/adjustment processing and canvas-space overlays. Also required are image-overlay and music/sound start/end timing checks, and decoded-frame comparison to the actual interactive preview. Fit-versus-fill and legacy single-clip ordering require separate validation. Do not interpret a successful build or a shared-renderer comparison as proof of parity.
+
+## Final-source export regression, 2026-11-11
+
+The existing synthetic export checks completed: `CropVideoTest` reported red/blue centers for square +45° video (720×1280), `CropMixedTest` reported red video then blue image center with independent model crop, and the image matrix reported mean channel error 0.095–0.633/255 against the **same production crop renderer**. These results do not establish independent parity.
+
+**Potential high-severity defect found by inspecting the mixed export:** at 2.5 s the test intends a square crop of its 320×180 red/blue image, but the decoded 720×1280 frame visibly contains a 720×405 red/blue landscape band with large black regions above and below. The center-pixel assertion reports PASS but is insufficient to verify crop geometry. The first frame at 0.5 s is solid red, as expected. Extracted and inspected synthetic frames: `/tmp/viz421-export-0.png` and `/tmp/viz421-export-1.png` (temporary, not committed). Investigate whether the composition request has already fit or letterboxed the image before the crop operation, or whether another pipeline stage discards the intended crop. The exact cause is not established. Treat image crop parity and fill behavior as **FAIL / unresolved**, not PASS.
