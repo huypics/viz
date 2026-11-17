@@ -1,6 +1,6 @@
 # Viz 6 development checkpoint
 
-This is an unfinished development checkpoint, not a release-ready build. Mainline migration source: `68755435a5249ab0f96d2b9b4c676c0a591e3d6b` plus this checkpoint record. Resolve the current main commit with `git rev-parse origin/main`; the actual GitHub merge SHA is only known after the merge.
+This is an unfinished development checkpoint, not a release-ready build. The Viz 6 migration was merged to main as `caf17969e35a350b00a199cd93c944bd339e2d95`. This checkpoint-only update may follow that merge; resolve the current main tip with `git rev-parse origin/main`.
 
 - Viz 4.x backup: `backup/viz-4x-pre-6x-20261117` at `85e87fbdc482498853ce2745bf782c6279523436`.
 - Viz 6 recovery snapshot: `snapshot/viz-60-pre-main-20261117`, commit `c5056026def2b6c5ba89e709e1d3eb9ed50ff121`, also tag `checkpoint/viz-60-pre-main-20261117`.
