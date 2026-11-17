@@ -31,3 +31,9 @@ QA/Viz40/*.jpeg
 QA/Viz40/*.mov
 QA/Viz40/*.mp4
 QA/Viz40/*.trace
+
+# Local Xcode test and profiling products.
+*.xcresult/
+*.trace/
+*.xcactivitylog
+build/
