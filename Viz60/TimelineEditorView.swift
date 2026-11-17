@@ -509,10 +509,14 @@ struct TimelineEditorView: View {
         }
         .sheet(item: $editingOverlay) { overlay in
             VisualOverlaySheet(overlay: overlay, timelineDuration: model.timelineDuration,
+                player: model.player, previewState: model.stillPreview, isPlaying: model.isPlaying,
+                canvas: model.project.canvas?.size,
                 existing: model.project.overlays?.contains(where: { $0.id == overlay.id }) == true,
                 canMoveBackward: (model.project.overlays?.firstIndex(where: { $0.id == overlay.id }) ?? 0) > 0,
                 canMoveForward: (model.project.overlays?.firstIndex(where: { $0.id == overlay.id }) ?? (model.project.overlays?.count ?? 0)) + 1 < (model.project.overlays?.count ?? 0),
                 apply: { value in Task { await model.setOverlay(value) } },
+                preview: { model.previewOverlayDraft($0) },
+                cancel: { model.discardOverlayDraft() },
                 delete: { Task { await model.removeOverlay(overlay.id) } },
                 duplicate: { Task { await model.duplicateOverlay(overlay.id) } },
                 reorder: { delta in Task { await model.moveOverlay(overlay.id, by: delta) } })
@@ -536,25 +540,45 @@ struct TimelineEditorView: View {
 
 private struct VisualOverlaySheet: View {
     let timelineDuration: Double
+    let player: AVPlayer
+    @ObservedObject var previewState: TimelineStillPreview
+    let isPlaying: Bool
+    let canvas: CGSize?
     let existing: Bool
     let canMoveBackward: Bool
     let canMoveForward: Bool
     let apply: (ProjectOverlay) -> Void
+    let preview: (ProjectOverlay) -> Void
+    let cancel: () -> Void
     let delete: () -> Void
     let duplicate: () -> Void
     let reorder: (Int) -> Void
     @State private var draft: ProjectOverlay
     @State private var start: Double
     @State private var length: Double
+    @State private var committed = false
     @FocusState private var editingText: Bool
     @Environment(\.dismiss) private var dismiss
-    init(overlay: ProjectOverlay, timelineDuration: Double, existing: Bool, canMoveBackward: Bool, canMoveForward: Bool, apply: @escaping (ProjectOverlay) -> Void, delete: @escaping () -> Void, duplicate: @escaping () -> Void, reorder: @escaping (Int) -> Void) {
-        self.timelineDuration = timelineDuration; self.existing = existing; self.canMoveBackward = canMoveBackward; self.canMoveForward = canMoveForward; self.apply = apply; self.delete = delete; self.duplicate = duplicate; self.reorder = reorder
+    init(overlay: ProjectOverlay, timelineDuration: Double, player: AVPlayer, previewState: TimelineStillPreview, isPlaying: Bool, canvas: CGSize?, existing: Bool, canMoveBackward: Bool, canMoveForward: Bool, apply: @escaping (ProjectOverlay) -> Void, preview: @escaping (ProjectOverlay) -> Void, cancel: @escaping () -> Void, delete: @escaping () -> Void, duplicate: @escaping () -> Void, reorder: @escaping (Int) -> Void) {
+        self.timelineDuration = timelineDuration; self.player = player; self.previewState = previewState; self.isPlaying = isPlaying; self.canvas = canvas
+        self.existing = existing; self.canMoveBackward = canMoveBackward; self.canMoveForward = canMoveForward; self.apply = apply; self.preview = preview; self.cancel = cancel; self.delete = delete; self.duplicate = duplicate; self.reorder = reorder
         _draft = State(initialValue: overlay); _start = State(initialValue: overlay.start.time.seconds); _length = State(initialValue: overlay.duration.time.seconds)
     }
     var body: some View {
         NavigationStack {
             Form {
+                ZStack {
+                    Color.black
+                    VideoPlayer(player: player).allowsHitTesting(false)
+                    TimelineStillPreviewOverlay(preview: previewState, player: player, isPlaying: isPlaying, showsPlayControl: false)
+                        .allowsHitTesting(false)
+                }
+                .aspectRatio(canvas.map { $0.width / max(1, $0.height) } ?? 1, contentMode: .fit)
+                .frame(maxHeight: 160)
+                .frame(maxWidth: .infinity)
+                .listRowInsets(EdgeInsets())
+                .accessibilityLabel("Overlay preview at the current playhead")
+                .accessibilityIdentifier("overlay.livePreview")
                 HStack {
                     Text("Visible")
                     Spacer()
@@ -592,10 +616,10 @@ private struct VisualOverlaySheet: View {
                 control("Fade in", value: Binding(get: { min(draft.fadeIn ?? 0, length / 2) }, set: { draft.fadeIn = $0 }), range: 0...max(0.01, length / 2))
                 control("Fade out", value: Binding(get: { min(draft.fadeOut ?? 0, length / 2) }, set: { draft.fadeOut = $0 }), range: 0...max(0.01, length / 2))
                 if existing {
-                    Button("Duplicate") { duplicate(); dismiss() }
-                    Button("Move forward") { reorder(1); dismiss() }.disabled(!canMoveForward)
-                    Button("Move backward") { reorder(-1); dismiss() }.disabled(!canMoveBackward)
-                    Button("Delete", role: .destructive) { delete(); dismiss() }
+                    Button("Duplicate") { committed = true; duplicate(); dismiss() }
+                    Button("Move forward") { committed = true; reorder(1); dismiss() }.disabled(!canMoveForward)
+                    Button("Move backward") { committed = true; reorder(-1); dismiss() }.disabled(!canMoveBackward)
+                    Button("Delete", role: .destructive) { committed = true; delete(); dismiss() }
                         .accessibilityIdentifier("overlay.delete")
                 }
             }
@@ -609,22 +633,34 @@ private struct VisualOverlaySheet: View {
                     Button("Apply") {
                         draft.start = ProjectTime(CMTime(seconds: start, preferredTimescale: 60000))
                         draft.duration = ProjectTime(CMTime(seconds: min(length, timelineDuration - start), preferredTimescale: 60000))
+                        committed = true
                         apply(draft); dismiss()
                     }.disabled(draft.content == .text && draft.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("overlay.apply")
                 }
             }
-            .onChange(of: start) { _, value in length = min(length, max(0.1, timelineDuration - value)) }
+            .onChange(of: start) { _, value in length = min(length, max(0.1, timelineDuration - value)); updatePreview() }
+            .onChange(of: length) { _, _ in updatePreview() }
+            .onChange(of: draft) { _, _ in updatePreview() }
+            .onDisappear { if !committed { cancel() } }
         }
     }
+    private func updatePreview() {
+        var value = draft
+        value.start = ProjectTime(CMTime(seconds: start, preferredTimescale: 60000))
+        value.duration = ProjectTime(CMTime(seconds: min(length, timelineDuration - start), preferredTimescale: 60000))
+        preview(value)
+    }
     private func control(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        VStack(alignment: .leading) {
+        HStack(spacing: 12) {
             Text("\(title): \(value.wrappedValue, specifier: "%.2f")")
+                .font(.subheadline.monospacedDigit()).lineLimit(3)
+                .frame(width: 118, alignment: .leading)
             TimelinePlayheadSlider(position: value.wrappedValue - range.lowerBound, duration: range.upperBound - range.lowerBound,
                                    onSeek: { value.wrappedValue = $0 + range.lowerBound }, onTrackingChanged: { _ in },
                                    identifier: "overlay." + title.replacingOccurrences(of: " ", with: "").lowercased())
                 .frame(height: 44)
-        }
+        }.frame(minHeight: 48)
     }
 }
 

@@ -2337,6 +2337,30 @@ extension Viz60UITests {
 }
 
 extension Viz60UITests {
+    func testNewOverlayLivePreviewCancelDoesNotCreateLayer() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testNamespace]
+        app.launch()
+        let open = app.buttons["Open timeline editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        let owner = app.staticTexts["timeline.test.projectID"]
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        let menu = app.buttons["timeline.overlays"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 30)); menu.tap()
+        let addText = app.buttons["Add text"]; XCTAssertTrue(addText.waitForExistence(timeout: 10)); addText.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["overlay.livePreview"].waitForExistence(timeout: 10))
+        let field = app.textFields["overlay.text"]; XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap(); field.typeText("DRAFT ONLY")
+        let done = app.buttons["overlay.text.done"]; XCTAssertTrue(done.waitForExistence(timeout: 10)); done.tap()
+        let preview = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); preview.name = "overlay-live-draft"; preview.lifetime = .keepAlways; add(preview)
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.overlay.")).count, 0)
+        let restored = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); restored.name = "overlay-live-cancelled"; restored.lifetime = .keepAlways; add(restored)
+        app.terminate(); app.launch(); XCTAssertTrue(open.waitForExistence(timeout: 20)); open.tap()
+        XCTAssertTrue(owner.waitForExistence(timeout: 20)); XCTAssertEqual(owner.label.uppercased(), testNamespace.uppercased())
+        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.overlay.")).count, 0)
+    }
     func testTextOverlayPreviewReopenExport() throws {
         let app = makeApp()
         app.launchArguments = ["-Viz60TimelineFixture", "-Viz60OverlayTrace", "-Viz60TimelineTestID", UUID().uuidString]
@@ -2349,6 +2373,7 @@ extension Viz60UITests {
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu); waitForExpectations(timeout: 40)
         menu.tap()
         let addButton = app.buttons["Add text"]; XCTAssertTrue(addButton.waitForExistence(timeout: 10)); addButton.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["overlay.livePreview"].waitForExistence(timeout: 10))
         let text = app.textFields["overlay.text"]
         XCTAssertTrue(text.waitForExistence(timeout: 10)); text.tap()
         let value = text.value as? String ?? ""
@@ -2394,6 +2419,13 @@ extension Viz60UITests {
         print("VIZ60_OVERLAY_TRACK frame=\(track.frame) initial=\(initialTiming)")
         track.tap()
         XCTAssertTrue(app.textFields["overlay.text"].waitForExistence(timeout: 10), "Tapping a layer must open its editor")
+        let existingText = app.textFields["overlay.text"]
+        existingText.tap(); existingText.typeText(" CHANGED")
+        app.buttons["overlay.text.done"].tap()
+        app.buttons["Cancel"].tap()
+        track.tap()
+        XCTAssertTrue(existingText.waitForExistence(timeout: 10))
+        XCTAssertEqual(existingText.value as? String, "VIZ MARK", "Cancel must restore the saved overlay")
         app.buttons["Cancel"].tap()
         func timing(_ value: String) -> [Double] {
             let pattern = try! NSRegularExpression(pattern: "-?[0-9]+[.,][0-9]+")

@@ -296,10 +296,25 @@ import CoreMedia
     }
     /// Preview an overlay transform without modifying saved state or history.
     func previewOverlayDraft(_ layer: ProjectOverlay) {
-        guard !busy, let index = project.overlays?.firstIndex(where: { $0.id == layer.id }),
-              let built = builtTimeline, let item = player.currentItem else { return }
+        guard !busy else { return }
         var snapshot = project
-        snapshot.overlays?[index] = layer
+        var layers = snapshot.overlays ?? []
+        if let index = layers.firstIndex(where: { $0.id == layer.id }) {
+            layers[index] = layer
+        } else {
+            guard layers.count < 16 else { return }
+            layers.append(layer)
+        }
+        snapshot.overlays = layers
+        previewOverlaySnapshot(snapshot)
+    }
+    /// Discard a sheet draft without changing the project or undo history.
+    func discardOverlayDraft() {
+        guard !busy else { return }
+        previewOverlaySnapshot(project)
+    }
+    private func previewOverlaySnapshot(_ snapshot: TimelineProject) {
+        guard let built = builtTimeline, let item = player.currentItem else { return }
         draftGeneration += 1
         let generation = draftGeneration
         draftTask?.cancel()
