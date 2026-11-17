@@ -1291,6 +1291,11 @@ extension Viz60UITests {
         XCTAssertTrue(mono.waitForExistence(timeout: 10))
         XCTAssertTrue(app.images["clip.look.preview.mono"].waitForExistence(timeout: 30), "A rendered thumbnail must be available")
         mono.tap(); XCTAssertEqual(mono.value as? String, "Selected")
+        let compare = app.buttons["clip.effect.compare"]
+        XCTAssertTrue(compare.waitForExistence(timeout: 10)); compare.tap()
+        XCTAssertEqual(compare.label, "Show edit")
+        mono.tap()
+        XCTAssertEqual(compare.label, "Compare", "Selecting a look must return the preview to the edit")
         let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); capture.name = "looks-mono-draft"; capture.lifetime = .keepAlways; add(capture)
         app.buttons["Cancel"].tap(); XCTAssertTrue(adjust.waitForExistence(timeout: 20)); adjust.tap()
         XCTAssertTrue(looks.waitForExistence(timeout: 10)); looks.tap()

@@ -1085,7 +1085,15 @@ private struct ClipAdjustmentsSheet: View {
                     ScrollView(.horizontal, showsIndicators: true) {
                         HStack(spacing: 12) {
                             ForEach(ClipLook.all) { look in
-                                Button { draft = look.adjustments } label: {
+                                Button {
+                                    let wasComparing = comparing
+                                    let unchanged = draft == look.adjustments
+                                    comparing = false
+                                    draft = look.adjustments
+                                    // An unchanged selection does not trigger onChange,
+                                    // so explicitly restore its edited preview.
+                                    if wasComparing && unchanged { preview(draft) }
+                                } label: {
                                     VStack(spacing: 6) {
                                         ZStack {
                                             RoundedRectangle(cornerRadius: 8).fill(VizWorkspaceStyle.surface)
