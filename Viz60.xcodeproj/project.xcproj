@@ -15,8 +15,9 @@
     "build-phases": ["compile-sources", "frameworks", "resources"],
     "package-product-members": [{ "package": "MetalPetal", "product-name": "MetalPetal", "build-phase": { "build-phase": "frameworks" } }],
     "build-settings": {
-      "SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Debug]": "DEBUG", "ALWAYS_SEARCH_USER_PATHS": "NO", "SDKROOT": "iphoneos", "SUPPORTED_PLATFORMS": "iphoneos iphonesimulator", "PRODUCT_BUNDLE_IDENTIFIER": "studio.viz.videoeditor.rewrite", "PRODUCT_NAME": "Viz60",
-      "GENERATE_INFOPLIST_FILE": "YES", "INFOPLIST_KEY_CFBundleDisplayName": "Viz 6 Preview",
+      "SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Debug]": "DEBUG", "ALWAYS_SEARCH_USER_PATHS": "NO", "SDKROOT": "iphoneos", "SUPPORTED_PLATFORMS": "iphoneos iphonesimulator", "PRODUCT_BUNDLE_IDENTIFIER": "studio.viz.videoeditor", "PRODUCT_NAME": "Viz60",
+      "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
+      "GENERATE_INFOPLIST_FILE": "YES", "INFOPLIST_KEY_CFBundleDisplayName": "Viz",
       "INFOPLIST_KEY_UILaunchScreen_Generation": "YES", "IPHONEOS_DEPLOYMENT_TARGET": "18.0",
       "TARGETED_DEVICE_FAMILY": "1,2", "SWIFT_VERSION": "5.0", "CODE_SIGN_STYLE": "Automatic",
       "MARKETING_VERSION": "6.0", "CURRENT_PROJECT_VERSION": "1"
