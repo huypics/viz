@@ -9,8 +9,8 @@ import MetalPetal
 enum VizWorkspaceStyle {
     static let background = Color(uiColor: .systemBackground)
     static let surface = Color(uiColor: .secondarySystemBackground)
-    static let accent = Color.cyan
-    static let corner: CGFloat = 12
+    static let accent = VizDesignMetrics.accent
+    static let corner = VizDesignMetrics.controlRadius
     static let spacing: CGFloat = 8
 }
 
@@ -124,6 +124,12 @@ struct TimelineEditorView: View {
     @State private var overlayToDelete: ProjectOverlay?
     @State private var selectedOverlay: UUID?
     @State private var pickingOverlay = false
+    private var previewAspectRatio: CGFloat {
+        max(0.5, min(2.4, CGFloat((model.project.canvas?.width ?? 16) / (model.project.canvas?.height ?? 9))))
+    }
+    private var previewHeight: CGFloat {
+        min(max(120, (UIScreen.main.bounds.width - 40) / previewAspectRatio), UIScreen.main.bounds.height * 0.40)
+    }
     private var visibleTimelineLayerCount: Int { min(2, model.project.audio.count + (model.project.overlays ?? []).count) }
     private var visibleTimelineHeight: CGFloat { min(200, CGFloat(100 + visibleTimelineLayerCount * 50)) }
     /// Keep an edited audio edge reachable without moving the playhead when it
@@ -139,9 +145,10 @@ struct TimelineEditorView: View {
         VStack(spacing: VizWorkspaceStyle.spacing) {
             if !model.project.clips.isEmpty {
                 VideoPlayer(player: model.player)
-                    .frame(minHeight: 120, maxHeight: .infinity)
-                    .layoutPriority(1)
-                    .clipShape(RoundedRectangle(cornerRadius: VizWorkspaceStyle.corner))
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(previewAspectRatio, contentMode: .fit)
+                    .frame(height: previewHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: VizDesignMetrics.cardRadius, style: .continuous))
                     .overlay { TimelineStillPreviewOverlay(preview: model.stillPreview, player: model.player, isPlaying: model.isPlaying) }
                     // Interaction outlines and handles must remain visible above
                     // the paused image; content itself is composited only once.
@@ -206,7 +213,6 @@ struct TimelineEditorView: View {
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }.disabled(model.busy).accessibilityLabel("Canvas").accessibilityIdentifier("timeline.canvas")
                 }
-                Spacer(minLength: 0)
                 CenteredTimelineViewport(time: model.playhead, duration: model.timelineDuration,
                                          pointsPerSecond: pointsPerSecond,
                                          contentHeight: CGFloat(70 + (model.project.audio.count + (model.project.overlays ?? []).count) * 46),
@@ -267,6 +273,18 @@ struct TimelineEditorView: View {
                 GeometryReader { toolbarGeometry in
                 ScrollView(.horizontal, showsIndicators: true) {
                     HStack(spacing: 8) {
+                        if model.selected == nil {
+                            Button { pickingVideo = true } label: { VizToolLabel(title: "Add video", icon: .add) }
+                                .disabled(model.busy || photosImporting).accessibilityIdentifier("timeline.addVideo")
+                            PhotosPicker(selection: $photoSelection, maxSelectionCount: 10, selectionBehavior: .ordered, matching: .any(of: [.videos, .images])) {
+                                VizToolLabel(title: "Photos", icon: .image)
+                            }
+                            .disabled(model.busy || photosImporting).accessibilityIdentifier("timeline.photos")
+                            .accessibilityLabel("Add photos and videos")
+                            Button { pickingAudio = true } label: { VizToolLabel(title: "Add audio", icon: .audio) }
+                                .disabled(model.busy || photosImporting || model.project.clips.isEmpty)
+                                .accessibilityIdentifier("timeline.addAudio")
+                        }
                         if let selected = model.project.clips.first(where: { $0.id == model.selected }) {
                         Button { Task { await model.splitSelected() } } label: { VizToolLabel(title: "Split", icon: .split) }.disabled(!model.canSplit || model.busy)
                     Button { precisionTrimClip = selected } label: { VizToolLabel(title: "Trim", icon: .trim) }
@@ -362,23 +380,6 @@ struct TimelineEditorView: View {
                 }
                 if let output = model.output { ShareLink("Share timeline export", item: output) }
             } else { Text("Add a video to start a timeline.").foregroundStyle(.secondary) }
-            HStack(spacing: VizWorkspaceStyle.spacing) {
-                Button { pickingVideo = true } label: {
-                    VizToolLabel(title: "Add video", icon: .add)
-                        .frame(maxWidth: .infinity)
-                }.disabled(model.busy || photosImporting)
-                PhotosPicker(selection: $photoSelection, maxSelectionCount: 10, selectionBehavior: .ordered, matching: .any(of: [.videos, .images])) {
-                    VizToolLabel(title: "Photos & videos", icon: .image)
-                        .frame(maxWidth: .infinity)
-                }.disabled(model.busy || photosImporting).accessibilityIdentifier("timeline.photos")
-                Button { pickingAudio = true } label: {
-                    VizToolLabel(title: "Add audio", icon: .audio)
-                        .frame(maxWidth: .infinity)
-                }.disabled(model.busy || photosImporting || model.project.clips.isEmpty)
-            }
-            .font(.caption.weight(.medium))
-            .labelStyle(ImportToolLabelStyle())
-            .buttonStyle(WorkspaceToolStyle())
             if photosImporting {
                 ProgressView("Importing Photos…")
                 Button("Cancel Photos import") { photoImportTask?.cancel() }
@@ -392,6 +393,7 @@ struct TimelineEditorView: View {
         .padding().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(VizWorkspaceStyle.background).tint(VizWorkspaceStyle.accent)
         .preferredColorScheme(.dark)
+        .toolbar(.hidden, for: .tabBar)
         .navigationTitle(projectTitle)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {

@@ -7,14 +7,93 @@ final class Viz60UITests: XCTestCase {
         // A failed fixture/target assertion must stop the test before later taps.
         continueAfterFailure = false
     }
+
+    /// One deterministic, namespace-isolated journey captures the design review
+    /// states without reading or changing a normal user's project catalog.
+    func testDesignReviewCaptureAllScreens() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60TimelineFixture", "-Viz60TimelineTestID", testNamespace]
+        app.launch()
+
+        // Normalize prior user defaults through the real controls so captures
+        // start on Projects in System appearance.
+        let settingsTab = app.buttons["tab.settings"]
+        XCTAssertTrue(settingsTab.waitForExistence(timeout: 20)); settingsTab.tap()
+        let systemAppearance = app.buttons["settings.appearance.system"]
+        XCTAssertTrue(systemAppearance.waitForExistence(timeout: 10)); systemAppearance.tap()
+        let projectsTab = app.buttons["tab.projects"]
+        XCTAssertTrue(projectsTab.waitForExistence(timeout: 20)); projectsTab.tap()
+        let create = app.buttons["projects.new"]
+        XCTAssertTrue(create.waitForExistence(timeout: 20))
+        attachDesignScreenshot(app, named: "01-projects-empty")
+
+        create.tap()
+        let name = app.textFields["projects.create.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8)); name.tap(); name.typeText("Studio film")
+        app.buttons["projects.create.confirm"].tap()
+
+        let identity = app.staticTexts["timeline.test.projectID"]
+        XCTAssertTrue(identity.waitForExistence(timeout: 25))
+        let clipQuery = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clipQuery)
+        waitForExpectations(timeout: 50)
+        XCTAssertTrue(app.descendants(matching: .any)["timeline.preview.frame"].waitForExistence(timeout: 25))
+        attachDesignScreenshot(app, named: "08-editor-project-open")
+
+        let firstClip = clipQuery.element(boundBy: 0)
+        XCTAssertTrue(firstClip.waitForExistence(timeout: 10)); firstClip.tap()
+        XCTAssertTrue(app.buttons["timeline.tool.trim"].waitForExistence(timeout: 12))
+        let toolbar = app.scrollViews["timeline.contextTools"]
+        XCTAssertTrue(toolbar.waitForExistence(timeout: 8))
+        XCTAssertTrue(toolbar.frame.contains(app.buttons["timeline.tool.trim"].frame))
+        attachDesignScreenshot(app, named: "09-editor-video-selected")
+        attachDesignScreenshot(app, named: "10-editor-contextual-toolbar")
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["projects.continue"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "projects.open.")).firstMatch.waitForExistence(timeout: 10))
+        attachDesignScreenshot(app, named: "02-projects-populated")
+
+        let options = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "projects.options.")).firstMatch
+        XCTAssertTrue(options.waitForExistence(timeout: 10)); options.tap()
+        XCTAssertTrue(app.buttons["Edit"].waitForExistence(timeout: 10))
+        attachDesignScreenshot(app, named: "03-projects-context-actions")
+        app.buttons["Edit"].tap()
+        XCTAssertTrue(identity.waitForExistence(timeout: 20))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        app.buttons["tab.filters"].tap()
+        XCTAssertTrue(app.staticTexts["filters.title"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["filters.look.vivid"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["filters.sample.ready"].waitForExistence(timeout: 15))
+        attachDesignScreenshot(app, named: "04-filters-gallery")
+        app.buttons["filters.look.vivid"].tap()
+        XCTAssertTrue(app.buttons["filters.compare"].waitForExistence(timeout: 10))
+        attachDesignScreenshot(app, named: "05-filter-detail")
+        app.buttons["filters.detail.done"].tap()
+
+        app.buttons["tab.settings"].tap()
+        XCTAssertTrue(app.staticTexts["settings.title"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["settings.appearance.system"].waitForExistence(timeout: 10))
+        attachDesignScreenshot(app, named: "06-settings-main")
+        app.buttons["settings.appearance.dark"].tap()
+        XCTAssertTrue(app.buttons["settings.appearance.dark"].isSelected)
+        attachDesignScreenshot(app, named: "07-settings-appearance")
+    }
+
+    private func attachDesignScreenshot(_ app: XCUIApplication, named name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
     func testProjectsCreateDuplicateRenameAndReopen() throws {
         let app = makeApp(); app.launch()
         let projects = app.buttons["projects.new"]
         XCTAssertTrue(projects.waitForExistence(timeout: 20))
         let emptyShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         emptyShot.name = "projects-empty"; emptyShot.lifetime = .keepAlways; add(emptyShot)
-        let create = app.buttons["projects.new"]
-        XCTAssertTrue(create.waitForExistence(timeout: 10)); create.tap()
+        projects.tap()
         let name = app.textFields["projects.create.name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5)); name.tap(); name.typeText("North")
         app.buttons["projects.create.confirm"].tap()
@@ -42,10 +121,10 @@ final class Viz60UITests: XCTestCase {
         app.buttons["projects.rename.save"].tap()
         XCTAssertTrue(app.staticTexts["South"].waitForExistence(timeout: 10))
         let sort = app.buttons["projects.sort"]
-        XCTAssertTrue(sort.exists); sort.tap(); app.buttons["Name"].tap()
+        XCTAssertTrue(sort.exists); sort.tap(); app.buttons["projects.sort.name"].tap()
         XCTAssertLessThan(app.buttons["projects.open." + originalID].frame.minX,
                           app.buttons["projects.open." + copyID].frame.minX)
-        sort.tap(); app.buttons["Recently edited"].tap()
+        sort.tap(); app.buttons["projects.sort.recent"].tap()
         XCTAssertLessThan(app.buttons["projects.open." + copyID].frame.minX,
                           app.buttons["projects.open." + originalID].frame.minX)
         XCTAssertTrue(app.buttons["projects.open." + originalID].exists)
