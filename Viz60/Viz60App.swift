@@ -9,7 +9,7 @@ struct Viz60App: App {
             if Viz60Storage.invalidTestConfiguration {
                 Text("Invalid test configuration. No project was opened.")
                     .accessibilityIdentifier("test.isolation.invalid")
-            } else { SliceView().preferredColorScheme(.dark) }
+            } else { VizRootView() }
         }
     }
 }

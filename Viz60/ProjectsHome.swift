@@ -11,7 +11,8 @@ struct ProjectsHome: View {
     @State private var renaming: VizProjectCatalog.Entry?
     @State private var deleting: VizProjectCatalog.Entry?
     @State private var showingDelete = false
-    @State private var newlyCreated: VizProjectCatalog.Entry?
+    @State private var opening: VizProjectCatalog.Entry?
+    @AppStorage("viz.lastProjectID") private var lastProjectID = ""
     @State private var error: String?
     private var visible: [VizProjectCatalog.Entry] {
         let matches = search.isEmpty ? entries : entries.filter { $0.name.localizedCaseInsensitiveContains(search) }
@@ -40,7 +41,26 @@ struct ProjectsHome: View {
                 }.frame(maxWidth: .infinity)
                 Spacer()
             } else {
-                TextField("Search projects", text: $search).textFieldStyle(.roundedBorder).accessibilityIdentifier("projects.search")
+                if let recent = entries.first(where: { $0.id.uuidString == lastProjectID }) {
+                    Button { open(recent) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "play.fill").font(.caption).foregroundStyle(.black)
+                                .frame(width: 34, height: 34).background(VizWorkspaceStyle.accent, in: Circle())
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Continue editing").font(.subheadline.weight(.semibold))
+                                Text(recent.name).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }.padding(12).background(VizWorkspaceStyle.surface, in: RoundedRectangle(cornerRadius: 14))
+                    }.buttonStyle(.plain).accessibilityIdentifier("projects.continue")
+                }
+                HStack(spacing: 9) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search projects", text: $search).autocorrectionDisabled()
+                        .accessibilityIdentifier("projects.search")
+                }.padding(.horizontal, 12).frame(height: 44)
+                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                 HStack {
                     Text("Your projects").font(.subheadline.weight(.semibold))
                     Spacer()
@@ -62,18 +82,17 @@ struct ProjectsHome: View {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 20) {
                         ForEach(visible) { entry in
                             VStack(alignment: .leading, spacing: 8) {
-                                NavigationLink {
-                                    TimelineEditorView(directory: catalog.directory(for: entry.id), projectID: entry.id)
-                                } label: {
+                                Button { open(entry) } label: {
                                     VStack(alignment: .leading, spacing: 8) {
                                         ProjectThumbnail(directory: catalog.directory(for: entry.id))
                                         Text(entry.name).font(.subheadline.weight(.semibold)).lineLimit(1)
                                     }.contentShape(Rectangle())
-                                }.buttonStyle(.plain).accessibilityIdentifier("projects.open.\(entry.id.uuidString)")
+                                }.buttonStyle(ProjectCardPressStyle()).accessibilityIdentifier("projects.open.\(entry.id.uuidString)")
                                 HStack {
                                     Text(entry.modified, style: .relative).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                     Spacer(minLength: 0)
                                     Menu {
+                                        Button("Edit", systemImage: "pencil") { open(entry) }
                                         Button("Rename") { renaming = entry }
                                         Button("Duplicate") { perform { _ = try catalog.duplicate(entry.id) } }
                                         Button("Delete", role: .destructive) { deleting = entry; showingDelete = true }
@@ -90,7 +109,7 @@ struct ProjectsHome: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(VizWorkspaceStyle.background).navigationTitle("Viz").navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: refresh)
-        .navigationDestination(item: $newlyCreated) { item in
+        .navigationDestination(item: $opening) { item in
             TimelineEditorView(directory: catalog.directory(for: item.id), projectID: item.id)
         }
         .sheet(isPresented: $creating) {
@@ -99,7 +118,7 @@ struct ProjectsHome: View {
                 refresh()
                 return entry
             } created: { entry in
-                newlyCreated = entry
+                open(entry)
             }
         }
         .sheet(item: $renaming) { entry in
@@ -117,6 +136,7 @@ struct ProjectsHome: View {
         } message: { Text(error ?? "") }
     }
     private func refresh() { do { entries = try catalog.list() } catch { self.error = error.localizedDescription } }
+    private func open(_ entry: VizProjectCatalog.Entry) { lastProjectID = entry.id.uuidString; opening = entry }
     private func perform(_ action: () throws -> Void) { do { try action(); refresh() } catch { self.error = error.localizedDescription } }
 }
 
@@ -125,6 +145,7 @@ private struct ProjectCreateSheet: View {
     let created: (VizProjectCatalog.Entry) -> Void
     @State private var name = ""
     @State private var error: String?
+    @State private var creating = false
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
@@ -138,9 +159,11 @@ private struct ProjectCreateSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create") {
+                        guard !creating else { return }
+                        creating = true
                         do { let entry = try create(name); dismiss(); created(entry) }
-                        catch { self.error = error.localizedDescription }
-                    }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        catch { creating = false; self.error = error.localizedDescription }
+                    }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || creating)
                         .accessibilityIdentifier("projects.create.confirm")
                 }
             }
@@ -154,18 +177,28 @@ private struct ProjectCreateSheet: View {
 private struct ProjectThumbnail: View {
     let directory: URL
     @State private var image: UIImage?
+    @State private var durationLabel = ""
     var body: some View {
         GeometryReader { geometry in
             ZStack {
                 VizWorkspaceStyle.surface
                 if let image { Image(uiImage: image).resizable().scaledToFill().frame(width: geometry.size.width, height: geometry.size.height).clipped() }
                 else { VizIcon.film.image.resizable().scaledToFit().frame(width: 30, height: 30).foregroundStyle(.secondary) }
+                if !durationLabel.isEmpty {
+                    Text(durationLabel).font(.caption2.monospacedDigit().weight(.medium)).padding(.horizontal, 7).padding(.vertical, 4)
+                        .background(.black.opacity(0.65), in: Capsule()).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(8)
+                }
             }.frame(width: geometry.size.width, height: geometry.size.height).clipShape(RoundedRectangle(cornerRadius: 12))
         }.aspectRatio(4 / 3, contentMode: .fit)
             .accessibilityHidden(true)
             .task(id: directory) {
-                guard let project = try? TimelineProjectStore(directory: directory).load(),
-                      let clip = project.clips.first, clip.filename == URL(fileURLWithPath: clip.filename).lastPathComponent else { return }
+                guard let project = try? TimelineProjectStore(directory: directory).load() else { return }
+                let seconds = project.clips.reduce(0) { $0 + $1.timelineDuration.seconds }
+                if seconds.isFinite, seconds > 0 {
+                    durationLabel = seconds >= 60 ? String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60) : String(format: "%.1fs", seconds)
+                }
+                guard let clip = project.clips.first, clip.filename == URL(fileURLWithPath: clip.filename).lastPathComponent else { return }
                 let asset = AVURLAsset(url: directory.appendingPathComponent(clip.filename))
                 let generator = AVAssetImageGenerator(asset: asset)
                 generator.appliesPreferredTrackTransform = true
@@ -173,6 +206,14 @@ private struct ProjectThumbnail: View {
                 guard let frame = try? await generator.image(at: clip.start.time), !Task.isCancelled else { return }
                 image = UIImage(cgImage: frame.image)
             }
+    }
+}
+
+private struct ProjectCardPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .animation(.spring(response: 0.2, dampingFraction: 0.82), value: configuration.isPressed)
     }
 }
 

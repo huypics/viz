@@ -7,9 +7,9 @@ import MetalPetal
 
 /// Shared tokens for the editing workspace; media pixels are never tinted.
 enum VizWorkspaceStyle {
-    static let background = Color(red: 0.035, green: 0.043, blue: 0.055)
-    static let surface = Color(red: 0.10, green: 0.12, blue: 0.14)
-    static let accent = Color.mint
+    static let background = Color(uiColor: .systemBackground)
+    static let surface = Color(uiColor: .secondarySystemBackground)
+    static let accent = Color.cyan
     static let corner: CGFloat = 12
     static let spacing: CGFloat = 8
 }
@@ -84,10 +84,23 @@ private struct ContextToolStyle: ButtonStyle {
     }
 }
 
+private struct TimelineCenterPlayhead: View {
+    var body: some View {
+        Rectangle()
+            .fill(VizWorkspaceStyle.accent)
+            .frame(width: 2)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 struct TimelineEditorView: View {
     @StateObject private var model: TimelineEditorModel
+    @State private var projectTitle = "Edit"
+    private let projectID: UUID?
     init(directory: URL? = nil, projectID: UUID? = nil) {
         _model = StateObject(wrappedValue: TimelineEditorModel(directory: directory, projectID: projectID))
+        self.projectID = projectID
     }
     @State private var pickingVideo = false
     @State private var pickingAudio = false
@@ -99,6 +112,7 @@ struct TimelineEditorView: View {
     @State private var exactSeekText = ""
     @State private var timelineViewportWidth: CGFloat = 0
     @State private var adjusting = false
+    @State private var showingFilterPicker = false
     @State private var framingClip: ProjectClip?
     @State private var speedClip: ProjectClip?
     @State private var precisionTrimClip: ProjectClip?
@@ -110,6 +124,8 @@ struct TimelineEditorView: View {
     @State private var overlayToDelete: ProjectOverlay?
     @State private var selectedOverlay: UUID?
     @State private var pickingOverlay = false
+    private var visibleTimelineLayerCount: Int { min(2, model.project.audio.count + (model.project.overlays ?? []).count) }
+    private var visibleTimelineHeight: CGFloat { min(200, CGFloat(100 + visibleTimelineLayerCount * 50)) }
     /// Keep an edited audio edge reachable without moving the playhead when it
     /// already fits inside the current viewport.
     private func revealAudioEndIfNeeded(_ id: UUID) {
@@ -130,7 +146,7 @@ struct TimelineEditorView: View {
                     // Interaction outlines and handles must remain visible above
                     // the paused image; content itself is composited only once.
                     .overlay { TimelineOverlayCanvas(model: model, selected: $selectedOverlay) }
-                    .overlay(alignment: .bottom) {
+                    .overlay {
                         if model.isPlaying {
                             Button { model.player.pause() } label: {
                                 VizIcon.pause.image.resizable().scaledToFit().frame(width: 20, height: 20).padding(10).background(.black.opacity(0.75), in: Circle())
@@ -147,46 +163,30 @@ struct TimelineEditorView: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                HStack(spacing: 4) {
-                    Text("\(model.playhead, specifier: "%.1f") s").font(.caption.monospacedDigit()).frame(width: 50, alignment: .leading).accessibilityIdentifier("timeline.time")
+                HStack(spacing: 8) {
+                    Text("\(model.playhead, specifier: "%.1f") s").font(.caption.monospacedDigit()).accessibilityIdentifier("timeline.time")
                         .accessibilityValue(String(format: "%.3f", model.playhead))
-                    TimelinePlayheadSlider(position: model.playhead, duration: model.timelineDuration,
-                                           onSeek: model.seek, onTrackingChanged: model.setScrubbing)
-                        .frame(height: 44)
+                    Text("/ \(model.timelineDuration, specifier: "%.1f") s").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Spacer()
                     Button { exactSeekText = String(format: "%.3f", model.playhead); showingTimelineZoom = true } label: {
-                        VizIcon.zoom.image.resizable().scaledToFit().frame(width: 20, height: 20)
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                        Image(systemName: "magnifyingglass").frame(width: 44, height: 44).contentShape(Rectangle())
                     }
-                    .accessibilityLabel("Timeline zoom")
-                    .accessibilityHint("Adjust zoom or enter an exact time in seconds.")
+                    .accessibilityLabel("Timeline zoom and exact time")
                     .accessibilityValue("\(Int((pointsPerSecond / 40 * 100).rounded())) percent")
                     .accessibilityIdentifier("timeline.zoom.open")
                     .popover(isPresented: $showingTimelineZoom) {
                         VStack(spacing: 12) {
                             Text("Timeline zoom").font(.headline)
-                            Slider(value: $pointsPerSecond, in: 25...100)
-                                .accessibilityLabel("Timeline zoom")
-                                .accessibilityIdentifier("timeline.zoom")
-                            Text("Go to time").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, alignment: .leading)
-                            HStack {
-                                TextField("Seconds", text: $exactSeekText)
-                                    .keyboardType(.decimalPad)
-                                    .textFieldStyle(.roundedBorder)
-                                    .accessibilityLabel("Exact time in seconds")
-                                    .accessibilityIdentifier("timeline.seek.exact")
-                                Button("Go") {
-                                    guard let seconds = Double(exactSeekText.replacingOccurrences(of: ",", with: ".")),
-                                          seconds.isFinite, (0...model.timelineDuration).contains(seconds) else { return }
-                                    showingTimelineZoom = false
-                                    model.seek(seconds)
-                                }
-                                .disabled(!(Double(exactSeekText.replacingOccurrences(of: ",", with: ".")).map { $0.isFinite && (0...model.timelineDuration).contains($0) } ?? false))
-                                .accessibilityIdentifier("timeline.seek.go")
+                            Slider(value: $pointsPerSecond, in: 25...100).accessibilityLabel("Timeline zoom").accessibilityIdentifier("timeline.zoom")
+                            TextField("Go to time in seconds", text: $exactSeekText).keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                                .accessibilityIdentifier("timeline.seek.exact")
+                            Button("Go") {
+                                guard let seconds = Double(exactSeekText.replacingOccurrences(of: ",", with: ".")), seconds.isFinite,
+                                      (0...model.timelineDuration).contains(seconds) else { return }
+                                showingTimelineZoom = false; model.seek(seconds)
                             }
-                            Button("Done") { showingTimelineZoom = false }
-                                .accessibilityIdentifier("timeline.zoom.done")
-                        }.padding().frame(width: 250)
-                            .presentationCompactAdaptation(.popover)
+                            Button("Done") { showingTimelineZoom = false }.accessibilityIdentifier("timeline.zoom.done")
+                        }.padding().frame(width: 250).presentationCompactAdaptation(.popover)
                     }
                     Button {
                         precisionTrimClip = model.project.clips.first(where: { $0.id == model.selected })
@@ -249,8 +249,8 @@ struct TimelineEditorView: View {
                 // layers remain reachable by scrolling within the viewport.
                 // Reserve room for the ruler and up to two complete layer
                 // rows. Additional layers scroll within the viewport.
-                .frame(height: min(200, 100 + CGFloat(min(2, model.project.audio.count + (model.project.overlays ?? []).count)) * 50))
-                .overlay { Rectangle().fill(VizWorkspaceStyle.accent).frame(width: 2).allowsHitTesting(false).accessibilityHidden(true) }
+                .frame(height: visibleTimelineHeight)
+                .overlay { TimelineCenterPlayhead() }
 
                 if let selected = model.project.clips.first(where: { $0.id == model.selected }), selected.originalImage != nil {
                     HStack {
@@ -282,6 +282,8 @@ struct TimelineEditorView: View {
                         .disabled(model.selected == nil || model.busy)
                         .accessibilityLabel("Adjust selected clip")
                         .accessibilityIdentifier("timeline.adjust")
+                    Button { showingFilterPicker = true } label: { VizToolLabel(title: "Filters", icon: .adjust) }
+                        .disabled(model.busy).accessibilityIdentifier("timeline.filters")
                         if selected.originalImage == nil {
                             Button { Task { await model.duplicateSelected() } } label: { VizToolLabel(title: "Duplicate", icon: .duplicate) }.disabled(model.busy)
                         }
@@ -389,8 +391,12 @@ struct TimelineEditorView: View {
         }
         .padding().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(VizWorkspaceStyle.background).tint(VizWorkspaceStyle.accent)
-        .navigationTitle("Timeline")
+        .preferredColorScheme(.dark)
+        .navigationTitle(projectTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if let projectID, let entry = try? VizProjectCatalog().read(projectID) { projectTitle = entry.name }
+        }
         .toolbar {
             if !model.project.clips.isEmpty {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -529,6 +535,18 @@ struct TimelineEditorView: View {
                     cancel: { model.discardAdjustmentDraft(clip.id) },
                     apply: { values in Task { await model.setAdjustments(clip.id, values) } })
                     .presentationDetents([.large])
+            }
+        }
+        .sheet(isPresented: $showingFilterPicker) {
+            if let clip = model.project.clips.first(where: { $0.id == model.selected }) {
+                VizApplyLooksSheet(
+                    sourceURL: model.mediaURL(for: clip),
+                    sourceTime: clip.originalImage == nil ? clip.start.time : .zero
+                ) { adjustments in
+                    Task { await model.setAdjustments(clip.id, adjustments) }
+                }.presentationDetents([.medium, .large])
+            } else {
+                Text("Select a clip to apply a filter.").padding()
             }
         }
         .fileImporter(isPresented: $pickingVideo, allowedContentTypes: [.movie]) { result in Task { await model.add(result, audio: false) } }
@@ -743,7 +761,7 @@ private struct TimelineStillPreviewOverlay: View {
                     .accessibilityIdentifier("timeline.preview.failed")
             }
         }.allowsHitTesting(false)
-            .overlay(alignment: .bottom) {
+            .overlay {
                 if showsPlayControl, !isPlaying, preview.image != nil {
                     Button { player.play() } label: { VizIcon.play.image.resizable().scaledToFit().frame(width: 20, height: 20).padding(10).background(.black.opacity(0.75), in: Circle()) }
                         .disabled(preview.state == .pending)
