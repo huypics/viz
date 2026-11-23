@@ -447,9 +447,13 @@ struct TimelineEditorView: View {
     private var editorWorkspace: some View {
         VStack(spacing: 0) {
             editorPreview
+            // Keep transport, ruler, filmstrip and tools as one bottom dock.
+            // The flexible breathing space belongs between the canvas and
+            // timeline so the editing controls stay together and bottom-aligned.
+            Spacer(minLength: 12)
             playbackControls
-            Spacer(minLength: 0).frame(maxHeight: showingAllTracks ? 8 : 12)
             timelineViewport
+            editorBottomToolbar.padding(.top, 8)
             if model.exporting {
                 if model.exportInFlight { Text("Exporting…").accessibilityIdentifier("timeline.export.active") }
                 Button("Cancel timeline export") { model.cancelExport() }.accessibilityIdentifier("timeline.export.cancel")
@@ -627,8 +631,10 @@ struct TimelineEditorView: View {
         GeometryReader { geometry in
             let evenlySpacedCount = toolbarEvenSpacingCount
             let cellWidth = evenlySpacedCount > 0 ? geometry.size.width / CGFloat(evenlySpacedCount) : 58
+            ScrollViewReader { toolbarProxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
+                    Color.clear.frame(width: 1, height: 1).id("toolbar-leading")
                     if hasContextualSelection {
                         Button {
                             model.selected = nil
@@ -755,9 +761,18 @@ struct TimelineEditorView: View {
                 .environment(\.contextToolWidth, cellWidth)
                 .scrollTargetLayout()
             }
+            .defaultScrollAnchor(.leading)
             .scrollTargetBehavior(.viewAligned)
             .accessibilityIdentifier("timeline.contextTools")
             .accessibilityHint("Scroll horizontally for more editing tools.")
+            .task {
+                await Task.yield()
+                toolbarProxy.scrollTo("toolbar-leading", anchor: .leading)
+            }
+            .onChange(of: hasContextualSelection) { _, _ in
+                toolbarProxy.scrollTo("toolbar-leading", anchor: .leading)
+            }
+            }
         }
         .frame(height: 56).frame(maxWidth: .infinity)
         .background { Capsule().fill(.ultraThinMaterial).vizLiquidGlass(in: Capsule()) }
@@ -779,7 +794,6 @@ struct TimelineEditorView: View {
                 .padding(.top, 1)
             Group { if model.project.clips.isEmpty { emptyEditor } else { editorWorkspace } }
                 .frame(maxHeight: .infinity, alignment: .top)
-            if !model.project.clips.isEmpty { editorBottomToolbar }
 #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-Viz60SeekStress") {
                 Text(model.seekStressStatus).accessibilityIdentifier("timeline.seekStress")
@@ -830,6 +844,7 @@ struct TimelineEditorView: View {
                 }
                 if state == "adjust" { adjusting = true }
             case "default":
+                showingExportPopover = false
                 model.seek(min(0.05, model.timelineDuration))
             case "text", "textPanel":
                 guard let overlay = model.project.overlays?.first(where: { $0.content == .text }) else { return }

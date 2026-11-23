@@ -53,6 +53,7 @@
         "CODE_SIGN_STYLE": "Automatic",
         "CURRENT_PROJECT_VERSION": "1",
         "DEVELOPMENT_TEAM": "4G9DNF4Z5B",
+        "EXCLUDED_SOURCE_FILE_NAMES": "\"* 2.swift\"",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_KEY_CFBundleDisplayName": "Viz",
         "INFOPLIST_KEY_NSMicrophoneUsageDescription": "Viz uses your microphone to record voiceovers for your edit.",
