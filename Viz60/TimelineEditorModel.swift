@@ -75,15 +75,27 @@ import CoreMedia
     var canUndo: Bool { history.last.map { !$0.clips.isEmpty } ?? false }
     var canRedo: Bool { !redoHistory.isEmpty }
     var timelineDuration: Double { project.clips.reduce(0) { $0 + $1.timelineDuration.seconds } }
+    var outputFrameRate: Int { project.outputFrameRate == 60 ? 60 : 30 }
+    var hasNonSDRMedia: Bool { project.clips.contains { $0.colorMode.map { $0 != .sdr } ?? false } }
+    var hasHDRPhoto: Bool { project.clips.contains { $0.originalImage != nil && $0.colorMode == .hdr } }
+    var hasNonSDRPhoto: Bool { project.clips.contains { $0.originalImage != nil && $0.colorMode.map { $0 != .sdr } == true } }
+    var hasNonSDRVideo: Bool { project.clips.contains { $0.originalImage == nil && $0.colorMode.map { $0 != .sdr } == true } }
+    var hasHDRVideo: Bool { project.clips.contains { $0.originalImage == nil && $0.colorMode == .hdr } }
+    var usesNonSDRWorkingCopies: Bool { project.clips.count > 1 && hasNonSDRVideo }
     var canSplit: Bool {
         guard let selected, let index = project.clips.firstIndex(where: { $0.id == selected }) else { return false }
         let beginning = project.clips.prefix(index).reduce(0.0) { $0 + $1.timelineDuration.seconds }
         let offset = playhead - beginning
-        return offset > 0.1 && offset < project.clips[index].timelineDuration.seconds - 0.1
+        let frame = 1.0 / 30.0
+        return offset > frame && offset < project.clips[index].timelineDuration.seconds - frame
     }
     var canMoveEarlier: Bool { selected.flatMap { id in project.clips.firstIndex { $0.id == id } }.map { $0 > 0 } ?? false }
     var canMoveLater: Bool { selected.flatMap { id in project.clips.firstIndex { $0.id == id } }.map { $0 + 1 < project.clips.count } ?? false }
     func mediaURL(for clip: ProjectClip) -> URL { store.directory.appendingPathComponent(clip.filename) }
+    func overlayURL(for overlay: ProjectOverlay) -> URL? {
+        guard overlay.content == .image, !overlay.value.isEmpty else { return nil }
+        return store.directory.appendingPathComponent(overlay.value)
+    }
     private let store: TimelineProjectStore
     private let requiresExistingProject: Bool
     init(directory: URL? = nil, projectID: UUID? = nil) {
@@ -212,19 +224,25 @@ import CoreMedia
         seek(previousTime)
     }
     private func filteredComposition(for project: TimelineProject, built: TimelineResult) async throws -> AVVideoComposition? {
-        let hasEffects = project.clips.contains { $0.adjustments?.enabled == true }
+        let hasEffects = project.clips.contains { $0.adjustments?.enabled == true || $0.filterName != nil || ( $0.transitionDuration ?? 0) > 0 }
         let framings = project.clips.map { $0.framing ?? ClipFraming() }
         guard framings.allSatisfy(\.isValid) else { throw TimelineError.invalidRange }
         guard (project.overlays ?? []).count <= 16 else { throw VisualOverlayResource.OverlayError.limits }
         let overlays = (project.overlays ?? []).filter { $0.visible ?? true }
         let activeIDs = Set(overlays.map(\.id))
         overlayResources = overlayResources.filter { activeIDs.contains($0.key) }
-        guard hasEffects || built.requiresCanvasComposition || framings.contains(where: { $0 != ClipFraming() }) || !overlays.isEmpty else { return nil }
+        let needsCustomCompositor = hasEffects || built.requiresCanvasComposition || framings.contains(where: { $0 != ClipFraming() }) || !overlays.isEmpty
+        guard needsCustomCompositor else { return nil }
+        guard built.sourceColorModes.allSatisfy({ $0 == .sdr }) else { throw TimelineError.unsupportedColorProcessing }
         let settings = project.clips.map { clip in
             let adjustment = clip.adjustments ?? ClipAdjustments()
-            return adjustment.enabled
-                ? VideoEffectSettings(brightness: adjustment.brightness, contrast: adjustment.contrast, saturation: adjustment.saturation)
-                : VideoEffectSettings(brightness: 0, contrast: 1, saturation: 1)
+            return VideoEffectSettings(
+                brightness: adjustment.enabled ? adjustment.brightness : 0,
+                contrast: adjustment.enabled ? adjustment.contrast : 1,
+                saturation: adjustment.enabled ? adjustment.saturation : 1,
+                filterName: clip.filterName,
+                lutIntensity: Float(clip.filterIntensity ?? 1)
+            )
         }
         let resources = try overlays.map { layer -> VisualOverlayResource in
             let key = OverlayContentKey(layer)
@@ -341,11 +359,62 @@ import CoreMedia
         busy = true; defer { busy = false }
         do { try await install(next) } catch { self.error = error.localizedDescription }
     }
-    func setAdjustments(_ id: UUID, _ adjustments: ClipAdjustments) async {
-        guard !busy, let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
-        guard project.clips[index].adjustments != adjustments else { return }
+    func setCanvasResolution(longSide: Double) async {
+        guard longSide.isFinite, (720...2160).contains(longSide), let canvas = project.canvas,
+              max(canvas.width, canvas.height) > 0 else { return }
+        let scale = longSide / max(canvas.width, canvas.height)
+        func even(_ value: Double) -> Double { max(2, (value / 2).rounded() * 2) }
+        let size = CGSize(width: even(canvas.width * scale), height: even(canvas.height * scale))
+        guard size != canvas.size else { return }
+        var next = project; next.canvas = ProjectCanvas(size)
         busy = true; defer { busy = false }
-        var next = project; next.clips[index].adjustments = adjustments
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
+    func setOutputResolution(longSide: Double) {
+        guard !busy else { return }
+        Task { await setCanvasResolution(longSide: longSide) }
+    }
+    func setOutputFrameRate(_ rate: Int) {
+        guard !busy, [30, 60].contains(rate), outputFrameRate != rate else { return }
+        var next = project
+        next.outputFrameRate = rate
+        do { try store.save(next); project = next }
+        catch { self.error = error.localizedDescription }
+    }
+    func setAdjustments(_ id: UUID, _ adjustments: ClipAdjustments, applyToAll: Bool = false) async {
+        guard !busy, let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
+        let targets = applyToAll ? Array(project.clips.indices) : [index]
+        guard targets.contains(where: { project.clips[$0].adjustments != adjustments }) else { return }
+        busy = true; defer { busy = false }
+        var next = project
+        for target in targets { next.clips[target].adjustments = adjustments }
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
+    func setFilter(_ id: UUID, filter: VizFilmFilter, intensity: Double, applyToAll: Bool = false) async {
+        guard !busy, (0...1).contains(intensity),
+              let index = project.clips.firstIndex(where: { $0.id == id }) else { return }
+        var next = project
+        let targets = applyToAll ? Array(project.clips.indices) : [index]
+        for target in targets {
+            next.clips[target].filterName = filter == .original ? nil : filter.rawValue
+            next.clips[target].filterIntensity = filter == .original ? nil : intensity
+        }
+        guard next != project else { return }
+        busy = true; defer { busy = false }
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
+    func setTransitionDuration(_ id: UUID, duration: Double) async {
+        guard !busy, duration.isFinite, (0...0.8).contains(duration),
+              let index = project.clips.firstIndex(where: { $0.id == id }),
+              project.clips[index].originalImage == nil,
+              let built = builtTimeline,
+              built.sourceColorModes.allSatisfy({ $0 == .sdr }) else { return }
+        let safeDuration = min(duration, project.clips[index].timelineDuration.seconds / 2)
+        let value: Double? = safeDuration > 0 ? safeDuration : nil
+        guard project.clips[index].transitionDuration != value else { return }
+        var next = project
+        next.clips[index].transitionDuration = value
+        busy = true; defer { busy = false }
         do { try await install(next) } catch { self.error = error.localizedDescription }
     }
     func setFraming(_ id: UUID, _ framing: ClipFraming) async {
@@ -456,9 +525,10 @@ import CoreMedia
             if !(error is CancellationError) && (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription }
         }
     }
-    func add(_ result: Result<URL, Error>, audio: Bool) async {
+    func add(_ result: Result<URL, Error>, audio: Bool, audioStart: Double? = nil) async {
         guard !busy else { return }; busy = true; defer { busy = false }
         var copiedName: String?
+        var copiedProxyName: String?
         do {
             let url = try result.get(); let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
             let store = self.store
@@ -471,12 +541,27 @@ import CoreMedia
             var next = project
             if audio {
                 let timelineDuration = next.clips.reduce(CMTime.zero) { CMTimeAdd($0, $1.timelineDuration) }
-                let position = CMTime(seconds: 0.5, preferredTimescale: 600)
+                let position = CMTime(seconds: max(0, audioStart ?? 0.5), preferredTimescale: 600)
                 let maxDuration = CMTimeSubtract(timelineDuration, position)
                 guard CMTimeCompare(maxDuration, .zero) > 0 else { throw TimelineError.invalidRange }
                 next.audio.append(ProjectAudio(id: UUID(), filename: name, sourceStart: ProjectTime(.zero), duration: ProjectTime(CMTimeMinimum(duration, maxDuration)), timelineStart: ProjectTime(position)))
             } else {
-                next.clips.append(ProjectClip(id: UUID(), filename: name, start: ProjectTime(.zero), duration: ProjectTime(duration)))
+                let track = try await asset.loadTracks(withMediaType: .video).first
+                guard let track else { throw TimelineError.missingVideo }
+                let colorMode = try await MediaColorPolicy.mode(track)
+                var clip = ProjectClip(id: UUID(), filename: name, start: ProjectTime(.zero), duration: ProjectTime(duration), colorMode: colorMode)
+                if colorMode != .sdr {
+                    let proxy = UUID().uuidString + ".mp4"
+                    copiedProxyName = proxy
+                    let proxyURL = store.directory.appendingPathComponent(proxy)
+                    do {
+                        try await NonSDRVideoPreviewProxy.create(source: store.directory.appendingPathComponent(name), destination: proxyURL)
+                        clip.previewProxyFilename = proxy
+                    } catch {
+                        try? FileManager.default.removeItem(at: proxyURL)
+                    }
+                }
+                next.clips.append(clip)
             }
             try await install(next)
         } catch {
@@ -484,9 +569,15 @@ import CoreMedia
                 // Never remove a file that might have been committed to metadata.
                 let metadataExists = FileManager.default.fileExists(atPath: store.metadata.path)
                 let saved = try? store.load()
-                let referenced = saved.map { $0.clips.contains { $0.filename == copiedName || $0.originalImage == copiedName } || $0.audio.contains { $0.filename == copiedName } }
+                let referenced = saved.map { $0.clips.contains { $0.filename == copiedName || $0.originalImage == copiedName || $0.previewProxyFilename == copiedName } || $0.audio.contains { $0.filename == copiedName } }
                 let safeToRemove = !metadataExists || referenced == false
                 if safeToRemove { try? FileManager.default.removeItem(at: store.directory.appendingPathComponent(copiedName)) }
+            }
+            if let copiedProxyName {
+                let saved = try? store.load()
+                if saved?.clips.contains(where: { $0.previewProxyFilename == copiedProxyName }) != true {
+                    try? FileManager.default.removeItem(at: store.directory.appendingPathComponent(copiedProxyName))
+                }
             }
             if !(error is CancellationError) && (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription }
         }
@@ -501,10 +592,10 @@ import CoreMedia
             try Task.checkCancellation()
             let proxy = UUID().uuidString + ".mp4"
             created.append(proxy)
-            try await StillPhotoProxy.create(image: store.directory.appendingPathComponent(original), destination: store.directory.appendingPathComponent(proxy))
+            let colorMode = try await StillPhotoProxy.create(image: store.directory.appendingPathComponent(original), destination: store.directory.appendingPathComponent(proxy))
             try Task.checkCancellation()
             var next = project
-            next.clips.append(ProjectClip(id: UUID(), filename: proxy, start: ProjectTime(.zero), duration: ProjectTime(CMTime(seconds: 3, preferredTimescale: 600)), originalImage: original))
+            next.clips.append(ProjectClip(id: UUID(), filename: proxy, start: ProjectTime(.zero), duration: ProjectTime(CMTime(seconds: 3, preferredTimescale: 600)), originalImage: original, colorMode: colorMode))
             try await install(next)
         } catch {
             let metadataExists = FileManager.default.fileExists(atPath: store.metadata.path)
@@ -726,16 +817,39 @@ import CoreMedia
     }
     func export() async {
         guard !busy, !project.clips.isEmpty else { return }
+        if usesNonSDRWorkingCopies {
+            error = "The imported HDR original is retained, but this mixed timeline uses an SDR working copy. HDR export is not supported for this edit yet."
+            return
+        }
+        if hasNonSDRPhoto {
+            error = hasHDRPhoto
+                ? "This HDR photo is safely imported with its original gain map. The current timeline preview uses an SDR proxy, so export is disabled to avoid silently reducing the photo’s dynamic range."
+                : "This wide-color photo is safely imported with its original color profile. The current timeline preview uses an SDR proxy, so export is disabled to avoid silently reducing its color range."
+            return
+        }
         busy = true; exporting = true; exportCancelled = false; output = nil
         defer { busy = false; exporting = false }
         do {
             let built = try await store.build(project)
-            guard let session = AVAssetExportSession(asset: built.asset, presetName: AVAssetExportPresetHighestQuality) else { throw TimelineError.missingVideo }
+            let colorPreservingVideo = built.sourceColorModes.contains(where: { $0 != .sdr })
+            let preset = colorPreservingVideo ? AVAssetExportPresetHEVCHighestQuality : AVAssetExportPresetHighestQuality
+            guard let session = AVAssetExportSession(asset: built.asset, presetName: preset) else { throw TimelineError.missingVideo }
             if project.clips.contains(where: { $0.playbackRate != 1 }) { session.audioTimePitchAlgorithm = .timeDomain }
             session.audioMix = built.audioMix
-            session.videoComposition = try await filteredComposition(for: project, built: built)
+            if let base = try await filteredComposition(for: project, built: built) {
+                guard let outputComposition = base.mutableCopy() as? AVMutableVideoComposition else { throw TimelineError.missingVideo }
+                outputComposition.frameDuration = CMTime(value: 1, timescale: Int32(outputFrameRate))
+                session.videoComposition = outputComposition
+            } else {
+                let outputComposition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: built.asset)
+                outputComposition.renderSize = built.canvas
+                outputComposition.frameDuration = CMTime(value: 1, timescale: Int32(outputFrameRate))
+                session.videoComposition = outputComposition
+            }
             guard !exportCancelled else { return }
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("timeline-\(UUID().uuidString).mp4")
+            let outputType: AVFileType = colorPreservingVideo && session.supportedFileTypes.contains(.mov) ? .mov : .mp4
+            session.outputFileType = outputType
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("timeline-\(UUID().uuidString).\(outputType == .mov ? "mov" : "mp4")")
             exportInFlight = true
             let success = await exportLifecycle.run(operation: AVExportOperation(session: session), destination: url)
             exportInFlight = false

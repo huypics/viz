@@ -37,14 +37,22 @@ enum StillPhotoProxy {
             }
         }
     }
-    static func create(image url: URL, destination: URL) async throws {
+    static func create(image url: URL, destination: URL) async throws -> MediaColorMode {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) > 0 else { throw Failure.invalidImage }
         guard CGImageSourceGetCount(source) == 1 else { throw Failure.animatedImage }
+        let sourceProperties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let hasGainMap = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil ||
+            CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeISOGainMap) != nil
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                          kCGImageSourceCreateThumbnailWithTransform: true,
-                                         kCGImageSourceThumbnailMaxPixelSize: 4096]
+                                         kCGImageSourceThumbnailMaxPixelSize: 4096,
+                                         kCGImageSourceDecodeToHDR: false]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary), image.width > 0, image.height > 0 else { throw Failure.invalidImage }
-        if let name = image.colorSpace?.name as String?, name.localizedCaseInsensitiveContains("p3") || name.localizedCaseInsensitiveContains("2020") { throw Failure.unsupportedColor }
+        let sourceSpaceName = (sourceProperties?[kCGImagePropertyProfileName] as? String ?? "") +
+            (image.colorSpace?.name as String? ?? "")
+        let mode: MediaColorMode = hasGainMap ? .hdr :
+            ((sourceSpaceName.localizedCaseInsensitiveContains("p3") || sourceSpaceName.localizedCaseInsensitiveContains("2020") ||
+              sourceSpaceName.localizedCaseInsensitiveContains("wide") || sourceSpaceName.localizedCaseInsensitiveContains("extended")) ? .wideColor : .sdr)
         let width = max(2, ((image.width + 1) / 2) * 2), height = max(2, ((image.height + 1) / 2) * 2)
         var frame: CVPixelBuffer?
         let attrs: [CFString: Any] = [kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferMetalCompatibilityKey: true]
@@ -108,6 +116,7 @@ enum StillPhotoProxy {
                 queue.async { writer.cancelWriting(); completion.finish(.failure(CancellationError())) }
             }
             try Task.checkCancellation()
+            return mode
         } catch {
             try? FileManager.default.removeItem(at: destination)
             throw error

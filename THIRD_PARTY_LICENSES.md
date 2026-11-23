@@ -13,3 +13,7 @@ The Round 5 `Viz60` source folder contains no bundled sticker, GIF, audio, font 
 ## Hugeicons free Stroke Rounded icons
 
 Selected free SVG icons are from [hugeicons/hugeicons](https://github.com/hugeicons/hugeicons), pinned at `81a4218a4e9c209285d579d97fd6da75a2cfb48f`. They are distributed under the MIT License, copyright © 2025 Hugeicons. The complete license notice is included in `Viz60/Hugeicons-MIT-LICENSE.txt`.
+
+## Lucide icons
+
+The PICS-shared Lucide SVG assets are distributed under the ISC License, with MIT terms for icons derived from Feather. The complete upstream notice is included in `Viz60/Lucide-ISC-MIT-LICENSE.txt`.

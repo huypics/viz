@@ -1,8 +1,10 @@
 import SwiftUI
+import UIKit
 
 /// A visual layer's timeline gesture commits a single project edit at release.
 struct TimelineOverlayTrack: View {
     let overlay: ProjectOverlay
+    let sourceURL: URL?
     let pointsPerSecond: Double
     let select: () -> Void
     let move: (Double) async -> Void
@@ -10,19 +12,31 @@ struct TimelineOverlayTrack: View {
     @State private var offset: CGFloat = 0
     @State private var startOffset: CGFloat = 0
     @State private var endOffset: CGFloat = 0
+    @State private var thumbnail: UIImage?
 #if DEBUG
     @State private var trace = "idle"
 #endif
-    private var trackWidth: CGFloat { max(1, overlay.duration.time.seconds * pointsPerSecond) }
+    private var liveStartDelta: Double {
+        min(max(Double(startOffset) / pointsPerSecond, -overlay.start.time.seconds), overlay.duration.time.seconds - 0.1)
+    }
+    private var liveDuration: Double {
+        max(0.1, overlay.duration.time.seconds + Double(endOffset) / pointsPerSecond - liveStartDelta)
+    }
+    private var trackWidth: CGFloat { max(1, liveDuration * pointsPerSecond) }
     private var handleWidth: CGFloat { min(44, max(1, trackWidth / 3)) }
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 7).fill(.teal.opacity(0.5))
-            Text(overlay.content == .text ? overlay.value : "Image")
-                .font(.caption).lineLimit(1).allowsHitTesting(false)
+            if overlay.content == .image, let thumbnail {
+                Image(uiImage: thumbnail).resizable().scaledToFill().frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+            } else {
+                Text(overlay.content == .text ? overlay.value : "▧")
+                    .font(.system(size: overlay.content == .text ? 11 : 18, weight: .medium, design: .rounded))
+                    .lineLimit(1).allowsHitTesting(false)
+            }
             HStack(spacing: 0) {
-                handle(start: true).offset(x: startOffset)
+                handle(start: true)
                 Color.clear.contentShape(Rectangle())
                     .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                         .onChanged { value in
@@ -36,16 +50,21 @@ struct TimelineOverlayTrack: View {
                                 Task { await move(delta); offset = 0 }
                             }
                         })
-                handle(start: false).offset(x: endOffset)
+                handle(start: false)
             }
         }
-        .frame(width: trackWidth, height: 35)
-        .offset(x: offset)
+        .frame(width: trackWidth, height: 36)
+        .offset(x: offset + CGFloat(liveStartDelta) * pointsPerSecond)
+        .clipShape(RoundedRectangle(cornerRadius: 7))
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
         .accessibilityLabel(overlay.content == .text ? "Text overlay" : "Image overlay")
         .accessibilityValue("Start \(overlay.start.time.seconds, specifier: "%.3f") seconds, duration \(overlay.duration.time.seconds, specifier: "%.3f") seconds")
         .accessibilityIdentifier("timeline.overlay.\(overlay.id.uuidString)")
+        .task(id: sourceURL) {
+            guard overlay.content == .image, let sourceURL else { thumbnail = nil; return }
+            thumbnail = UIImage(contentsOfFile: sourceURL.path)
+        }
 #if DEBUG
         .overlay(alignment: .topLeading) {
             if ProcessInfo.processInfo.arguments.contains("-Viz60OverlayTrace") {

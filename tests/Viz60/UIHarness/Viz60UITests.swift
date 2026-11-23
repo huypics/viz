@@ -159,6 +159,119 @@ final class Viz60UITests: XCTestCase {
         return app
     }
 
+    func testCurrentEditorTimelineAndTransitionControls() throws {
+        let app = makeApp()
+        app.launchArguments = ["-VizVisualReviewFixtureProject", "-Viz60TimelineFixture", "-Viz60TimelineFirstFixture", "source-audio-fixture.mp4"]
+        app.launch()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        XCTAssertTrue(clips.firstMatch.waitForExistence(timeout: 45))
+        XCTAssertTrue(app.buttons["timeline.playback.toggle"].exists)
+        XCTAssertTrue(app.buttons["timeline.layers.toggle"].exists)
+        clips.firstMatch.tap()
+        app.buttons["timeline.sourceAudio.mix"].tap()
+        let volume = app.sliders["audio.mix.volume"]
+        XCTAssertTrue(volume.waitForExistence(timeout: 10)); volume.adjust(toNormalizedSliderPosition: 0.7)
+        app.buttons["audio.mix.apply"].tap()
+        let fade = app.buttons["timeline.transition"]
+        XCTAssertTrue(fade.waitForExistence(timeout: 10)); fade.tap()
+        XCTAssertTrue(app.staticTexts["Clip fade"].waitForExistence(timeout: 10))
+        app.buttons["0.35 s"].tap()
+        app.buttons["clip.transition.apply"].tap()
+        XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 10))
+        let expand = app.buttons["timeline.layers.toggle"]
+        expand.tap()
+        let audio = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.audio."))
+        XCTAssertTrue(audio.firstMatch.waitForExistence(timeout: 10))
+        audio.firstMatch.tap()
+        let mute = app.buttons["timeline.audio.mute"]
+        XCTAssertTrue(mute.waitForExistence(timeout: 10)); mute.tap()
+        XCTAssertTrue(mute.label.localizedCaseInsensitiveContains("Unmute"))
+        app.buttons["timeline.context.back"].tap()
+        app.buttons["Back to Projects"].tap()
+        XCTAssertTrue(app.staticTexts["projects.title"].waitForExistence(timeout: 15))
+        app.terminate()
+    }
+
+    func testOutputResolutionFrameRateAndExport() throws {
+        let app = makeApp()
+        app.launchArguments = ["-VizVisualReviewFixtureProject", "-Viz60TimelineFixture"]
+        app.launch()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        XCTAssertTrue(clips.firstMatch.waitForExistence(timeout: 45))
+        app.buttons["Export and output settings"].tap()
+        XCTAssertTrue(app.buttons["HD"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["2K"].exists); XCTAssertTrue(app.buttons["4K"].exists)
+        app.buttons["60 fps"].tap()
+        XCTAssertTrue(app.buttons["30 fps"].exists)
+        app.buttons["Export video"].tap()
+        XCTAssertTrue(app.buttons["Share timeline export"].waitForExistence(timeout: 90))
+        app.terminate()
+    }
+
+    func testRepeatedEditorBackNavigation() throws {
+        let app = makeApp()
+        app.launchArguments = ["-VizVisualReviewFixtureProject", "-Viz60TimelineFixture"]
+        for _ in 0..<3 {
+            app.launch()
+            let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+            XCTAssertTrue(clips.firstMatch.waitForExistence(timeout: 45))
+            app.buttons["Back to Projects"].tap()
+            XCTAssertTrue(app.staticTexts["projects.title"].waitForExistence(timeout: 15))
+            app.terminate()
+        }
+    }
+
+    func testVoiceRecordingCreatesAudioLayer() throws {
+        let app = makeApp()
+        app.launchArguments = ["-VizVisualReviewFixtureProject", "-Viz60TimelineFixture"]
+        app.launch()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        XCTAssertTrue(clips.firstMatch.waitForExistence(timeout: 45))
+        app.buttons["timeline.addAudio"].tap()
+        app.buttons["Record voiceover"].tap()
+        let start = app.buttons["Start voice recording"]
+        XCTAssertTrue(start.waitForExistence(timeout: 15)); start.tap()
+        Thread.sleep(forTimeInterval: 0.8)
+        app.buttons["Stop recording"].tap()
+        let add = app.buttons["Add voice recording"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10)); add.tap()
+        app.buttons["timeline.layers.toggle"].tap()
+        let audio = app.descendants(matching: .any).matching(NSPredicate(format: "identifier MATCHES %@", "timeline\\.audio\\.[0-9A-Fa-f-]{36}"))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: audio)
+        waitForExpectations(timeout: 30)
+        app.terminate()
+    }
+
+    func testAdjustmentFilterTextAndProjectBack() throws {
+        let app = makeApp()
+        app.launchArguments = ["-VizVisualReviewFixtureProject", "-Viz60TimelineFixture"]
+        app.launch()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        XCTAssertTrue(clips.firstMatch.waitForExistence(timeout: 45)); clips.firstMatch.tap()
+
+        app.buttons["timeline.adjust"].tap()
+        let brightness = app.sliders["clip.effect.brightness"]
+        XCTAssertTrue(brightness.waitForExistence(timeout: 10)); brightness.adjust(toNormalizedSliderPosition: 0.68)
+        app.buttons["clip.effect.apply"].tap()
+
+        let backToTools = app.buttons["timeline.context.back"]
+        XCTAssertTrue(backToTools.waitForExistence(timeout: 10)); backToTools.tap()
+        app.buttons["timeline.filters"].tap()
+        app.switches["Apply to all clips"].tap()
+        app.buttons["clip.filter.Saigon Chrome"].tap()
+        app.buttons["clip.filter.apply"].tap()
+
+        app.buttons["timeline.context.back"].tap()
+        app.buttons["timeline.tool.text"].tap()
+        let text = app.textFields["overlay.text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10)); text.typeText("A new title")
+        app.buttons["overlay.apply"].tap()
+
+        app.buttons["Back to Projects"].tap()
+        XCTAssertTrue(app.staticTexts["projects.title"].waitForExistence(timeout: 15))
+        app.terminate()
+    }
+
     /// Files can report an off-screen cell as existing. Bring the entire cell
     /// into the collection viewport before returning it; callers still assert
     /// both the target and the resulting import.

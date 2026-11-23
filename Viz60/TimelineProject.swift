@@ -52,9 +52,18 @@ struct ProjectClip: Codable, Identifiable, Equatable {
     var speed: Double? = nil
     /// Gain controls for audio embedded in this source; absent in older projects.
     var sourceAudioMix: AudioClipMix? = nil
+    /// PICS film preset catalog key; absent means Original for older projects.
+    var filterName: String? = nil
+    var filterIntensity: Double? = nil
+    /// Fade-through-black at this clip's in and out points; nil means no transition.
+    var transitionDuration: Double? = nil
     /// The app-owned original when this visual clip was imported as a photo.
     /// `filename` is its derived video source used by the shared compositor.
     var originalImage: String? = nil
+    /// The source's color mode; images keep their original alongside an SDR proxy.
+    var colorMode: MediaColorMode? = nil
+    /// SDR working copy used only when a non-SDR video must enter the 8-bit compositor.
+    var previewProxyFilename: String? = nil
     var playbackRate: Double { speed ?? 1 }
     var timelineDuration: CMTime {
         guard playbackRate.isFinite, (0.1...10).contains(playbackRate), originalImage == nil || playbackRate == 1 else { return .invalid }
@@ -106,6 +115,8 @@ struct TimelineProject: Codable, Equatable {
     var audio: [ProjectAudio] = []
     var canvas: ProjectCanvas? = nil
     var overlays: [ProjectOverlay]? = nil
+    /// Export preference, absent in older projects (defaults to 30 fps).
+    var outputFrameRate: Int? = nil
 }
 
 /// Single project store for the new timeline. Imported assets are owned, not temporary URLs.
@@ -166,7 +177,15 @@ struct TimelineProjectStore {
         return filename
     }
     func build(_ project: TimelineProject) async throws -> TimelineResult {
-        let clips = project.clips.map { TimelineClip(url: directory.appendingPathComponent($0.filename), sourceRange: CMTimeRange(start: $0.start.time, duration: $0.duration.time), isStill: $0.originalImage != nil, mix: $0.sourceAudioMix ?? AudioClipMix(), speed: $0.playbackRate) }
+        let needsSDRWorkingCopy = project.clips.count > 1 && project.clips.contains { $0.originalImage == nil && $0.colorMode.map { $0 != .sdr } == true }
+        if needsSDRWorkingCopy && project.clips.contains(where: { $0.originalImage == nil && $0.colorMode.map { $0 != .sdr } == true && $0.previewProxyFilename == nil }) {
+            throw TimelineError.unsupportedColorProcessing
+        }
+        let clips = project.clips.map { clip -> TimelineClip in
+            let useProxy = needsSDRWorkingCopy && clip.originalImage == nil && clip.colorMode.map { $0 != .sdr } == true
+            let filename = useProxy ? clip.previewProxyFilename : nil
+            return TimelineClip(url: directory.appendingPathComponent(filename ?? clip.filename), sourceRange: CMTimeRange(start: clip.start.time, duration: clip.duration.time), isStill: clip.originalImage != nil, mix: clip.sourceAudioMix ?? AudioClipMix(), speed: clip.playbackRate, colorMode: (clip.originalImage != nil || useProxy) ? .sdr : clip.colorMode, transitionDuration: clip.transitionDuration ?? 0)
+        }
         let audio = project.audio.map { TimelineAudio(url: directory.appendingPathComponent($0.filename), sourceRange: CMTimeRange(start: $0.sourceStart.time, duration: $0.duration.time), timelineStart: $0.timelineStart.time, mix: $0.mix ?? AudioClipMix()) }
         return try await TimelineEngine.build(clips: clips, audio: audio, canvas: project.canvas?.size)
     }

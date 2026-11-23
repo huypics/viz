@@ -2,13 +2,17 @@ import Foundation
 import AVFoundation
 import CoreMedia
 
-/// The current SDR compositor has no validated HDR or wide-gamut color path.
-/// Refuse tagged media rather than silently treating it as SDR.
+enum MediaColorMode: String, Codable, Hashable, Sendable {
+    case sdr, wideColor, hdr
+}
+
+/// Read color signaling from the source track. Source files remain untouched;
+/// consumers decide whether their playback or render path can preserve it.
 enum MediaColorPolicy {
     enum PolicyError: LocalizedError {
         case unsupportedColor
         var errorDescription: String? {
-            "HDR and wide-gamut video are not supported yet. Choose an SDR video."
+            "This operation needs Viz’s SDR compositor. The HDR or wide-color source is preserved, but this edit can’t be previewed or exported without changing its color range."
         }
     }
     static func isUnsupported(transfer: String?, primaries: String?) -> Bool {
@@ -18,13 +22,24 @@ enum MediaColorPolicy {
                     kCMFormatDescriptionColorPrimaries_P3_D65 as String]
         return transfer.map { hdr.contains($0) } == true || primaries.map { wide.contains($0) } == true
     }
-    static func validate(_ track: AVAssetTrack) async throws {
+    static func mode(_ track: AVAssetTrack) async throws -> MediaColorMode {
+        var isWideColor = false
         for description in try await track.load(.formatDescriptions) {
             guard let raw = CMFormatDescriptionGetExtensions(description) else { continue }
             let extensions = raw as NSDictionary
             let transfer = extensions[kCMFormatDescriptionExtension_TransferFunction as String] as? String
             let primaries = extensions[kCMFormatDescriptionExtension_ColorPrimaries as String] as? String
-            if isUnsupported(transfer: transfer, primaries: primaries) { throw PolicyError.unsupportedColor }
+            let hdrTransfers = [kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String,
+                                kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String]
+            if transfer.map({ hdrTransfers.contains($0) }) == true { return .hdr }
+            let widePrimaries = [kCMFormatDescriptionColorPrimaries_ITU_R_2020 as String,
+                                 kCMFormatDescriptionColorPrimaries_P3_D65 as String]
+            isWideColor = isWideColor || (primaries.map { widePrimaries.contains($0) } == true)
         }
+        return isWideColor ? .wideColor : .sdr
+    }
+
+    static func validate(_ track: AVAssetTrack) async throws {
+        if try await mode(track) != .sdr { throw PolicyError.unsupportedColor }
     }
 }

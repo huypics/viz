@@ -1,5 +1,14 @@
 # Viz Design System
 
+## Core mobile workflow principles (2026-11-23)
+
+- Projects are the entry point: one obvious Import action creates a project from selected media, then opens that project directly in the editor. Project cards use creation dates instead of names.
+- The editor gives the canvas first priority, with playback reachable below it; timeline and clip actions stay in a compact lower work area.
+- The playhead stays fixed while the clip strip moves beneath it. Clip trim and reorder remain direct touch gestures; selecting a clip reveals only its useful tools.
+- Import preserves Photos selection order across videos and still images. Still images are timeline clips with an editable duration.
+- Filter choices use the PICS film-preset names and actual LUT assets. Auto enhancement and Intransitive remain separate photo-only features unless a video implementation is available.
+- References: Meta's [Edits announcement](https://about.fb.com/news/2025/04/introducing-edits-streamlined-video-creation-app/) emphasizes project management and frame-accurate clip editing; WIRED's [hands-on](https://www.wired.com/story/how-to-use-instagram-edits-capcut-clone/) describes direct trim/reorder gestures and a less crowded mobile editor. These are interaction principles, not a visual template.
+
 ## Viz 2.4 timeline checkpoint
 
 The editor keeps the pure-black canvas and restrained mint selection color. The main media filmstrip uses a 54-point thumbnail height, a 3-point clip gap and a compact 54-point Add control at its trailing edge. Current and total project time are in the timeline header. A selected clip receives a thin mint outline; unselected clips retain a neutral border. Video and photo labels use the same small, black-backed type treatment. The global scrub track sits immediately below the filmstrip and uses a small mint thumb. Clip trim uses the existing Photos-style draggable handles. Additional layer tracks remain collapsed by default. The next design pass needs a fully synchronized multi-track time scale, alignment/drag-handle QA, and five-language visual review.

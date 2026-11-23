@@ -3,12 +3,16 @@ import AVFoundation
 import Metal
 import MetalPetal
 import QuartzCore
+import CoreImage
+import CoreImage.CIFilterBuiltins
 
 /// Shared, immutable preview and export parameters.
 struct VideoEffectSettings: Equatable {
     var brightness: Float = 0.06
     var contrast: Float = 1.08
     var saturation: Float = 1.12
+    var filterName: String? = nil
+    var lutIntensity: Float = 1
 
     func applying(to image: MTIImage) -> MTIImage {
         image.adjusting(brightness: brightness)
@@ -25,13 +29,14 @@ private final class EffectInstruction: NSObject, AVVideoCompositionInstructionPr
     let canvas: CGSize?
     let framing: ClipFraming
     let overlays: [VisualOverlayResource]
+    let transitionDuration: Double
     let enablePostProcessing = false
     var containsTweening: Bool { !overlays.isEmpty }
     let passthroughTrackID = kCMPersistentTrackID_Invalid
     var requiredSourceTrackIDs: [NSValue]? { [NSNumber(value: trackID)] }
-    init(trackID: CMPersistentTrackID, timeRange: CMTimeRange, settings: VideoEffectSettings, transform: CGAffineTransform, canvas: CGSize? = nil, framing: ClipFraming = ClipFraming(), overlays: [VisualOverlayResource] = []) {
+    init(trackID: CMPersistentTrackID, timeRange: CMTimeRange, settings: VideoEffectSettings, transform: CGAffineTransform, canvas: CGSize? = nil, framing: ClipFraming = ClipFraming(), overlays: [VisualOverlayResource] = [], transitionDuration: Double = 0) {
         self.trackID = trackID; self.settings = settings; self.transform = transform; self.canvas = canvas
-        self.overlays = overlays; self.framing = framing
+        self.overlays = overlays; self.framing = framing; self.transitionDuration = transitionDuration
         self.timeRange = timeRange
     }
 }
@@ -72,7 +77,27 @@ final class EffectCompositor: NSObject, AVVideoCompositing {
                 }
                 guard let context = self.context else { throw VideoEffects.EffectError.noDevice }
                 let settings = instruction.settings
-                let source = MTIImage(cvPixelBuffer: input, alphaType: .alphaIsOne)
+                let gradedSource: MTIImage
+                if let filterName = settings.filterName, let filter = VizFilmFilter(rawValue: filterName), settings.lutIntensity > 0 {
+                    let original = CIImage(cvPixelBuffer: input)
+                    let graded = filter.applying(to: original, strength: Double(settings.lutIntensity))
+                    gradedSource = MTIImage(ciImage: graded.cropped(to: original.extent), isOpaque: true)
+                } else {
+                    gradedSource = MTIImage(cvPixelBuffer: input, alphaType: .alphaIsOne)
+                }
+                let clipDuration = instruction.timeRange.duration.seconds
+                let clipTime = CMTimeSubtract(request.compositionTime, instruction.timeRange.start).seconds
+                let fadeLength = min(max(0, instruction.transitionDuration), max(0, clipDuration / 2))
+                let fadeIn = fadeLength > 0 ? min(1, max(0, clipTime / fadeLength)) : 1
+                let fadeOut = fadeLength > 0 ? min(1, max(0, (clipDuration - clipTime) / fadeLength)) : 1
+                let opacity = Float(min(fadeIn, fadeOut))
+                let source: MTIImage
+                if opacity < 0.999 {
+                    let fade = MTIExposureFilter()
+                    fade.inputImage = gradedSource
+                    fade.exposure = log2(max(opacity, 0.0001))
+                    source = fade.outputImage ?? gradedSource
+                } else { source = gradedSource }
                 let transform = instruction.transform
                 var oriented: MTIImage
                 if transform.isIdentity { oriented = source }
@@ -187,7 +212,7 @@ final class VideoEffects {
         composition.frameDuration = built.frameDuration
         composition.instructions = zip(zip(built.segments, settings), framing).map { pair, frame in
             let (segment, setting) = pair
-            return EffectInstruction(trackID: segment.trackID, timeRange: segment.timeRange, settings: setting, transform: segment.transform, canvas: built.canvas, framing: frame, overlays: overlays)
+            return EffectInstruction(trackID: segment.trackID, timeRange: segment.timeRange, settings: setting, transform: segment.transform, canvas: built.canvas, framing: frame, overlays: overlays, transitionDuration: segment.transitionDuration)
         }
         return composition
     }

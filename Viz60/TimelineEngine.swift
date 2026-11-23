@@ -2,7 +2,7 @@ import Foundation
 import AVFoundation
 import CoreMedia
 
-struct TimelineClip { let url: URL; let sourceRange: CMTimeRange; var isStill = false; var mix = AudioClipMix(); var speed: Double = 1 }
+struct TimelineClip { let url: URL; let sourceRange: CMTimeRange; var isStill = false; var mix = AudioClipMix(); var speed: Double = 1; var colorMode: MediaColorMode? = nil; var transitionDuration: Double = 0 }
 struct AudioClipMix: Codable, Equatable {
     var volume: Float = 1
     var muted = false
@@ -14,6 +14,7 @@ struct TimelineVideoSegment {
     let trackID: CMPersistentTrackID
     let timeRange: CMTimeRange
     let transform: CGAffineTransform
+    let transitionDuration: Double
 }
 struct TimelineResult {
     let asset: AVMutableComposition
@@ -23,11 +24,12 @@ struct TimelineResult {
     let segments: [TimelineVideoSegment]
     let canvas: CGSize
     let requiresCanvasComposition: Bool
+    let sourceColorModes: [MediaColorMode]
     /// Chosen from original video sources, before still-image time scaling.
     let frameDuration: CMTime
 }
 enum TimelineError: LocalizedError {
-    case empty, invalidRange, missingVideo, missingAudio, incompatibleGeometry, overlayOutOfBounds
+    case empty, invalidRange, missingVideo, missingAudio, incompatibleGeometry, overlayOutOfBounds, unsupportedColorProcessing
     var errorDescription: String? {
         switch self {
         case .empty: return "Add at least one video."
@@ -36,6 +38,7 @@ enum TimelineError: LocalizedError {
         case .missingAudio: return "The audio file has no audio track."
         case .incompatibleGeometry: return "The video has invalid geometry."
         case .overlayOutOfBounds: return "Move or shorten overlays before shortening the timeline."
+        case .unsupportedColorProcessing: return "This HDR or wide-color clip is imported and preserved. Viz’s current custom compositor uses 8-bit SDR buffers, so canvas changes, filters, framing, and overlays are unavailable for this project."
         }
     }
 }
@@ -68,6 +71,7 @@ struct TimelineEngine {
         let bounds: CGRect
         let minimumFrameDuration: CMTime
         let nominalFrameRate: Float
+        let colorMode: MediaColorMode
     }
     static func build(clips: [TimelineClip], audio: [TimelineAudio], canvas requestedCanvas: CGSize? = nil) async throws -> TimelineResult {
         guard !clips.isEmpty else { throw TimelineError.empty }
@@ -81,7 +85,7 @@ struct TimelineEngine {
                   CMTimeCompare(clip.sourceRange.duration, .zero) > 0,
                   (clip.isStill || CMTimeCompare(clip.sourceRange.end, duration) <= 0) else { throw TimelineError.invalidRange }
             guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw TimelineError.missingVideo }
-            try await MediaColorPolicy.validate(track)
+            let colorMode = try await MediaColorPolicy.mode(track)
             let size = try await track.load(.naturalSize)
             let transform = try await track.load(.preferredTransform)
             let rate = (try? await track.load(.nominalFrameRate)) ?? 0
@@ -90,7 +94,8 @@ struct TimelineEngine {
             guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0,
                   abs(transform.a * transform.d - transform.b * transform.c) > 0.000001 else { throw TimelineError.incompatibleGeometry }
             prepared.append(PreparedClip(clip: clip, asset: asset, track: track, size: size, transform: transform, bounds: bounds,
-                                         minimumFrameDuration: minimumFrameDuration, nominalFrameRate: rate))
+                                         minimumFrameDuration: minimumFrameDuration, nominalFrameRate: rate,
+                                         colorMode: clip.colorMode ?? colorMode))
         }
         let first = prepared[0]
         let canvas = requestedCanvas ?? CGSize(width: first.bounds.width.rounded(), height: first.bounds.height.rounded())
@@ -124,7 +129,7 @@ struct TimelineEngine {
                     video.scaleTimeRange(CMTimeRange(start: cursor, duration: entry.clip.sourceRange.duration), toDuration: timelineDuration)
                 }
             }
-            segments.append(TimelineVideoSegment(trackID: video.trackID, timeRange: CMTimeRange(start: cursor, duration: timelineDuration), transform: entry.transform))
+            segments.append(TimelineVideoSegment(trackID: video.trackID, timeRange: CMTimeRange(start: cursor, duration: timelineDuration), transform: entry.transform, transitionDuration: entry.clip.transitionDuration))
             if let sourceAudio = try await entry.asset.loadTracks(withMediaType: .audio).first {
                 guard let target = result.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw TimelineError.missingAudio }
                 try target.insertTimeRange(entry.clip.sourceRange, of: sourceAudio, at: cursor)
@@ -182,6 +187,7 @@ struct TimelineEngine {
         }
         if variable { frameDuration = CMTimeMinimum(frameDuration, CMTime(value: 1, timescale: 30)) }
         return TimelineResult(asset: result, audioMix: audioMix, duration: cursor, segments: segments, canvas: canvas,
-                              requiresCanvasComposition: needsCanvas, frameDuration: frameDuration)
+                              requiresCanvasComposition: needsCanvas, sourceColorModes: prepared.map(\.colorMode),
+                              frameDuration: frameDuration)
     }
 }

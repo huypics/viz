@@ -35,23 +35,38 @@ struct TimelineThumbnailStrip: View {
     let url: URL
     let start: CMTime
     let duration: CMTime
+    var phase: Double = 0
     @State private var frames: [UIImage] = []
     private var key: String { "\(url.lastPathComponent)|\(start.value)/\(start.timescale)|\(duration.value)/\(duration.timescale)" }
     var body: some View {
         GeometryReader { geo in
-            let visibleCount = min(frames.count, max(1, Int(geo.size.width / 45)))
+            let sourceAspect = frames.first.map { $0.size.width / max($0.size.height, 1) } ?? 1
+            let cellWidth = max(24, geo.size.height * sourceAspect)
+            let visibleCount = max(1, Int(ceil(geo.size.width / cellWidth)))
+            let normalizedPhase = phase.isFinite ? phase - floor(phase) : 0
+            let framePhase = Int((phase.isFinite ? phase : 0).rounded(.down))
+            let pixelPhase = CGFloat(normalizedPhase) * cellWidth
             HStack(spacing: 0) {
-                ForEach(0..<visibleCount, id: \.self) { index in
-                    let frame = frames[min(frames.count - 1, index * frames.count / max(visibleCount, 1))]
-                    Image(uiImage: frame).resizable().aspectRatio(contentMode: .fit)
-                        .frame(width: geo.size.width / CGFloat(max(visibleCount, 1)), height: geo.size.height)
-                        .background(Color.black)
+                ForEach(-1..<(visibleCount + 2), id: \.self) { index in
+                    if !frames.isEmpty {
+                        let wrapped = ((index + framePhase) % frames.count + frames.count) % frames.count
+                        let frame = frames[wrapped]
+                        Image(uiImage: frame).resizable().aspectRatio(contentMode: .fill)
+                            .frame(width: cellWidth, height: geo.size.height)
+                            .background(Color.black.opacity(0.28))
+                    }
                 }
             }
+            .offset(x: -cellWidth + pixelPhase)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
         .clipped().allowsHitTesting(false)
         .task(id: key) {
-            frames = []
+            // Keep the last useful filmstrip visible during a trim drag. The
+            // source interval changes continuously; wait for the gesture to
+            // settle briefly before asking AVFoundation for a new set.
+            try? await Task.sleep(for: .milliseconds(110))
+            guard !Task.isCancelled else { return }
             let loaded = await TimelineThumbnailCache.shared.images(url: url, start: start, duration: duration)
             guard !Task.isCancelled else { return }
             frames = loaded

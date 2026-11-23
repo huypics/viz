@@ -6,6 +6,7 @@ struct VizProjectCatalog {
         let id: UUID
         var name: String
         var modified: Date
+        var createdAt: Date? = nil
     }
     let root: URL
     private let fm = FileManager.default
@@ -35,6 +36,9 @@ struct VizProjectCatalog {
             guard let id = UUID(uuidString: url.lastPathComponent) else { throw CocoaError(.fileReadCorruptFile) }
             _ = try ensureOwned(id)
             var entry = try read(id)
+            if entry.createdAt == nil {
+                entry.createdAt = try url.resourceValues(forKeys: [.creationDateKey]).creationDate
+            }
             let timeline = directory(for: id).appendingPathComponent("timeline.json")
             if let date = try timeline.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate { entry.modified = max(entry.modified, date) }
             return entry
@@ -73,10 +77,15 @@ struct VizProjectCatalog {
     func create(name: String) throws -> Entry {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw CocoaError(.fileWriteInvalidFileName) }
-        let item = Entry(id: UUID(), name: name, modified: Date())
+        let now = Date()
+        let item = Entry(id: UUID(), name: name, modified: now, createdAt: now)
         var project = TimelineProject(); project.id = item.id
         try assemble(item, project: project, copying: nil)
         return item
+    }
+    /// Creates a project without collecting a name; the catalog name remains an internal legacy field.
+    func createUntitled() throws -> Entry {
+        try create(name: "Project")
     }
     func rename(_ id: UUID, to name: String) throws {
         _ = try ensureOwned(id)
@@ -96,7 +105,8 @@ struct VizProjectCatalog {
             let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             guard values.isRegularFile == true, values.isSymbolicLink != true else { throw CocoaError(.fileReadNoSuchFile) }
         }
-        let entry = Entry(id: UUID(), name: try read(id).name + " copy", modified: Date())
+        let now = Date()
+        let entry = Entry(id: UUID(), name: "Project", modified: now, createdAt: now)
         copy.id = entry.id
         try assemble(entry, project: copy, copying: source)
         return entry

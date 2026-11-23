@@ -3,6 +3,7 @@ import SwiftUI
 struct TimelineAudioView: View {
     let audio: ProjectAudio
     let pointsPerSecond: Double
+    let timelineDuration: Double
     let selected: Bool
     let select: () -> Void
     let move: (Double) async -> Void
@@ -10,6 +11,15 @@ struct TimelineAudioView: View {
     @State private var offset: CGFloat = 0
     @State private var startOffset: CGFloat = 0
     @State private var endOffset: CGFloat = 0
+    private var liveStartDelta: Double {
+        min(max(Double(startOffset) / pointsPerSecond, max(-audio.sourceStart.time.seconds, -audio.timelineStart.time.seconds)), audio.duration.time.seconds - 0.1)
+    }
+    private var liveEndDelta: Double {
+        let available = max(0, timelineDuration - audio.timelineStart.time.seconds - audio.duration.time.seconds)
+        return min(max(Double(endOffset) / pointsPerSecond, 0.1 - audio.duration.time.seconds), available)
+    }
+    private var trackWidth: CGFloat { max(1, CGFloat(audio.duration.time.seconds + liveEndDelta - liveStartDelta) * pointsPerSecond) }
+    private var handleWidth: CGFloat { min(44, max(1, trackWidth / 2)) }
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 7).fill(.purple.opacity(0.4))
@@ -19,13 +29,13 @@ struct TimelineAudioView: View {
             }
             Text("Audio").font(.caption).allowsHitTesting(false)
             HStack(spacing: 0) {
-                handle(start: true).offset(x: startOffset)
+                handle(start: true)
                 Spacer(minLength: 0)
-                handle(start: false).offset(x: endOffset)
+                handle(start: false)
             }
         }
-        .frame(width: max(1, audio.duration.time.seconds * pointsPerSecond), height: 35)
-        .offset(x: offset)
+        .frame(width: trackWidth, height: 36)
+        .offset(x: offset + CGFloat(liveStartDelta) * pointsPerSecond)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 5, coordinateSpace: .global)
             .onChanged { offset = $0.translation.width }
@@ -42,7 +52,7 @@ struct TimelineAudioView: View {
     }
     private func handle(start: Bool) -> some View {
         RoundedRectangle(cornerRadius: 3).fill(.white.opacity(0.9)).frame(width: 4, height: 23)
-            .frame(width: 44, height: 44).contentShape(Rectangle())
+            .frame(width: handleWidth, height: 36, alignment: start ? .leading : .trailing).contentShape(Rectangle())
             // Edge drags edit this clip rather than scroll the shared timeline.
             .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { value in if start { startOffset = value.translation.width } else { endOffset = value.translation.width } }

@@ -10,19 +10,39 @@ struct PhotosVideoTransfer: Transferable {
         FileRepresentation(contentType: .movie) { value in
             SentTransferredFile(value.url)
         } importing: { received in
-            let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
-            let destination = FileManager.default.temporaryDirectory
-                .appendingPathComponent("photo-import-" + UUID().uuidString)
-                .appendingPathExtension(ext)
-            do {
-                try Task.checkCancellation()
-                try FileManager.default.copyItem(at: received.file, to: destination)
-                try Task.checkCancellation()
-                return PhotosVideoTransfer(url: destination)
-            } catch {
-                try? FileManager.default.removeItem(at: destination)
-                throw error
-            }
+            try copy(received.file, fallbackExtension: "mov")
+        }
+        FileRepresentation(contentType: .quickTimeMovie) { value in
+            SentTransferredFile(value.url)
+        } importing: { received in
+            try copy(received.file, fallbackExtension: "mov")
+        }
+        FileRepresentation(contentType: .mpeg4Movie) { value in
+            SentTransferredFile(value.url)
+        } importing: { received in
+            try copy(received.file, fallbackExtension: "mp4")
+        }
+        FileRepresentation(contentType: .video) { value in
+            SentTransferredFile(value.url)
+        } importing: { received in
+            try copy(received.file, fallbackExtension: "mov")
+        }
+    }
+
+    private static func copy(_ source: URL, fallbackExtension: String) throws -> PhotosVideoTransfer {
+        let ext = source.pathExtension.isEmpty ? fallbackExtension : source.pathExtension
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("photo-import-" + UUID().uuidString).appendingPathExtension(ext)
+        let accessed = source.startAccessingSecurityScopedResource()
+        defer { if accessed { source.stopAccessingSecurityScopedResource() } }
+        do {
+            try Task.checkCancellation()
+            try FileManager.default.copyItem(at: source, to: destination)
+            try Task.checkCancellation()
+            return PhotosVideoTransfer(url: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
         }
     }
 }
@@ -31,21 +51,37 @@ struct PhotosVideoTransfer: Transferable {
 struct PhotosImageTransfer: Transferable {
     let url: URL
     static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .heic) { value in
+            SentTransferredFile(value.url)
+        } importing: { received in
+            try copyOriginal(received.file, fallbackExtension: "heic")
+        }
+        FileRepresentation(contentType: .heif) { value in
+            SentTransferredFile(value.url)
+        } importing: { received in
+            try copyOriginal(received.file, fallbackExtension: "heif")
+        }
         FileRepresentation(contentType: .image) { value in
             SentTransferredFile(value.url)
         } importing: { received in
-            let ext = received.file.pathExtension.isEmpty ? "image" : received.file.pathExtension
-            let destination = FileManager.default.temporaryDirectory
-                .appendingPathComponent("photo-import-" + UUID().uuidString).appendingPathExtension(ext)
-            do {
-                try Task.checkCancellation()
-                try FileManager.default.copyItem(at: received.file, to: destination)
-                try Task.checkCancellation()
-                return PhotosImageTransfer(url: destination)
-            } catch {
-                try? FileManager.default.removeItem(at: destination)
-                throw error
-            }
+            try copyOriginal(received.file, fallbackExtension: "image")
+        }
+    }
+
+    private static func copyOriginal(_ source: URL, fallbackExtension: String) throws -> PhotosImageTransfer {
+        let ext = source.pathExtension.isEmpty ? fallbackExtension : source.pathExtension
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("photo-import-" + UUID().uuidString).appendingPathExtension(ext)
+        let accessed = source.startAccessingSecurityScopedResource()
+        defer { if accessed { source.stopAccessingSecurityScopedResource() } }
+        do {
+            try Task.checkCancellation()
+            try FileManager.default.copyItem(at: source, to: destination)
+            try Task.checkCancellation()
+            return PhotosImageTransfer(url: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
         }
     }
 }
