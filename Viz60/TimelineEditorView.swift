@@ -156,7 +156,7 @@ private final class PlayerLayerView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 }
 
-private struct ExportSettingsPopover: View {
+private struct ExportSettingsSheet: View {
     let resolution: String
     let frameRate: Int
     let canExport: Bool
@@ -164,70 +164,101 @@ private struct ExportSettingsPopover: View {
     let setResolution: (Double) -> Void
     let setFrameRate: (Int) -> Void
     let export: () -> Void
+    @Environment(\.dismiss) private var dismiss
     private let choices: [(String, Double)] = [("HD", 720), ("2K", 1440), ("4K", 2160)]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Output").font(.system(size: 14, weight: .semibold, design: .rounded))
-                    Text("MP4 video").font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            Capsule().fill(.secondary.opacity(0.62)).frame(width: 32, height: 4)
+                .padding(.top, 9).padding(.bottom, 3).accessibilityHidden(true)
+            HStack(spacing: 10) {
+                Button { dismiss() } label: {
+                    Image("LUCCancel").resizable().scaledToFit().frame(width: 15, height: 15)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                Spacer()
+                .accessibilityLabel("Close export settings")
+                .accessibilityIdentifier("timeline.export.close")
+                Spacer(minLength: 0)
+                Text("Export").font(.system(size: 15, weight: .semibold, design: .rounded))
+                Spacer(minLength: 0)
+                Text("MP4").font(.system(size: 10, weight: .medium, design: .rounded))
+                    .foregroundStyle(.secondary).frame(width: 44, height: 44)
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Resolution").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                HStack(spacing: 3) {
+            .padding(.horizontal, 16).frame(height: 44)
+
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text("Resolution").font(.system(size: 11, weight: .medium, design: .rounded))
+                    Spacer()
+                    Text(resolution).font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(VizWorkspaceStyle.accent)
+                }.foregroundStyle(.secondary)
+                HStack(spacing: 4) {
                     ForEach(choices, id: \.0) { label, size in
-                        Button {
-                            setResolution(size)
-                        } label: {
-                            Text(label).font(.system(size: 12, weight: .semibold, design: .rounded))
+                        Button { setResolution(size) } label: {
+                            Text(label).font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(resolution == label ? Color.black : Color.white.opacity(0.72))
                                 .frame(maxWidth: .infinity).frame(height: 34)
-                                .foregroundStyle(resolution == label ? .black : .secondary)
-                                .background(resolution == label ? Color.white : .clear, in: RoundedRectangle(cornerRadius: 7))
+                                .background(resolution == label ? VizWorkspaceStyle.accent : .clear,
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .disabled(!canChangeResolution)
+                        .buttonStyle(.plain).disabled(!canChangeResolution)
                         .accessibilityAddTraits(resolution == label ? .isSelected : [])
                     }
                 }
-                .padding(3).background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                .padding(4)
+                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityIdentifier("timeline.export.resolution")
             }
+            .padding(.horizontal, 20).padding(.top, 5)
+
             VStack(alignment: .leading, spacing: 6) {
-                Text("Frame rate").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                HStack(spacing: 3) {
+                HStack {
+                    Text("Frame rate").font(.system(size: 11, weight: .medium, design: .rounded))
+                    Spacer()
+                    Text("\(frameRate) fps").font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(VizWorkspaceStyle.accent)
+                }.foregroundStyle(.secondary)
+                HStack(spacing: 4) {
                     ForEach([30, 60], id: \.self) { rate in
                         Button { setFrameRate(rate) } label: {
-                            Text("\(rate) fps").font(.system(size: 12, weight: .semibold, design: .rounded))
+                            Text("\(rate) fps").font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(frameRate == rate ? Color.black : Color.white.opacity(0.72))
                                 .frame(maxWidth: .infinity).frame(height: 34)
-                                .foregroundStyle(frameRate == rate ? .black : .secondary)
-                                .background(frameRate == rate ? Color.white : .clear, in: RoundedRectangle(cornerRadius: 7))
+                                .background(frameRate == rate ? VizWorkspaceStyle.accent : .clear,
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(frameRate == rate ? .isSelected : [])
+                        .buttonStyle(.plain).accessibilityAddTraits(frameRate == rate ? .isSelected : [])
                     }
                 }
-                .padding(3).background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                .padding(4)
+                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityIdentifier("timeline.export.frameRate")
             }
+            .padding(.horizontal, 20).padding(.top, 12)
+
             if !canChangeResolution {
-                Text("Resolution changes aren’t available for this HDR source.")
-                    .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+                Text("Resolution is fixed for this source.")
+                    .font(.system(size: 10, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 6)
             }
+
             Button(action: export) {
                 HStack(spacing: 8) {
                     Image("LUCArrowUp").resizable().scaledToFit().frame(width: 16, height: 16)
-                    Text("Export video").font(.system(size: 13, weight: .semibold, design: .rounded))
+                    Text("Export video").font(.system(size: 12, weight: .semibold, design: .rounded))
                 }
-                .foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 40)
-                .background(VizWorkspaceStyle.accent, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 44)
+                .background(VizWorkspaceStyle.accent, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
             }
-            .disabled(!canExport)
+            .buttonStyle(VizPressStyle()).disabled(!canExport)
+            .accessibilityIdentifier("timeline.export.confirm")
+            .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 12)
         }
-        .padding(14).frame(width: 256)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .vizLiquidGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.07), lineWidth: 1))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.regularMaterial)
+        .background(Color(uiColor: .secondarySystemBackground).opacity(0.78))
+        .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.07)).frame(height: 0.5) }
         .accessibilityIdentifier("timeline.exportPopover")
     }
 }
@@ -519,8 +550,8 @@ struct TimelineEditorView: View {
         }
         .disabled(model.busy)
         .accessibilityLabel("Export and output settings")
-        .popover(isPresented: $showingExportPopover, arrowEdge: .top) {
-            ExportSettingsPopover(
+        .sheet(isPresented: $showingExportPopover) {
+            ExportSettingsSheet(
                 resolution: resolutionLabel,
                 frameRate: model.outputFrameRate,
                 canExport: !model.busy,
@@ -529,7 +560,10 @@ struct TimelineEditorView: View {
                 setFrameRate: { model.setOutputFrameRate($0) },
                 export: { showingExportPopover = false; Task { await model.export() } }
             )
-            .presentationCompactAdaptation(.popover)
+            .presentationDetents([.height(316)])
+            .presentationDragIndicator(.hidden)
+            .presentationCornerRadius(24)
+            .presentationBackground(.regularMaterial)
         }
     }
 
@@ -704,13 +738,10 @@ struct TimelineEditorView: View {
                                 Button { model.focusSelectedClip(); adjusting = true } label: { VizToolLabel(title: "Adjust", icon: .adjust) }
                                     .disabled(model.busy).accessibilityIdentifier("timeline.adjust")
                             }
-                            Menu {
-                                Button("Move earlier") { Task { await model.move(selected.id, by: -1) } }
-                                    .disabled(!model.canMoveEarlier || model.busy)
-                                Button("Move later") { Task { await model.move(selected.id, by: 1) } }
-                                    .disabled(!model.canMoveLater || model.busy)
-                            } label: { VizToolLabel(title: "More", icon: .more) }
-                                .accessibilityLabel("More clip actions")
+                            Button { Task { await model.move(selected.id, by: -1) } } label: { VizToolLabel(title: "Earlier", icon: .earlier) }
+                                .disabled(!model.canMoveEarlier || model.busy).accessibilityLabel("Move clip earlier")
+                            Button { Task { await model.move(selected.id, by: 1) } } label: { VizToolLabel(title: "Later", icon: .later) }
+                                .disabled(!model.canMoveLater || model.busy).accessibilityLabel("Move clip later")
                         } else {
                             Button { editingSourceAudio = selected } label: { VizToolLabel(title: "Volume", icon: .volume) }
                                 .disabled(model.busy).accessibilityLabel("Adjust clip volume").accessibilityIdentifier("timeline.sourceAudio.mix")
@@ -726,17 +757,28 @@ struct TimelineEditorView: View {
                                 Button { showingFilterPicker = true } label: { VizToolLabel(title: "Filters", icon: .aperture) }.disabled(model.busy).accessibilityIdentifier("timeline.filters")
                                 Button { model.focusSelectedClip(); adjusting = true } label: { VizToolLabel(title: "Adjust", icon: .adjust) }.disabled(model.busy).accessibilityIdentifier("timeline.adjust")
                             }
-                            Menu {
-                                Button("Move earlier") { Task { await model.move(selected.id, by: -1) } }.disabled(!model.canMoveEarlier || model.busy)
-                                Button("Move later") { Task { await model.move(selected.id, by: 1) } }.disabled(!model.canMoveLater || model.busy)
-                                Button("Duplicate clip") { Task { await model.duplicateSelected() } }.disabled(model.busy)
-                            } label: { VizToolLabel(title: "More", icon: .more) }.accessibilityLabel("More clip actions")
+                            Button { Task { await model.move(selected.id, by: -1) } } label: { VizToolLabel(title: "Earlier", icon: .earlier) }
+                                .disabled(!model.canMoveEarlier || model.busy).accessibilityLabel("Move clip earlier")
+                            Button { Task { await model.move(selected.id, by: 1) } } label: { VizToolLabel(title: "Later", icon: .later) }
+                                .disabled(!model.canMoveLater || model.busy).accessibilityLabel("Move clip later")
+                            Button { Task { await model.duplicateSelected() } } label: { VizToolLabel(title: "Duplicate", icon: .duplicate) }
+                                .disabled(model.busy).accessibilityLabel("Duplicate clip")
                         }
                         Button { Task { await model.deleteSelected() } } label: { VizToolLabel(title: "Delete", icon: .delete) }
                             .disabled(model.project.clips.count < 2 || model.busy)
                     }
                     if let id = selectedOverlay, let layer = model.project.overlays?.first(where: { $0.id == id }) {
                         Button { editingOverlay = layer } label: { VizToolLabel(title: "Edit", icon: .adjust) }.accessibilityLabel("Edit overlay")
+                        Button {
+                            var updated = layer
+                            updated.visible = !(layer.visible ?? true)
+                            Task { await model.setOverlay(updated) }
+                        } label: { VizToolLabel(title: (layer.visible ?? true) ? "Hide" : "Show", icon: .layers) }
+                            .disabled(model.busy).accessibilityLabel((layer.visible ?? true) ? "Hide overlay" : "Show overlay")
+                        Button { Task { await model.moveOverlay(id, by: -1) } } label: { VizToolLabel(title: "Behind", icon: .earlier) }
+                            .disabled(model.busy).accessibilityLabel("Move overlay backward")
+                        Button { Task { await model.moveOverlay(id, by: 1) } } label: { VizToolLabel(title: "Forward", icon: .later) }
+                            .disabled(model.busy).accessibilityLabel("Move overlay forward")
                         Button { Task { await model.duplicateOverlay(id) } } label: { VizToolLabel(title: "Duplicate", icon: .duplicate) }.disabled(model.busy).accessibilityLabel("Duplicate overlay")
                         Button(role: .destructive) { overlayToDelete = layer } label: { VizToolLabel(title: "Delete", icon: .delete) }.disabled(model.busy).accessibilityLabel("Delete overlay")
                     }
@@ -781,10 +823,10 @@ struct TimelineEditorView: View {
 
     private var toolbarEvenSpacingCount: Int {
         if !hasContextualSelection { return model.hasNonSDRMedia ? 3 : 5 }
-        if selectedStillClip { return model.hasNonSDRMedia ? 5 : 7 }
+        if selectedStillClip { return model.hasNonSDRMedia ? 6 : 8 }
         if selectedAudio != nil { return 4 }
-        if selectedOverlay != nil { return 5 }
-        if model.selected != nil { return model.hasNonSDRMedia ? 6 : 9 }
+        if selectedOverlay != nil { return 8 }
+        if model.selected != nil { return model.hasNonSDRMedia ? 8 : 12 }
         return 5
     }
 
@@ -975,15 +1017,9 @@ struct TimelineEditorView: View {
             VisualOverlaySheet(overlay: overlay, timelineDuration: model.timelineDuration,
                 player: model.player, previewState: model.stillPreview, isPlaying: model.isPlaying,
                 canvas: model.project.canvas?.size,
-                existing: model.project.overlays?.contains(where: { $0.id == overlay.id }) == true,
-                canMoveBackward: (model.project.overlays?.firstIndex(where: { $0.id == overlay.id }) ?? 0) > 0,
-                canMoveForward: (model.project.overlays?.firstIndex(where: { $0.id == overlay.id }) ?? (model.project.overlays?.count ?? 0)) + 1 < (model.project.overlays?.count ?? 0),
                 apply: { value in Task { await model.setOverlay(value) } },
                 preview: { model.previewOverlayDraft($0) },
-                cancel: { model.discardOverlayDraft() },
-                delete: { Task { await model.removeOverlay(overlay.id) } },
-                duplicate: { Task { await model.duplicateOverlay(overlay.id) } },
-                reorder: { delta in Task { await model.moveOverlay(overlay.id, by: delta) } })
+                cancel: { model.discardOverlayDraft() })
                 // Keep the canvas visible above the keyboard while editing text.
                 .presentationDetents([.height(270)])
                 .presentationBackgroundInteraction(.enabled)
@@ -1038,15 +1074,9 @@ private struct VisualOverlaySheet: View {
     @ObservedObject var previewState: TimelineStillPreview
     let isPlaying: Bool
     let canvas: CGSize?
-    let existing: Bool
-    let canMoveBackward: Bool
-    let canMoveForward: Bool
     let apply: (ProjectOverlay) -> Void
     let preview: (ProjectOverlay) -> Void
     let cancel: () -> Void
-    let delete: () -> Void
-    let duplicate: () -> Void
-    let reorder: (Int) -> Void
     @State private var draft: ProjectOverlay
     @State private var start: Double
     @State private var length: Double
@@ -1054,9 +1084,9 @@ private struct VisualOverlaySheet: View {
     @State private var tab = Tab.text
     @FocusState private var editingText: Bool
     @Environment(\.dismiss) private var dismiss
-    init(overlay: ProjectOverlay, timelineDuration: Double, player: AVPlayer, previewState: TimelineStillPreview, isPlaying: Bool, canvas: CGSize?, existing: Bool, canMoveBackward: Bool, canMoveForward: Bool, apply: @escaping (ProjectOverlay) -> Void, preview: @escaping (ProjectOverlay) -> Void, cancel: @escaping () -> Void, delete: @escaping () -> Void, duplicate: @escaping () -> Void, reorder: @escaping (Int) -> Void) {
+    init(overlay: ProjectOverlay, timelineDuration: Double, player: AVPlayer, previewState: TimelineStillPreview, isPlaying: Bool, canvas: CGSize?, apply: @escaping (ProjectOverlay) -> Void, preview: @escaping (ProjectOverlay) -> Void, cancel: @escaping () -> Void) {
         self.timelineDuration = timelineDuration; self.player = player; self.previewState = previewState; self.isPlaying = isPlaying; self.canvas = canvas
-        self.existing = existing; self.canMoveBackward = canMoveBackward; self.canMoveForward = canMoveForward; self.apply = apply; self.preview = preview; self.cancel = cancel; self.delete = delete; self.duplicate = duplicate; self.reorder = reorder
+        self.apply = apply; self.preview = preview; self.cancel = cancel
         _draft = State(initialValue: overlay); _start = State(initialValue: overlay.start.time.seconds); _length = State(initialValue: overlay.duration.time.seconds)
     }
     var body: some View {
@@ -1069,18 +1099,6 @@ private struct VisualOverlaySheet: View {
                 Spacer(minLength: 0)
                 Text(draft.content == .text ? "Text" : "Overlay").font(.system(size: 16, weight: .semibold, design: .rounded))
                 Spacer(minLength: 0)
-                Menu {
-                    if existing {
-                        Toggle("Visible", isOn: Binding(get: { draft.visible ?? true }, set: { draft.visible = $0 }))
-                        Button("Duplicate") { committed = true; duplicate(); dismiss() }
-                            .accessibilityIdentifier("overlay.duplicate")
-                        Button("Move forward") { committed = true; reorder(1); dismiss() }.disabled(!canMoveForward)
-                        Button("Move backward") { committed = true; reorder(-1); dismiss() }.disabled(!canMoveBackward)
-                        Button("Delete", role: .destructive) { committed = true; delete(); dismiss() }
-                            .accessibilityIdentifier("overlay.delete")
-                    }
-                } label: { Image("huge-more-horizontal").resizable().scaledToFit().frame(width: 18, height: 18).frame(width: 44, height: 44) }
-                    .accessibilityLabel("More text options")
                 Button {
                     draft.start = ProjectTime(CMTime(seconds: start, preferredTimescale: 60000))
                     draft.duration = ProjectTime(CMTime(seconds: min(length, timelineDuration - start), preferredTimescale: 60000))
