@@ -17,6 +17,12 @@
       "version": {
         "version": "1.25.2",
       },
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/argmaxinc/WhisperKit.git",
+      "version": {
+        "version": "1.1.1",
+      },
     },
   ],
   "files": [
@@ -44,6 +50,10 @@
         {
           "package": "MetalPetal",
           "product-name": "MetalPetal",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "WhisperKit",
+          "product-name": "WhisperKit",
           "build-phase": { "build-phase": "frameworks" },
         },
       ],

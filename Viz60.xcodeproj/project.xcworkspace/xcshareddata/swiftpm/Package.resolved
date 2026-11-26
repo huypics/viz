@@ -1,5 +1,5 @@
 {
-  "originHash" : "d76306a4fd554ce57e3c84eb80a39998f42f801b6cd8469ab0a1d2a414ac1201",
+  "originHash" : "31b077f751a8df150fb68cfd1b7463531abadc0416b0c448a446918f70cc19ae",
   "pins" : [
     {
       "identity" : "metalpetal",
@@ -8,6 +8,24 @@
       "state" : {
         "revision" : "f9b78897bd4214bb097f352a1bde0a4f4a1e2ddb",
         "version" : "1.25.2"
+      }
+    },
+    {
+      "identity" : "swift-argument-parser",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-argument-parser.git",
+      "state" : {
+        "revision" : "6a52f3251125d74daf04fcbd5e6f08a75d074382",
+        "version" : "1.8.2"
+      }
+    },
+    {
+      "identity" : "whisperkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/argmaxinc/WhisperKit.git",
+      "state" : {
+        "revision" : "1bbc57cb7fe6410248a685b1c5a3c6d56adc2ed4",
+        "version" : "1.1.1"
       }
     }
   ],

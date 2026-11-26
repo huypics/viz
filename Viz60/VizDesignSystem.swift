@@ -81,15 +81,16 @@ struct VizBottomNavigation: View {
                 Button {
                     withAnimation(VizDesignMetrics.quickMotion) { selection = tab.rawValue }
                 } label: {
-                    VStack(spacing: 4) {
-                        tab.icon.image.resizable().scaledToFit().frame(width: 20, height: 20)
-                        Text(tab.title).font(.system(size: 10, weight: isSelected ? .semibold : .medium, design: .rounded))
+                    HStack(spacing: 10) {
+                        tab.icon.image.resizable().scaledToFit().frame(width: 21, height: 21)
+                        Text(tab.title).font(.system(size: 14, weight: isSelected ? .semibold : .medium, design: .rounded))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(isSelected ? VizDesignMetrics.accent : Color.secondary)
-                    .frame(maxWidth: .infinity).frame(height: 50)
-                    .background(isSelected ? VizDesignMetrics.accent.opacity(0.10) : .clear,
-                                in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .foregroundStyle(isSelected ? Color.white : Color(uiColor: .secondaryLabel))
+                    .frame(maxWidth: .infinity).frame(height: 58)
+                    .background {
+                        if isSelected { Capsule().fill(Color.white.opacity(0.105)).vizLiquidGlass(in: Capsule()) }
+                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(VizPressStyle())
@@ -98,12 +99,12 @@ struct VizBottomNavigation: View {
                 .accessibilityIdentifier("tab.\(tab.rawValue)")
             }
         }
-        .padding(5)
+        .padding(6)
         .background { Capsule().fill(.ultraThinMaterial).vizLiquidGlass(in: Capsule()) }
-        .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 0.7))
-        .padding(.horizontal, 36)
-        .padding(.bottom, 8)
-        .frame(maxWidth: .infinity, minHeight: 60)
+        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.8))
+        .padding(.horizontal, 32)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity, minHeight: 70)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("viz.tabBar")
     }
@@ -131,7 +132,9 @@ struct VizSettingsRow: View {
         Group {
             if let action {
                 Button(action: action) { rowContent }
-                    .buttonStyle(.plain)
+                    .buttonStyle(VizPressStyle())
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .vizLiquidGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .contentShape(Rectangle())
             } else { rowContent }
         }
@@ -163,7 +166,8 @@ struct VizSettingsGroup<Content: View>: View {
     @ViewBuilder let content: () -> Content
     var body: some View {
         VStack(spacing: 0, content: content)
-            .background(VizDesignMetrics.controlSurface.opacity(0.72), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .vizLiquidGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(VizDesignMetrics.hairline, lineWidth: 0.7))
     }
 }

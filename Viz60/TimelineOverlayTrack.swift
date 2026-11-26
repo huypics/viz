@@ -1,6 +1,38 @@
 import SwiftUI
 import UIKit
 
+struct TimelineCaptionTrack: View {
+    let cues: [ProjectOverlay]
+    let pointsPerSecond: Double
+    let width: Double
+    let select: (ProjectOverlay) -> Void
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 8).fill(.indigo.opacity(0.16))
+            ForEach(cues) { cue in
+                let x = max(0, cue.start.time.seconds * pointsPerSecond)
+                let cueWidth = max(22, cue.duration.time.seconds * pointsPerSecond)
+                Text(cue.value)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .lineLimit(1).truncationMode(.tail)
+                    .padding(.horizontal, 6)
+                    .frame(width: cueWidth, height: 28, alignment: .center)
+                    .background(.indigo.opacity(0.72), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .offset(x: x)
+                    .contentShape(Rectangle())
+                    .onTapGesture { select(cue) }
+                    .accessibilityLabel("Caption: \(cue.value)")
+                    .accessibilityIdentifier("timeline.caption.\(cue.id.uuidString)")
+            }
+        }
+        .frame(width: width, height: 36)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Caption track")
+    }
+}
+
 /// A visual layer's timeline gesture commits a single project edit at release.
 struct TimelineOverlayTrack: View {
     let overlay: ProjectOverlay

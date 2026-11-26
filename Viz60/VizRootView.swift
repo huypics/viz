@@ -54,18 +54,11 @@ private struct VizFiltersHome: View {
     @State private var sampleImage: UIImage?
     @State private var isLoadingSample = false
 
-    private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 7), count: 3)
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 23) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Filters")
-                        .font(.system(size: 26, weight: .bold, design: .rounded)).tracking(-0.4)
-                        .accessibilityAddTraits(.isHeader).accessibilityIdentifier("filters.title")
-                    Text("PICS film looks")
-                        .font(.system(size: 13, weight: .regular, design: .rounded)).foregroundStyle(VizDesignMetrics.secondaryText)
-                }
                 LazyVGrid(columns: columns, spacing: 18) {
                     ForEach(VizFilmFilter.allCases) { look in
                         Button {
@@ -73,7 +66,7 @@ private struct VizFiltersHome: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 8) {
                                 FilterPreviewTile(sample: sampleImage, look: look, strength: 1)
-                                    .aspectRatio(0.82, contentMode: .fit)
+                                    .aspectRatio(2.0 / 3.0, contentMode: .fit)
                                     .clipShape(RoundedRectangle(cornerRadius: VizDesignMetrics.cardRadius, style: .continuous))
                                     .overlay(alignment: .topTrailing) {
                                         if selected == look {
@@ -92,6 +85,7 @@ private struct VizFiltersHome: View {
                                     .foregroundStyle(.primary).lineLimit(1)
                             }
                             .contentShape(Rectangle())
+                            .vizLiquidGlass(in: RoundedRectangle(cornerRadius: VizDesignMetrics.cardRadius, style: .continuous))
                         }
                         .buttonStyle(VizPressStyle())
                         .accessibilityLabel("\(look.name) filter preview")
@@ -568,9 +562,6 @@ private struct VizSettingsHome: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 23) {
-                Text("Settings")
-                    .font(.system(size: 26, weight: .bold, design: .rounded)).tracking(-0.4)
-                    .accessibilityAddTraits(.isHeader).accessibilityIdentifier("settings.title")
                 appearanceSection
                 VStack(alignment: .leading, spacing: 9) {
                     VizSectionEyebrow(title: "Editing & export")
@@ -597,11 +588,11 @@ private struct VizSettingsHome: View {
                         VizSettingsDivider()
                         Link(destination: URL(string: "https://github.com/huypics/viz")!) {
                             VizSettingsRow(icon: .audio, title: "Support & source", showsDisclosure: true)
-                        }.buttonStyle(.plain).accessibilityIdentifier("settings.support")
+                        }.buttonStyle(VizPressStyle()).accessibilityIdentifier("settings.support")
                         VizSettingsDivider()
                         Link(destination: URL(string: "https://github.com/huypics/viz/blob/main/THIRD_PARTY_LICENSES.md")!) {
                             VizSettingsRow(icon: .layers, title: "Open-source licenses", showsDisclosure: true)
-                        }.buttonStyle(.plain).accessibilityIdentifier("settings.licenses")
+                        }.buttonStyle(VizPressStyle()).accessibilityIdentifier("settings.licenses")
                     }
                 }
             }
@@ -625,7 +616,8 @@ private struct VizSettingsHome: View {
                 appearanceOption("Dark", icon: "moon", value: "dark")
             }
             .padding(5)
-            .background(VizDesignMetrics.controlSurface.opacity(0.72), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .vizLiquidGlass(in: RoundedRectangle(cornerRadius: 15, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(VizDesignMetrics.hairline, lineWidth: 0.7))
         }
     }
@@ -640,7 +632,7 @@ private struct VizSettingsHome: View {
             .foregroundStyle(selected ? VizDesignMetrics.accent : VizDesignMetrics.secondaryText)
             .frame(maxWidth: .infinity).frame(height: 50)
             .background {
-                if selected { RoundedRectangle(cornerRadius: 11, style: .continuous).fill(VizDesignMetrics.accent.opacity(0.12)) }
+                if selected { RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.white.opacity(0.10)).vizLiquidGlass(in: RoundedRectangle(cornerRadius: 11, style: .continuous)) }
             }
             .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         }

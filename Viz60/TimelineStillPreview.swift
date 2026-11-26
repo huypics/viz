@@ -49,6 +49,10 @@ import Foundation
             next = existing
         } else {
             next = AVAssetImageGenerator(asset: item.asset)
+            // Paused preview is displayed in the phone editor viewport; asking
+            // AVFoundation for an unrestricted 4K still stalls first open on
+            // large source movies without improving the on-screen result.
+            next.maximumSize = CGSize(width: 2048, height: 2048)
             next.videoComposition = item.videoComposition
             next.appliesPreferredTrackTransform = item.videoComposition == nil
             next.requestedTimeToleranceBefore = .zero

@@ -203,31 +203,63 @@ import CoreMedia
                   CMTimeCompare(CMTimeAdd(overlay.start.time, overlay.duration.time), proposedDuration) <= 0 else { throw TimelineError.overlayOutOfBounds }
         }
         draftGeneration += 1; draftTask?.cancel(); draftTask = nil
-        let built = try await store.build(next)
-        let videoComposition = try await filteredComposition(for: next, built: built)
-        var saved = next
-        if saved.canvas == nil { saved.canvas = ProjectCanvas(built.canvas) }
-        try store.save(saved)
-        if remember { history.append(project); redoHistory.removeAll() }
-        let previousTime = playhead
-        let item = AVPlayerItem(asset: built.asset)
-        if next.clips.contains(where: { $0.playbackRate != 1 }) { item.audioTimePitchAlgorithm = .timeDomain }
-        item.audioMix = built.audioMix
-        item.videoComposition = videoComposition
-        player.pause()
-        resumeAfterScrubbing = false
-        stillPreview.reset()
-        seekCoordinator.invalidate()
-        seekFailed = false
-        player.currentItem?.cancelPendingSeeks()
-        player.replaceCurrentItem(with: item); builtTimeline = built; project = saved; output = nil
-        seek(previousTime)
+        var preparedProject = next
+        var createdProxies: [URL] = []
+        if preparedProject.clips.count > 1,
+           preparedProject.clips.contains(where: { $0.originalImage == nil && $0.colorMode.map { $0 != .sdr } == true }) {
+            do {
+                for index in preparedProject.clips.indices {
+                    let clip = preparedProject.clips[index]
+                    guard clip.originalImage == nil, clip.colorMode.map({ $0 != .sdr }) == true,
+                          clip.previewProxyFilename == nil else { continue }
+                    let proxy = UUID().uuidString + ".mp4"
+                    let proxyURL = store.directory.appendingPathComponent(proxy)
+                    try await NonSDRVideoPreviewProxy.create(source: store.directory.appendingPathComponent(clip.filename), destination: proxyURL)
+                    createdProxies.append(proxyURL)
+                    preparedProject.clips[index].previewProxyFilename = proxy
+                }
+            } catch {
+                createdProxies.forEach { try? FileManager.default.removeItem(at: $0) }
+                throw error
+            }
+        }
+        let built: TimelineResult
+        do { built = try await store.build(preparedProject, usePlaybackProxies: true) }
+        catch {
+            createdProxies.forEach { try? FileManager.default.removeItem(at: $0) }
+            throw error
+        }
+        let saved: TimelineProject
+        do {
+            let videoComposition = try await filteredComposition(for: preparedProject, built: built)
+            var committed = preparedProject
+            if committed.canvas == nil { committed.canvas = ProjectCanvas(built.canvas) }
+            try store.save(committed)
+            saved = committed
+            if remember { history.append(project); redoHistory.removeAll() }
+            let previousTime = playhead
+            let item = AVPlayerItem(asset: built.asset)
+            if next.clips.contains(where: { $0.playbackRate != 1 }) { item.audioTimePitchAlgorithm = .timeDomain }
+            item.audioMix = built.audioMix
+            item.videoComposition = videoComposition
+            player.pause()
+            resumeAfterScrubbing = false
+            stillPreview.reset()
+            seekCoordinator.invalidate()
+            seekFailed = false
+            player.currentItem?.cancelPendingSeeks()
+            player.replaceCurrentItem(with: item); builtTimeline = built; project = saved; output = nil
+            seek(previousTime)
+        } catch {
+            createdProxies.forEach { try? FileManager.default.removeItem(at: $0) }
+            throw error
+        }
     }
     private func filteredComposition(for project: TimelineProject, built: TimelineResult) async throws -> AVVideoComposition? {
         let hasEffects = project.clips.contains { $0.adjustments?.enabled == true || $0.filterName != nil || ( $0.transitionDuration ?? 0) > 0 }
         let framings = project.clips.map { $0.framing ?? ClipFraming() }
         guard framings.allSatisfy(\.isValid) else { throw TimelineError.invalidRange }
-        guard (project.overlays ?? []).count <= 16 else { throw VisualOverlayResource.OverlayError.limits }
+        guard (project.overlays ?? []).count <= 512 else { throw VisualOverlayResource.OverlayError.limits }
         let overlays = (project.overlays ?? []).filter { $0.visible ?? true }
         let activeIDs = Set(overlays.map(\.id))
         overlayResources = overlayResources.filter { activeIDs.contains($0.key) }
@@ -320,7 +352,7 @@ import CoreMedia
         if let index = layers.firstIndex(where: { $0.id == layer.id }) {
             layers[index] = layer
         } else {
-            guard layers.count < 16 else { return }
+            guard layers.count < 512 else { return }
             layers.append(layer)
         }
         snapshot.overlays = layers
@@ -445,7 +477,7 @@ import CoreMedia
         var layers = next.overlays ?? []
         if let index = layers.firstIndex(where: { $0.id == overlay.id }) { layers[index] = overlay }
         else {
-            guard layers.count < 16 else { error = "A project can contain at most 16 overlays."; return }
+            guard layers.filter({ $0.captionGroup == nil }).count < 16 else { error = "A project can contain at most 16 visual overlays."; return }
             layers.append(overlay)
         }
         next.overlays = layers
@@ -500,7 +532,7 @@ import CoreMedia
     }
     func importOverlay(_ result: Result<URL, Error>) async {
         guard !busy, timelineDuration > 0 else { return }
-        guard (project.overlays ?? []).count < 16 else { error = "A project can contain at most 16 overlays."; return }
+        guard (project.overlays ?? []).filter({ $0.captionGroup == nil }).count < 16 else { error = "A project can contain at most 16 visual overlays."; return }
         busy = true; defer { busy = false }
         var copied: String?
         do {
@@ -525,14 +557,34 @@ import CoreMedia
             if !(error is CancellationError) && (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription }
         }
     }
-    func add(_ result: Result<URL, Error>, audio: Bool, audioStart: Double? = nil) async {
+    func setCaptionCues(_ cues: [CaptionCue], group: UUID, translatedText: [UUID: String] = [:]) async {
+        guard !busy, !cues.isEmpty, cues.count <= 512 else { return }
+        let overlays = cues.compactMap { cue -> ProjectOverlay? in
+            let start = max(0, min(max(0, timelineDuration - 0.08), cue.start))
+            let end = min(timelineDuration, max(start + 0.08, cue.end))
+            guard end > start else { return nil }
+            return ProjectOverlay(id: cue.id, content: .text,
+                value: translatedText[cue.id] ?? cue.text,
+                start: ProjectTime(CMTime(seconds: start, preferredTimescale: 60000)),
+                duration: ProjectTime(CMTime(seconds: end - start, preferredTimescale: 60000)),
+                x: 0.5, y: 0.84, width: 0.84, font: "system", weight: "semibold",
+                color: "white", alignment: "center", textScale: 0.82, captionGroup: group)
+        }
+        guard !overlays.isEmpty else { error = "No usable caption timings were returned."; return }
+        var next = project
+        next.overlays = (next.overlays ?? []).filter { $0.captionGroup == nil } + overlays
+        busy = true; defer { busy = false }
+        do { try await install(next) } catch { self.error = error.localizedDescription }
+    }
+    func add(_ result: Result<URL, Error>, audio: Bool, audioStart: Double? = nil, adoptStagedFile: Bool = false) async {
         guard !busy else { return }; busy = true; defer { busy = false }
         var copiedName: String?
-        var copiedProxyName: String?
         do {
             let url = try result.get(); let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
             let store = self.store
-            let name = try await Task.detached { try store.copyMedia(url) }.value
+            let name = try await Task.detached {
+                adoptStagedFile ? try store.adoptMedia(url) : try store.copyMedia(url)
+            }.value
             copiedName = name
             try Task.checkCancellation()
             let asset = AVURLAsset(url: store.directory.appendingPathComponent(name))
@@ -550,17 +602,6 @@ import CoreMedia
                 guard let track else { throw TimelineError.missingVideo }
                 let colorMode = try await MediaColorPolicy.mode(track)
                 var clip = ProjectClip(id: UUID(), filename: name, start: ProjectTime(.zero), duration: ProjectTime(duration), colorMode: colorMode)
-                if colorMode != .sdr {
-                    let proxy = UUID().uuidString + ".mp4"
-                    copiedProxyName = proxy
-                    let proxyURL = store.directory.appendingPathComponent(proxy)
-                    do {
-                        try await NonSDRVideoPreviewProxy.create(source: store.directory.appendingPathComponent(name), destination: proxyURL)
-                        clip.previewProxyFilename = proxy
-                    } catch {
-                        try? FileManager.default.removeItem(at: proxyURL)
-                    }
-                }
                 next.clips.append(clip)
             }
             try await install(next)
@@ -572,12 +613,6 @@ import CoreMedia
                 let referenced = saved.map { $0.clips.contains { $0.filename == copiedName || $0.originalImage == copiedName || $0.previewProxyFilename == copiedName } || $0.audio.contains { $0.filename == copiedName } }
                 let safeToRemove = !metadataExists || referenced == false
                 if safeToRemove { try? FileManager.default.removeItem(at: store.directory.appendingPathComponent(copiedName)) }
-            }
-            if let copiedProxyName {
-                let saved = try? store.load()
-                if saved?.clips.contains(where: { $0.previewProxyFilename == copiedProxyName }) != true {
-                    try? FileManager.default.removeItem(at: store.directory.appendingPathComponent(copiedProxyName))
-                }
             }
             if !(error is CancellationError) && (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription }
         }

@@ -108,6 +108,8 @@ struct ProjectOverlay: Codable, Identifiable, Equatable {
     /// Offset into animated media retained when the leading edge is trimmed.
     var sourceOffset: ProjectTime? = nil
     var visible: Bool? = nil
+    /// Non-nil for generated subtitle cues grouped by a single caption pass.
+    var captionGroup: UUID? = nil
 }
 struct TimelineProject: Codable, Equatable {
     var id = UUID()
@@ -176,17 +178,38 @@ struct TimelineProjectStore {
         try FileManager.default.copyItem(at: url, to: directory.appendingPathComponent(filename))
         return filename
     }
-    func build(_ project: TimelineProject) async throws -> TimelineResult {
+    /// PhotosTransfer has already copied this provider file into our temporary
+    /// directory. Adopt it into the project instead of copying a 4K movie twice.
+    func adoptMedia(_ url: URL) throws -> String {
+        try prepare()
+        let filename = UUID().uuidString + "." + url.pathExtension
+        let destination = directory.appendingPathComponent(filename)
+        do {
+            try FileManager.default.moveItem(at: url, to: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            try FileManager.default.copyItem(at: url, to: destination)
+        }
+        return filename
+    }
+    func build(_ project: TimelineProject, usePlaybackProxies: Bool = false) async throws -> TimelineResult {
         let needsSDRWorkingCopy = project.clips.count > 1 && project.clips.contains { $0.originalImage == nil && $0.colorMode.map { $0 != .sdr } == true }
         if needsSDRWorkingCopy && project.clips.contains(where: { $0.originalImage == nil && $0.colorMode.map { $0 != .sdr } == true && $0.previewProxyFilename == nil }) {
             throw TimelineError.unsupportedColorProcessing
         }
         let clips = project.clips.map { clip -> TimelineClip in
-            let useProxy = needsSDRWorkingCopy && clip.originalImage == nil && clip.colorMode.map { $0 != .sdr } == true
+            let useProxy = clip.originalImage == nil && clip.previewProxyFilename != nil &&
+                (usePlaybackProxies || (needsSDRWorkingCopy && clip.colorMode.map { $0 != .sdr } == true))
             let filename = useProxy ? clip.previewProxyFilename : nil
             return TimelineClip(url: directory.appendingPathComponent(filename ?? clip.filename), sourceRange: CMTimeRange(start: clip.start.time, duration: clip.duration.time), isStill: clip.originalImage != nil, mix: clip.sourceAudioMix ?? AudioClipMix(), speed: clip.playbackRate, colorMode: (clip.originalImage != nil || useProxy) ? .sdr : clip.colorMode, transitionDuration: clip.transitionDuration ?? 0)
         }
         let audio = project.audio.map { TimelineAudio(url: directory.appendingPathComponent($0.filename), sourceRange: CMTimeRange(start: $0.sourceStart.time, duration: $0.duration.time), timelineStart: $0.timelineStart.time, mix: $0.mix ?? AudioClipMix()) }
-        return try await TimelineEngine.build(clips: clips, audio: audio, canvas: project.canvas?.size)
+        var canvas = project.canvas?.size
+        if usePlaybackProxies, let size = canvas, max(size.width, size.height) > 1920 {
+            let scale = 1920 / max(size.width, size.height)
+            func even(_ value: CGFloat) -> CGFloat { max(2, (value / 2).rounded() * 2) }
+            canvas = CGSize(width: even(size.width * scale), height: even(size.height * scale))
+        }
+        return try await TimelineEngine.build(clips: clips, audio: audio, canvas: canvas)
     }
 }
