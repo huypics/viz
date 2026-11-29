@@ -2,6 +2,15 @@ import Foundation
 import AVFoundation
 import CoreMedia
 
+struct SoundAttribution: Codable, Equatable, Sendable {
+    let title: String
+    let creator: String
+    let sourceURL: String
+    let license: String
+    let licenseURL: String
+    var provider: String? = nil
+}
+
 /// Values are stored exactly as CMTime numerators and denominators.
 struct ProjectTime: Codable, Equatable {
     var value: Int64
@@ -77,6 +86,7 @@ struct ProjectAudio: Codable, Identifiable, Equatable {
     var duration: ProjectTime
     var timelineStart: ProjectTime
     var mix: AudioClipMix? = nil
+    var attribution: SoundAttribution? = nil
 }
 struct ProjectCanvas: Codable, Equatable {
     var width: Double

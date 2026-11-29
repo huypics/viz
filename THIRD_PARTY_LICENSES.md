@@ -18,3 +18,11 @@ Selected free SVG icons are from [hugeicons/hugeicons](https://github.com/hugeic
 ## Lucide icons
 
 The PICS-shared Lucide SVG assets are distributed under the ISC License, with MIT terms for icons derived from Feather. The complete upstream notice is included in `Viz60/Lucide-ISC-MIT-LICENSE.txt`.
+
+## TAD — lo-fi music (CC0 1.0)
+
+The Sound library includes six original MP3 files from TAD's [lofi Compilation](https://opengameart.org/content/lofi-compilation), released by the contributor under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/legalcode). The bundled `SoundLibrary/LICENSE.txt` and `catalog.json` record source URLs and checksums.
+
+## Openverse online audio search
+
+Viz uses the [Openverse audio API](https://api.openverse.org/v1/) to discover recordings marked CC0 on Freesound. Openverse does not endorse or certify Viz. Each selected recording retains the creator, source URL, CC0 license URL and provider in the project. The [Openverse terms](https://docs.openverse.org/terms_of_service.html) govern API use; the contributor's CC0 dedication governs each recording.

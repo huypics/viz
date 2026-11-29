@@ -1,0 +1,8 @@
+Lo-fi Compilation — TAD
+Source: https://opengameart.org/content/lofi-compilation
+License: CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+The six bundled TAD recordings are unmodified downloads from the above artist submission, which declares CC0. Source URLs and SHA-256 hashes are recorded in catalog.json. Checked 2026-11-26.
+
+The viz_sfx_*.wav files are original synthesized Viz sounds from LegacyResources/AudioAssets. See ASSET_LICENSES.md.

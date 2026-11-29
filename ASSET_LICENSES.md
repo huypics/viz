@@ -49,7 +49,7 @@ The 15 additional font files below are unmodified Google Fonts releases. Each ha
 
 The nine stickers under `Viz/StickerAssets` are **original Viz-generated artwork and animations**, created by `tests/generate_stickers.py`: Hearts (`.lottie`), Emoji, Celebration, Arrows, Sparkles, Travel, Nature, Social and Decorative (Lottie JSON). They do not use LottieFiles community assets or the Lottie Simple License. No LottieFiles media was downloaded.
 
-The five music loops (Chill, Travel, Cinematic, Happy, Ambient) and 20 sound effects (Pop, Click, Whoosh, Swipe, Camera, Notification, Ding, Sparkle, Impact, Transition, Beep, Chime, Bubble, Tick, Rise, Drop, Pulse, Tada, Soft Hit, Twinkle) under `Viz/AudioAssets` are original synthesized Viz assets created by `tests/generate_audio.py`. No Kenney, OpenGameArt, or Free Music Archive audio is bundled. Users may import audio they have rights to use; Viz cannot verify rights in their files.
+The five music loops (Chill, Travel, Cinematic, Happy, Ambient) and 20 sound effects (Pop, Click, Whoosh, Swipe, Camera, Notification, Ding, Sparkle, Impact, Transition, Beep, Chime, Bubble, Tick, Rise, Drop, Pulse, Tada, Soft Hit, Twinkle) under `Viz/AudioAssets` are original synthesized Viz assets created by `tests/generate_audio.py`. This statement describes the legacy synthesized collection; the Viz 6 Sound library additions are recorded below. Users may import audio they have rights to use; Viz cannot verify rights in their files.
 
 Viz 2.3 removes GIPHY browsing code and its bundled attribution mark. No GIPHY result was ever saved as a Viz layer. Previously saved user-owned GIF layers remain supported.
 
@@ -58,3 +58,15 @@ IconScout and KLIPY browsing adapters bundle **no provider media**. The IconScou
 Viz 2.2 accepts user-owned animated GIFs through the Photos and Files interfaces. No GIF is bundled with the application or fetched from GIPHY for insertion. Users must hold the rights needed for their own exported videos. The GIF export self-test synthesizes two original colored frames at runtime; it is test data, not an included third-party asset. The original Viz Lottie files and dotLottie runtime remain bundled solely to keep saved Lottie projects compatible after removal of the Lottie picker from the active UI.
 
 Viz 2.9 replaces the filter funnel with the unmodified Tabler Outline [circles-relation](https://github.com/tabler/tabler-icons/blob/v3.51.0/icons/outline/circles-relation.svg) and adds [x](https://github.com/tabler/tabler-icons/blob/v3.51.0/icons/outline/x.svg) and [check](https://github.com/tabler/tabler-icons/blob/v3.51.0/icons/outline/check.svg). They are distributed under the same bundled Tabler MIT notice listed above (verified 2026-11-10).
+
+## Viz 6 Sound library — 26 November 2026
+
+Six unmodified MP3 recordings by TAD are now bundled in `Viz60/SoundLibrary`: Cat caffe, Rainy Forest, Countryside, Oceanside, Florist and Morning rain. The artist submission [lofi Compilation](https://opengameart.org/content/lofi-compilation) declares **CC0 1.0 Universal**, which allows copying, modification, commercial use and redistribution. The [CC0 legal code](https://creativecommons.org/publicdomain/zero/1.0/legalcode) applies. Original download URLs, authorship, license identifiers and SHA-256 hashes are preserved in `catalog.json`; `LICENSE.txt` ships alongside the recordings. The recordings have not been transcoded or modified.
+
+The same library includes the 20 existing original synthesized Viz sound effects, copied from `LegacyResources/AudioAssets` with their provenance retained. No third-party sound-effect pack was imported.
+
+## Online CC0 search (26 November 2026)
+
+The app can now query the [Openverse audio API](https://api.openverse.org/v1/) for Freesound-hosted recordings with the CC0 filter. It additionally checks each result's license identifier and Creative Commons public-domain license URL. The library shows Openverse attribution/non-endorsement text and links to each recording's source. The [Openverse API terms](https://docs.openverse.org/terms_of_service.html) apply to search; the upstream CC0 dedication applies to each chosen recording. Search results are not bundled or claimed to be a million-song catalog. API availability and anonymous rate limits can affect online search.
+
+Chosen MP3/audio versions are downloaded from the HTTPS Freesound CDN, checked for a valid audio track, then copied into the user's project through the existing media-import path. The audio entry retains title, creator, source URL, license URL and provider. Cached downloads may be evicted without affecting project-owned copies. No Freesound API key or paid catalog has been added.

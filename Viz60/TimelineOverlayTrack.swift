@@ -38,6 +38,7 @@ struct TimelineOverlayTrack: View {
     let overlay: ProjectOverlay
     let sourceURL: URL?
     let pointsPerSecond: Double
+    var selected = false
     let select: () -> Void
     let move: (Double) async -> Void
     let trim: (Bool, Double) async -> Void
@@ -67,6 +68,10 @@ struct TimelineOverlayTrack: View {
                     .font(.system(size: overlay.content == .text ? 11 : 18, weight: .medium, design: .rounded))
                     .lineLimit(1).allowsHitTesting(false)
             }
+            if selected {
+                RoundedRectangle(cornerRadius: 7).stroke(VizWorkspaceStyle.accent, lineWidth: 2)
+                    .padding(1).allowsHitTesting(false)
+            }
             HStack(spacing: 0) {
                 handle(start: true)
                 Color.clear.contentShape(Rectangle())
@@ -93,6 +98,7 @@ struct TimelineOverlayTrack: View {
         .accessibilityLabel(overlay.content == .text ? "Text overlay" : "Image overlay")
         .accessibilityValue("Start \(overlay.start.time.seconds, specifier: "%.3f") seconds, duration \(overlay.duration.time.seconds, specifier: "%.3f") seconds")
         .accessibilityIdentifier("timeline.overlay.\(overlay.id.uuidString)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .task(id: sourceURL) {
             guard overlay.content == .image, let sourceURL else { thumbnail = nil; return }
             thumbnail = UIImage(contentsOfFile: sourceURL.path)

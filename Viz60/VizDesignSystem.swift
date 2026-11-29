@@ -20,10 +20,11 @@ enum VizDesignMetrics {
     static let controlRadius: CGFloat = 14
     static let hitSize: CGFloat = 44
     static let accent = Color.mint
-    static let pageBackground = Color(uiColor: .systemBackground)
-    static let controlSurface = Color(uiColor: .secondarySystemBackground)
-    static let secondaryText = Color.secondary
-    static let hairline = Color.primary.opacity(0.075)
+    static let pageBackground = Color(red: 0.035, green: 0.043, blue: 0.047)
+    static let controlSurface = Color(red: 0.082, green: 0.098, blue: 0.106)
+    static let raisedSurface = Color(red: 0.125, green: 0.149, blue: 0.157)
+    static let secondaryText = Color(red: 0.66, green: 0.71, blue: 0.73)
+    static let hairline = Color.primary.opacity(0.10)
     static let mediaWell = Color(red: 0.075, green: 0.088, blue: 0.10)
     static let quickMotion = Animation.easeOut(duration: 0.18)
     static let navigationMotion = Animation.spring(response: 0.34, dampingFraction: 0.88)
@@ -81,16 +82,13 @@ struct VizBottomNavigation: View {
                 Button {
                     withAnimation(VizDesignMetrics.quickMotion) { selection = tab.rawValue }
                 } label: {
-                    HStack(spacing: 10) {
+                    VStack(spacing: 5) {
                         tab.icon.image.resizable().scaledToFit().frame(width: 21, height: 21)
-                        Text(tab.title).font(.system(size: 14, weight: isSelected ? .semibold : .medium, design: .rounded))
-                            .lineLimit(1)
+                        Text(tab.title).font(.caption2.weight(isSelected ? .semibold : .regular))
                     }
-                    .foregroundStyle(isSelected ? Color.white : Color(uiColor: .secondaryLabel))
-                    .frame(maxWidth: .infinity).frame(height: 58)
-                    .background {
-                        if isSelected { Capsule().fill(Color.white.opacity(0.105)).vizLiquidGlass(in: Capsule()) }
-                    }
+                    .foregroundStyle(isSelected ? Color.primary : VizDesignMetrics.secondaryText)
+                    .frame(maxWidth: .infinity).frame(minHeight: 58)
+
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(VizPressStyle())
@@ -99,12 +97,9 @@ struct VizBottomNavigation: View {
                 .accessibilityIdentifier("tab.\(tab.rawValue)")
             }
         }
-        .padding(6)
-        .background { Capsule().fill(.ultraThinMaterial).vizLiquidGlass(in: Capsule()) }
-        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.8))
-        .padding(.horizontal, 32)
-        .padding(.bottom, 6)
-        .frame(maxWidth: .infinity, minHeight: 70)
+        .padding(.horizontal, 44)
+        .frame(maxWidth: .infinity, minHeight: 54)
+        .background(VizDesignMetrics.pageBackground)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("viz.tabBar")
     }

@@ -18,6 +18,7 @@ struct ProjectsHome: View {
     @State private var visualReviewPicker = false
     @State private var deleting: VizProjectCatalog.Entry?
     @State private var showingDelete = false
+    @State private var showingBulkDelete = false
     @State private var opening: VizProjectCatalog.Entry?
     @State private var selectingProjects = false
     @State private var selectedProjects: Set<UUID> = []
@@ -42,7 +43,7 @@ struct ProjectsHome: View {
                 }
             }
             .padding(.horizontal, VizDesignMetrics.pageInset)
-            .padding(.top, 10)
+            .padding(.top, 18)
             .padding(.bottom, 20)
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
@@ -57,6 +58,21 @@ struct ProjectsHome: View {
             let arguments = ProcessInfo.processInfo.arguments
             guard !didRunVisualReviewRoute else { return }
             didRunVisualReviewRoute = true
+            if let index = arguments.firstIndex(of: "-Viz60ReviewMedia"),
+               arguments.indices.contains(index + 1),
+               ProcessInfo.processInfo.environment[Viz60Storage.testKey] != nil {
+                let filename = arguments[index + 1]
+                let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                guard filename == URL(fileURLWithPath: filename).lastPathComponent,
+                      FileManager.default.fileExists(atPath: docs.appendingPathComponent(filename).path) else {
+                    error = "Review media is missing. Copy the selected video into the test app first."
+                    return
+                }
+                Task { @MainActor in
+                    await Task.yield()
+                    createProject(importingFiles: [docs.appendingPathComponent(filename)])
+                }
+            }
             if arguments.contains("-VizVisualReviewFixtureProject") {
                 Task { @MainActor in
                     await Task.yield()
@@ -106,7 +122,8 @@ struct ProjectsHome: View {
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.movie, .video, .audiovisualContent, .image], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): createProject(importingFiles: urls)
-            case .failure(let error): self.error = error.localizedDescription
+            case .failure(let error):
+                if (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription }
             }
         }
         .photosPicker(isPresented: $pickingPhotos, selection: $photoSelection,
@@ -117,102 +134,143 @@ struct ProjectsHome: View {
                       maxSelectionCount: 10, selectionBehavior: .ordered,
                       matching: .any(of: [.videos, .images]))
 #endif
+        .confirmationDialog("Delete selected projects?", isPresented: $showingBulkDelete, titleVisibility: .visible) {
+            Button("Delete \(selectedProjects.count) projects", role: .destructive) {
+                perform {
+                    for id in selectedProjects { try catalog.delete(id) }
+                    selectedProjects = []; selectingProjects = false
+                }
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: { Text("This removes the selected projects and their app-owned media.") }
+        .safeAreaInset(edge: .bottom) {
+            if selectingProjects {
+                Button("Delete selected (\(selectedProjects.count))", role: .destructive) { showingBulkDelete = true }
+                    .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 48)
+                    .background(VizDesignMetrics.controlSurface, in: RoundedRectangle(cornerRadius: 14))
+                    .disabled(selectedProjects.isEmpty).padding(.horizontal, 20).padding(.vertical, 8)
+            }
+        }
         .accessibilityIdentifier("projects.home")
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
-            Spacer(minLength: 4)
-            PhotosPicker(selection: $photoSelection, maxSelectionCount: 10, selectionBehavior: .ordered,
-                         matching: .any(of: [.videos, .images])) {
-                Image(systemName: "plus").font(.system(size: 27, weight: .regular))
-                    .foregroundStyle(.white).frame(width: 58, height: 58)
-                    .background(VizDesignMetrics.accent, in: Circle())
-                    .vizLiquidGlass(in: Circle())
+        HStack {
+            VStack(alignment: .leading, spacing: -2) {
+                Text("viz").font(.system(size: 36, weight: .black, design: .rounded)).tracking(-2.5)
+                    .accessibilityIdentifier("projects.title")
+                Text("YOUR VIDEO STUDIO").font(.system(size: 9, weight: .semibold)).tracking(1.8)
+                    .foregroundStyle(VizDesignMetrics.secondaryText)
             }
-            .contextMenu {
+            Spacer()
+            Menu {
                 Button("Photos", systemImage: "photo.on.rectangle") { pickingPhotos = true }
                 Button("Files", systemImage: "folder") { pickingFiles = true }
+                    .accessibilityIdentifier("projects.importFiles")
+            } label: {
+                Label("New project", systemImage: "plus")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.black)
+                    .padding(.horizontal, 16).frame(minHeight: 48)
+                    .background(VizDesignMetrics.accent, in: Capsule())
             }
-            .disabled(creatingProject)
+            .disabled(creatingProject).accessibilityLabel("New project")
             .accessibilityIdentifier("projects.import")
-            .accessibilityLabel("Import videos or photos")
         }
-        .frame(height: 58)
+        .frame(minHeight: 64)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            VizIcon.projects.image.resizable().scaledToFit().frame(width: 30, height: 30)
-                .foregroundStyle(VizDesignMetrics.secondaryText.opacity(0.72))
-            Text("No projects yet")
-                .font(.system(size: 17, weight: .semibold, design: .rounded))
-            Text("Import photos or videos to start an edit.")
-                .font(.system(size: 12, weight: .regular, design: .rounded))
-                .foregroundStyle(VizDesignMetrics.secondaryText)
+        VStack(spacing: 16) {
+            Image(systemName: "rectangle.stack").font(.system(size: 42, weight: .ultraLight))
+                .foregroundStyle(VizDesignMetrics.accent).accessibilityHidden(true)
+            Text("A little footage. A new story.").font(.title2.weight(.semibold)).multilineTextAlignment(.center)
+            Text("Start a project with your photos or videos.\nYour edits will be kept here.")
+                .font(.subheadline).foregroundStyle(VizDesignMetrics.secondaryText).multilineTextAlignment(.center)
         }
-        .frame(maxWidth: .infinity, minHeight: 430)
-        .accessibilityElement(children: .combine)
+        .padding(28).frame(maxWidth: .infinity, minHeight: 300)
+        .background(VizDesignMetrics.controlSurface, in: RoundedRectangle(cornerRadius: 24))
         .accessibilityIdentifier("projects.emptyState")
     }
 
     private var projectSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if selectingProjects {
-                HStack { Text("\(selectedProjects.count) selected"); Spacer(); Button("Select all") { selectedProjects = Set(entries.map(\.id)) }; Button("Done") { selectingProjects = false; selectedProjects = [] } }
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
+        VStack(alignment: .leading, spacing: 12) {
+            if !selectingProjects {
+                HStack {
+                    Text("Your projects").font(.title2.weight(.semibold))
+                    Spacer()
+                    Text("\(entries.count)").font(.caption.monospacedDigit()).foregroundStyle(VizDesignMetrics.secondaryText)
+                }.padding(.top, 16).padding(.bottom, 8)
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3), spacing: 7) {
-                ForEach(entries) { entry in projectCard(entry) }
+            if selectingProjects {
+                HStack {
+                    Text("\(selectedProjects.count) selected")
+                    Spacer()
+                    Button("Select all") { selectedProjects = Set(entries.map(\.id)) }
+                    Button("Done") { selectingProjects = false; selectedProjects = [] }
+                }.font(.subheadline).frame(minHeight: 44)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 20) {
+                ForEach(entries) { entry in
+                    VStack(alignment: .leading, spacing: 8) {
+                        projectCard(entry)
+                        Text(projectDate(entry)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(projectSummary(for: entry)).font(.caption2).foregroundStyle(VizDesignMetrics.secondaryText).lineLimit(1)
+                    }
+                }
             }
         }
     }
 
     private func projectCard(_ entry: VizProjectCatalog.Entry) -> some View {
-        Button {
-            if selectingProjects { if selectedProjects.contains(entry.id) { selectedProjects.remove(entry.id) } else { selectedProjects.insert(entry.id) } }
-            else { open(entry) }
-        } label: {
-            ProjectPoster(directory: catalog.directory(for: entry.id), kind: .wide)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(selectedProjects.contains(entry.id) ? VizDesignMetrics.accent : .clear, lineWidth: 2))
+        ZStack(alignment: .topTrailing) {
+            Button {
+                if selectingProjects {
+                    if selectedProjects.contains(entry.id) { selectedProjects.remove(entry.id) }
+                    else { selectedProjects.insert(entry.id) }
+                } else { open(entry) }
+            } label: {
+                ProjectPoster(directory: catalog.directory(for: entry.id), kind: .wide)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(selectedProjects.contains(entry.id) ? VizDesignMetrics.accent : VizDesignMetrics.hairline, lineWidth: selectedProjects.contains(entry.id) ? 2 : 0.5))
+                    .overlay(alignment: .topLeading) {
+                        if selectingProjects {
+                            Image(systemName: selectedProjects.contains(entry.id) ? "checkmark.circle.fill" : "circle")
+                                .font(.title3).foregroundStyle(selectedProjects.contains(entry.id) ? VizDesignMetrics.accent : .white)
+                                .padding(12)
+                        }
+                    }
+            }
+            .buttonStyle(VizPressStyle())
+            .contextMenu {
+                Button("Open", systemImage: "arrow.up.right") { open(entry) }
+                Button("Duplicate", systemImage: "plus.square.on.square") { perform { _ = try catalog.duplicate(entry.id) } }
+                Button("Select", systemImage: "checkmark.circle") { selectingProjects = true; selectedProjects.insert(entry.id) }
+                Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry; showingDelete = true }
+            }
+            .accessibilityLabel("Project from \(projectDate(entry)), \(projectSummary(for: entry))")
+            .accessibilityIdentifier("projects.open.\(entry.id.uuidString)")
+            if !selectingProjects {
+                Menu {
+                    Button("Duplicate", systemImage: "plus.square.on.square") { perform { _ = try catalog.duplicate(entry.id) } }
+                    Button("Select", systemImage: "checkmark.circle") { selectingProjects = true; selectedProjects.insert(entry.id) }
+                    Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry; showingDelete = true }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white).frame(width: 44, height: 44)
+                        .background(.black.opacity(0.72), in: Circle())
+                }
+                .padding(6).accessibilityLabel("Project options")
+                .accessibilityIdentifier("projects.options.\(entry.id.uuidString)")
+            }
         }
-        .buttonStyle(VizPressStyle())
-        .contextMenu {
-            Button("Open", systemImage: "arrow.up.right") { open(entry) }
-            Button("Duplicate", systemImage: "plus.square.on.square") { perform { _ = try catalog.duplicate(entry.id) } }
-            Button("Select", systemImage: "checkmark.circle") { selectingProjects = true; selectedProjects.insert(entry.id) }
-            Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry; showingDelete = true }
-        }
-        .accessibilityIdentifier("projects.open.\(entry.id.uuidString)")
     }
 
-    private func projectActions(_ entry: VizProjectCatalog.Entry) -> some View {
-        Menu {
-            Button("Open", systemImage: "arrow.up.right") { open(entry) }
-            Button("Duplicate", systemImage: "plus.square.on.square") { perform { _ = try catalog.duplicate(entry.id) } }
-            Divider()
-            Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry; showingDelete = true }
-        } label: {
-            VizIcon.more.image.resizable().scaledToFit().frame(width: 17, height: 17)
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(.black.opacity(0.58), in: Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.12), lineWidth: 0.8))
-                .contentShape(Circle())
-        }
-        .accessibilityLabel("Project options, created \((entry.createdAt ?? entry.modified).formatted(date: .abbreviated, time: .omitted))")
-        .accessibilityIdentifier("projects.options.\(entry.id.uuidString)")
-    }
-
-    private func hasMedia(_ entry: VizProjectCatalog.Entry) -> Bool {
-        (try? TimelineProjectStore(directory: catalog.directory(for: entry.id)).load().clips.isEmpty) == false
-    }
     private func projectSummary(for entry: VizProjectCatalog.Entry) -> String {
         guard let project = try? TimelineProjectStore(directory: catalog.directory(for: entry.id)).load() else { return "0 clips" }
         let clips = project.clips.count
         let seconds = project.clips.reduce(0) { $0 + $1.timelineDuration.seconds }
-        return "\(clips) clips · \(seconds >= 60 ? String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60) : String(format: "%.0fs", seconds))"
+        let count = clips == 1 ? "1 clip" : "\(clips) clips"
+        return "\(count) · \(seconds >= 60 ? String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60) : String(format: "%.0fs", seconds))"
     }
     private func projectDate(_ entry: VizProjectCatalog.Entry) -> String {
         (entry.createdAt ?? entry.modified).formatted(.dateTime.day().month(.abbreviated).year())
@@ -286,7 +344,7 @@ private struct ProjectPoster: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
         }
-        .aspectRatio(2.0 / 3.0, contentMode: .fit)
+        .aspectRatio(4.0 / 5.0, contentMode: .fit)
         .task(id: directory) { await loadPoster() }
         .accessibilityHidden(true)
     }

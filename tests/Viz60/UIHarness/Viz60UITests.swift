@@ -6,61 +6,308 @@ final class Viz60UITests: XCTestCase {
         try super.setUpWithError()
         // A failed fixture/target assertion must stop the test before later taps.
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
     }
-    func testProjectsCreateDuplicateRenameAndReopen() throws {
-        let app = makeApp(); app.launch()
-        let projects = app.buttons["projects.new"]
-        XCTAssertTrue(projects.waitForExistence(timeout: 20))
-        let emptyShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        emptyShot.name = "projects-empty"; emptyShot.lifetime = .keepAlways; add(emptyShot)
-        let create = app.buttons["projects.new"]
-        XCTAssertTrue(create.waitForExistence(timeout: 10)); create.tap()
-        let name = app.textFields["projects.create.name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 5)); name.tap(); name.typeText("North")
-        app.buttons["projects.create.confirm"].tap()
+    func testStudioNamedToolsContextAndLayerFeedback() throws {
+        let app = reviewApp()
+        let title = app.staticTexts["timeline.context.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "The workspace must explain the current editing context")
+        XCTAssertEqual(title.label, "Your edit")
+        studioScreenshot("studio-default")
+        for (id, name) in [("timeline.addMedia", "Media"), ("timeline.overlay.addText", "Text"), ("timeline.addAudio", "Sound")] {
+            let tool = app.buttons[id]
+            XCTAssertTrue(tool.isHittable)
+            XCTAssertTrue(tool.staticTexts[name].exists, "Primary tools need visible names")
+        }
+        let clip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip.")).firstMatch
+        clip.tap()
+        XCTAssertTrue(title.label.contains("Clip 01"))
+        XCTAssertEqual(app.buttons["timeline.context.back"].label, "Done")
+        studioScreenshot("studio-clip-context")
+        app.buttons["timeline.tools.clipMore"].tap()
+        studioScreenshot("studio-grouped-actions")
+        XCTAssertTrue(app.buttons["Speed"].waitForExistence(timeout: 5))
+        app.buttons["Speed"].tap()
+        XCTAssertTrue(app.buttons["clip.speed.apply"].waitForExistence(timeout: 10))
+        app.buttons["clip.speed.apply"].tap()
+        app.buttons["timeline.context.back"].tap()
+        app.buttons["timeline.overlay.addText"].tap()
+        XCTAssertTrue(app.buttons["overlay.cancel"].waitForExistence(timeout: 10))
+        app.buttons["overlay.cancel"].tap()
+        XCTAssertEqual(title.label, "Your edit")
+        XCTAssertEqual(app.buttons["timeline.layers.toggle"].value as? String, "Off")
+        app.buttons["timeline.overlay.addText"].tap()
+        let text = app.textFields["overlay.text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10)); text.tap()
+        let previous = text.value as? String ?? ""
+        text.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count) + "A slower morning")
+        app.buttons["overlay.text.done"].tap()
+        app.buttons["overlay.apply"].tap()
+        XCTAssertTrue(app.buttons["timeline.context.back"].waitForExistence(timeout: 15))
+        XCTAssertEqual(title.label, "Text")
+        let selectedTrack = app.descendants(matching: .any).matching(NSPredicate(format: "identifier MATCHES %@", "timeline\\.overlay\\.[0-9A-Fa-f-]{36}")).firstMatch
+        XCTAssertTrue(selectedTrack.isSelected, "The selected layer must be identified on the timeline")
+        XCTAssertEqual(app.buttons["timeline.layers.toggle"].value as? String, "On")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "studio-text-context"; shot.lifetime = .keepAlways; add(shot)
+        app.buttons["timeline.context.back"].tap()
+        XCTAssertEqual(title.label, "Your edit")
+        XCTAssertTrue(app.buttons["timeline.overlay.addText"].isHittable)
+        app.terminate()
+    }
+    private func studioScreenshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+    }
+
+    func testStudioAdaptiveLayoutAndAudioContext() throws {
+        let app = reviewApp()
+        let screen = app.windows.firstMatch.frame
+        for id in ["timeline.addMedia", "timeline.overlay.addText", "timeline.addAudio", "timeline.tool.sticker", "timeline.tools.more"] {
+            let tool = app.buttons[id]
+            XCTAssertTrue(tool.isHittable, "Tool must be immediately reachable: \(id)")
+            XCTAssertGreaterThanOrEqual(tool.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(tool.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(tool.frame.minX, screen.minX)
+            XCTAssertLessThanOrEqual(tool.frame.maxX, screen.maxX)
+            XCTAssertTrue(app.scrollViews["timeline.contextTools"].frame.contains(tool.frame))
+        }
+        studioScreenshot("studio-adaptive-portrait")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let strip = app.scrollViews["timeline.contextTools"]
+        expectation(for: NSPredicate { _, _ in
+            let window = app.windows.firstMatch.frame
+            let toolbar = strip.frame
+            return window.width > window.height && toolbar.width >= 300 && window.contains(toolbar)
+                && toolbar.contains(app.buttons["timeline.overlay.addText"].frame)
+        }, evaluatedWith: strip)
+        waitForExpectations(timeout: 10)
+        studioScreenshot("studio-adaptive-landscape")
+        XCTAssertTrue(app.buttons["timeline.playback.toggle"].isHittable)
+        XCTAssertTrue(app.buttons["timeline.overlay.addText"].isHittable)
+        for id in ["timeline.addMedia", "timeline.overlay.addText", "timeline.addAudio", "timeline.tool.sticker", "timeline.tools.more"] {
+            XCTAssertTrue(app.scrollViews["timeline.contextTools"].frame.contains(app.buttons[id].frame), "Landscape toolbar must expose every primary tool")
+        }
+        XCUIDevice.shared.orientation = .portrait
+        app.buttons["timeline.addAudio"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10)); search.tap(); search.typeText("Cat caffe")
+        let add = app.buttons["sound.add.tad_cat_caffe.mp3"]
+        XCTAssertTrue(add.waitForExistence(timeout: 15)); add.tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["Close sound library"])
+        waitForExpectations(timeout: 15)
+        let layers = app.buttons["timeline.layers.toggle"]
+        XCTAssertEqual(layers.value as? String, "On")
+        let audio = app.descendants(matching: .any).matching(NSPredicate(format: "identifier MATCHES %@", "timeline\\.audio\\.[0-9A-Fa-f-]{36}")).firstMatch
+        XCTAssertTrue(audio.waitForExistence(timeout: 10)); audio.tap()
+        XCTAssertEqual(app.staticTexts["timeline.context.title"].label, "Audio")
+        XCTAssertTrue(app.buttons["timeline.audio.edit"].isHittable)
+        studioScreenshot("studio-audio-context")
+        app.buttons["timeline.context.back"].tap()
+        layers.tap()
+        XCTAssertEqual(layers.value as? String, "Off")
+        app.buttons["timeline.back"].tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "projects.options.")).firstMatch.isHittable)
+        XCTAssertTrue(app.buttons["tab.projects"].waitForExistence(timeout: 10))
+        studioScreenshot("studio-projects")
+        app.terminate()
+    }
+
+    func testStudioLayersPersistAndExport() throws {
+        let app = reviewApp()
+        app.buttons["timeline.addAudio"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10)); search.tap(); search.typeText("Cat caffe")
+        let sound = app.buttons["sound.add.tad_cat_caffe.mp3"]
+        XCTAssertTrue(sound.waitForExistence(timeout: 15)); sound.tap()
+        app.buttons["timeline.overlay.addText"].tap()
+        XCTAssertTrue(app.buttons["overlay.apply"].waitForExistence(timeout: 10)); app.buttons["overlay.apply"].tap()
+        XCTAssertTrue(app.buttons["Hide overlay"].waitForExistence(timeout: 15)); app.buttons["Hide overlay"].tap()
+        XCTAssertTrue(app.buttons["Show overlay"].waitForExistence(timeout: 10)); app.buttons["Show overlay"].tap()
+        app.buttons["timeline.context.back"].tap()
+        let audio = app.descendants(matching: .any).matching(NSPredicate(format: "identifier MATCHES %@", "timeline\\.audio\\.[0-9A-Fa-f-]{36}")).firstMatch
+        XCTAssertTrue(audio.isHittable); audio.tap()
+        app.buttons["timeline.audio.edit"].tap()
+        let volume = app.sliders["audio.mix.volume"]
+        XCTAssertTrue(volume.waitForExistence(timeout: 10)); volume.adjust(toNormalizedSliderPosition: 0.6)
+        app.buttons["audio.mix.apply"].tap()
+        app.buttons["timeline.context.back"].tap()
+        app.buttons["Export and output settings"].tap()
+        app.buttons["HD"].tap(); app.buttons["30 fps"].tap()
+        app.buttons["timeline.export.confirm"].tap()
+        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 120))
+        app.buttons["Cancel"].tap()
+        XCTAssertFalse(app.alerts["Unable to continue"].exists)
+        print("VIZ_STUDIO_MIXED_EXPORT \(app.staticTexts["timeline.test.exportURL"].label)")
+        let identity = app.staticTexts["timeline.test.projectID"].label
+        app.buttons["timeline.back"].tap()
+        app.buttons["projects.open." + identity].tap()
+        XCTAssertTrue(app.buttons["timeline.playback.toggle"].waitForExistence(timeout: 15))
+        let layers = app.buttons["timeline.layers.toggle"]
+        if layers.value as? String == "Off" { layers.tap() }
+        XCTAssertTrue(audio.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Your text"].exists)
+        studioScreenshot("studio-reopened-layers")
+        app.terminate()
+    }
+
+    func testStudioLargeTextKeepsControlsReachable() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60ReviewMedia", "viz-review-input.mp4", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["timeline.context.title"].waitForExistence(timeout: 45))
+        studioScreenshot("studio-accessibility-entry")
+        XCTAssertTrue(app.buttons["timeline.playback.toggle"].isHittable)
+        XCTAssertTrue(app.buttons["timeline.overlay.addText"].isHittable)
+        let strip = app.scrollViews["timeline.contextTools"]
+        strip.swipeLeft()
+        XCTAssertTrue(app.buttons["timeline.tools.more"].isHittable)
+        studioScreenshot("studio-accessibility-text")
+        app.terminate()
+    }
+
+    func testLayerToolbarSwipeAndVisibleExportOptions() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60ReviewMedia", "viz-review-input.mp4"]
+        app.launch()
+        let clip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip.")).firstMatch
+        XCTAssertTrue(clip.waitForExistence(timeout: 45)); clip.tap()
+        let tools = app.scrollViews["timeline.contextTools"]
+        XCTAssertTrue(tools.waitForExistence(timeout: 10))
+        let back = app.buttons["timeline.context.back"]
+        let layers = app.buttons["timeline.layers.toggle"]
+        XCTAssertTrue(back.isHittable)
+        XCTAssertFalse(tools.buttons["timeline.context.back"].exists)
+        XCTAssertTrue(app.staticTexts["timeline.context.title"].label.contains("Clip 01"))
+        app.buttons["timeline.tools.clipMore"].tap()
+        XCTAssertTrue(app.buttons["Duplicate clip"].isHittable)
+        app.buttons["Duplicate clip"].tap()
+        XCTAssertTrue(back.isHittable)
+        XCTAssertTrue(layers.isHittable)
+        back.tap()
+        XCTAssertFalse(back.exists)
+        let play = app.buttons["timeline.playback.toggle"]
+        XCTAssertTrue(play.isHittable)
+        XCTAssertLessThan(app.buttons["timeline.time"].frame.midX, play.frame.midX)
+        XCTAssertGreaterThan(app.staticTexts["timeline.duration"].frame.midX, play.frame.midX)
+        XCTAssertFalse(app.buttons["timeline.tools.clipMore"].exists)
+        app.buttons["Export and output settings"].tap()
+        XCTAssertTrue(app.buttons["HD"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["2K"].exists); XCTAssertTrue(app.buttons["4K"].exists)
+        XCTAssertTrue(app.buttons["30 fps"].exists); XCTAssertTrue(app.buttons["60 fps"].exists)
+        XCTAssertFalse(app.buttons["Options"].exists)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "export-options-visible"; shot.lifetime = .keepAlways; add(shot)
+        app.buttons["timeline.export.close"].tap()
+        app.terminate()
+    }
+
+    /// The review runner stages exactly one user-selected file in the isolated
+    /// app's Documents directory; the video is never a bundled test resource.
+    func testReviewMediaWorkspaceJourney() throws {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60ReviewMedia", "viz-review-input.mp4"]
+        app.launch()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        XCTAssertTrue(clips.firstMatch.waitForExistence(timeout: 60))
+        XCTAssertEqual(clips.count, 1)
+        print("VIZ_AUDIT namespace=\(testNamespace) project=\(app.staticTexts["timeline.test.projectID"].label) \(app.staticTexts["timeline.test.performance"].label)")
+        let timeline = app.scrollViews["timeline.centeredScroll"]
+        XCTAssertTrue(timeline.isHittable, "The timeline must be visible on entry")
+        let playback = app.buttons["timeline.playback.toggle"]
+        XCTAssertTrue(playback.isHittable)
+        let editorShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        editorShot.name = "review-editor"; editorShot.lifetime = .keepAlways; add(editorShot)
+        playback.tap()
+        expectation(for: NSPredicate(format: "label == %@", "Pause"), evaluatedWith: playback)
+        waitForExpectations(timeout: 10)
+        XCTAssertTrue(timeline.isHittable, "Playback must preserve the editing layout")
+        XCTAssertTrue(app.buttons["timeline.back"].isHittable)
+        playback.tap()
+        expectation(for: NSPredicate(format: "label == %@", "Play"), evaluatedWith: playback)
+        waitForExpectations(timeout: 10)
+
+        // Enter a precise interior time, split the real video, then verify history.
+        app.buttons["timeline.time"].tap()
+        let field = app.textFields["timeline.seek.exact"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap()
+        let oldValue = field.value as? String ?? ""
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: oldValue.count) + "1.5")
+        app.buttons["Go"].tap()
+        clips.firstMatch.tap()
+        let split = app.buttons["timeline.tool.trim"]
+        XCTAssertTrue(split.waitForExistence(timeout: 10)); XCTAssertTrue(split.isEnabled)
+        split.tap()
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips)
+        waitForExpectations(timeout: 20)
+        app.buttons["Undo"].tap()
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips)
+        waitForExpectations(timeout: 20)
+        app.buttons["Redo"].tap()
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips)
+        waitForExpectations(timeout: 20)
+        app.buttons["Undo"].tap()
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips)
+        waitForExpectations(timeout: 20)
+        if app.buttons["timeline.context.back"].exists { app.buttons["timeline.context.back"].tap() }
+        XCTAssertTrue(app.buttons["timeline.overlay.addText"].isHittable)
+
+        app.buttons["Export and output settings"].tap()
+        XCTAssertTrue(app.buttons["timeline.export.confirm"].waitForExistence(timeout: 10))
+        let exportShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        exportShot.name = "review-export"; exportShot.lifetime = .keepAlways; add(exportShot)
+        app.buttons["timeline.export.confirm"].tap()
+        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 120))
+        XCTAssertFalse(app.buttons["Share timeline export"].exists)
+        XCTAssertFalse(app.alerts["Unable to continue"].exists)
+        app.buttons["Cancel"].tap()
+        print("VIZ_AUDIT original \(app.staticTexts["timeline.test.performance"].label)")
+
+        let identity = app.staticTexts["timeline.test.projectID"].label
+        app.buttons["timeline.back"].tap()
+        XCTAssertTrue(app.staticTexts["projects.title"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["projects.import"].isHittable)
+        let homeShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        homeShot.name = "review-projects"; homeShot.lifetime = .keepAlways; add(homeShot)
+        app.buttons["projects.open." + identity].tap()
+        XCTAssertTrue(playback.waitForExistence(timeout: 20))
+        XCTAssertEqual(app.staticTexts["timeline.test.projectID"].label, identity)
+        XCTAssertEqual(clips.count, 1)
+        app.terminate()
+    }
+
+    func testReviewProjectDuplicateDeleteAndReopen() throws {
+        let app = reviewApp()
         let identity = app.staticTexts["timeline.test.projectID"]
-        XCTAssertTrue(identity.waitForExistence(timeout: 20)); let originalID = identity.label
-        XCTAssertNotNil(UUID(uuidString: originalID))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(app.staticTexts["North"].waitForExistence(timeout: 10))
-        let originalOptions = app.buttons["projects.options." + originalID]
-        XCTAssertTrue(originalOptions.waitForExistence(timeout: 10)); originalOptions.tap(); app.buttons["Duplicate"].tap()
-        XCTAssertTrue(app.staticTexts["North copy"].waitForExistence(timeout: 10))
-        let projectsShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        projectsShot.name = "projects-multiple"; projectsShot.lifetime = .keepAlways; add(projectsShot)
-        let options = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "projects.options."))
-        XCTAssertEqual(options.count, 2)
-        let copy = options.allElementsBoundByIndex.first { $0.identifier != originalOptions.identifier }
-        let copyID = try XCTUnwrap(copy?.identifier.replacingOccurrences(of: "projects.options.", with: ""))
-        XCTAssertNotNil(UUID(uuidString: copyID)); XCTAssertNotEqual(copyID, originalID)
-        let copyOptions = app.buttons["projects.options." + copyID]
-        XCTAssertTrue(copyOptions.exists); copyOptions.tap(); app.buttons["Rename"].tap()
-        let rename = app.textFields["projects.rename.name"]
-        XCTAssertTrue(rename.waitForExistence(timeout: 5)); rename.tap()
-        let value = rename.value as? String ?? ""
-        rename.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count) + "South")
-        app.buttons["projects.rename.save"].tap()
-        XCTAssertTrue(app.staticTexts["South"].waitForExistence(timeout: 10))
-        let sort = app.buttons["projects.sort"]
-        XCTAssertTrue(sort.exists); sort.tap(); app.buttons["Name"].tap()
-        XCTAssertLessThan(app.buttons["projects.open." + originalID].frame.minX,
-                          app.buttons["projects.open." + copyID].frame.minX)
-        sort.tap(); app.buttons["Recently edited"].tap()
-        XCTAssertLessThan(app.buttons["projects.open." + copyID].frame.minX,
-                          app.buttons["projects.open." + originalID].frame.minX)
-        XCTAssertTrue(app.buttons["projects.open." + originalID].exists)
-        app.buttons["projects.open." + originalID].tap()
-        XCTAssertTrue(identity.waitForExistence(timeout: 20)); XCTAssertEqual(identity.label, originalID)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(app.buttons["projects.open." + copyID].waitForExistence(timeout: 10)); app.buttons["projects.open." + copyID].tap()
-        XCTAssertTrue(identity.waitForExistence(timeout: 20)); XCTAssertEqual(identity.label, copyID)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(copyOptions.waitForExistence(timeout: 10)); copyOptions.tap(); app.buttons["Delete"].tap()
-        app.alerts.buttons["Delete"].tap()
-        XCTAssertFalse(app.buttons["projects.open." + copyID].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["projects.open." + originalID].exists)
-        app.terminate(); app.launch(); XCTAssertTrue(projects.waitForExistence(timeout: 20))
-        XCTAssertTrue(app.buttons["projects.open." + originalID].waitForExistence(timeout: 10))
+        let originalID = identity.label
+        app.buttons["timeline.back"].tap()
+        let original = app.buttons["projects.open." + originalID]
+        XCTAssertTrue(original.waitForExistence(timeout: 15))
+        original.press(forDuration: 1)
+        app.buttons["Duplicate"].tap()
+        let projects = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "projects.open."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: projects); waitForExpectations(timeout: 20)
+        let copyIdentifier = try XCTUnwrap(projects.allElementsBoundByIndex.first { $0.identifier != original.identifier }?.identifier)
+        let copy = app.buttons[copyIdentifier]
+        let copyID = copyIdentifier.replacingOccurrences(of: "projects.open.", with: "")
+        copy.tap()
+        XCTAssertTrue(identity.waitForExistence(timeout: 15)); XCTAssertEqual(identity.label, copyID)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip.")).count, 1)
+        app.buttons["timeline.back"].tap()
+        original.tap()
+        XCTAssertTrue(identity.waitForExistence(timeout: 15)); XCTAssertEqual(identity.label, originalID)
+        app.buttons["timeline.back"].tap()
+        copy.press(forDuration: 1)
+        app.buttons["Delete"].tap()
+        let confirm = app.buttons["Delete Project"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10)); confirm.tap()
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: projects); waitForExpectations(timeout: 15)
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(original.waitForExistence(timeout: 20)); XCTAssertFalse(copy.exists)
+        app.terminate()
     }
 
     func testDuplicateProjectKeepsIndependentMediaAndEdits() throws {
@@ -78,7 +325,7 @@ final class Viz60UITests: XCTestCase {
         let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
         expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 45)
         let originalLabel = clips.element(boundBy: 0).label
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["timeline.back"].tap()
         let originalOptions = app.buttons["projects.options." + originalID]
         XCTAssertTrue(originalOptions.waitForExistence(timeout: 10)); originalOptions.tap(); app.buttons["Duplicate"].tap()
         let options = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "projects.options."))
@@ -157,6 +404,259 @@ final class Viz60UITests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "studio.viz.videoeditor.rewrite.uitest")
         app.launchEnvironment["VIZ60_UI_TEST_NAMESPACE"] = testNamespace
         return app
+    }
+
+    private func reviewApp() -> XCUIApplication {
+        let app = makeApp()
+        app.launchArguments = ["-Viz60ReviewMedia", "viz-review-input.mp4"]
+        app.launch()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip.")).firstMatch.waitForExistence(timeout: 45))
+        print("VIZ_AUDIT namespace=\(testNamespace) project=\(app.staticTexts["timeline.test.projectID"].label) \(app.staticTexts["timeline.test.performance"].label)")
+        return app
+    }
+
+    /// The dedicated review simulator contains the selected B612 movie and one
+    /// synthetic SDR photo. Exercise the real Photos provider and emoji search.
+    func testReviewPhotosImportAndSystemSticker() throws {
+        let app = makeApp()
+        app.launchArguments = ["-VizVisualReviewPicker"]
+        app.launch()
+        let grid = app.images.matching(identifier: "PXGGridLayout-Info")
+        let videos = grid.matching(NSPredicate(format: "label BEGINSWITH %@", "Video"))
+        let photos = grid.matching(NSPredicate(format: "NOT (label BEGINSWITH %@)", "Video"))
+        XCTAssertTrue(videos.firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(photos.firstMatch.exists)
+        photos.firstMatch.tap(); videos.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 10)); app.buttons["Done"].tap()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 60)
+        XCTAssertFalse(app.alerts["Unable to continue"].exists)
+        clips.firstMatch.tap()
+        XCTAssertTrue(app.buttons["timeline.photo.lengthen"].waitForExistence(timeout: 10))
+        app.buttons["timeline.photo.lengthen"].tap()
+        XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 15)); app.buttons["Undo"].tap()
+        app.buttons["timeline.context.back"].tap()
+        app.buttons["timeline.tool.sticker"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15))
+        let search = app.textFields["Search Emoji"].exists ? app.textFields["Search Emoji"] : app.searchFields.firstMatch
+        if !search.exists { print("VIZ_AUDIT_STICKER \(app.debugDescription)") }
+        XCTAssertTrue(search.waitForExistence(timeout: 10)); search.tap(); search.typeText("heart")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "native-sticker-search"; shot.lifetime = .keepAlways; add(shot)
+        app.buttons["Close stickers"].tap()
+        XCTAssertTrue(app.buttons["timeline.playback.toggle"].waitForExistence(timeout: 15))
+        app.buttons["Export and output settings"].tap(); app.buttons["timeline.export.confirm"].tap()
+        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 120)); app.buttons["Cancel"].tap()
+        print("VIZ_AUDIT Photos mixed project=\(app.staticTexts["timeline.test.projectID"].label) namespace=\(testNamespace)")
+        app.terminate()
+    }
+
+    func testReviewHomeFilesCancel() throws {
+        let app = makeApp(); app.launch()
+        let add = app.buttons["projects.import"]
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        studioScreenshot("studio-empty-projects")
+        add.tap()
+        app.buttons["Files"].tap()
+        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 15)); app.buttons["Cancel"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.alerts["Unable to continue"].exists)
+        app.terminate()
+    }
+
+    func testReviewEmojiSearchAddsLayer() throws {
+        let app = reviewApp()
+        app.buttons["timeline.tool.sticker"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15))
+        let search = app.textFields["Search Emoji"].exists ? app.textFields["Search Emoji"] : app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10)); search.tap(); search.typeText("heart")
+        let heart = app.cells.matching(identifier: "❤️").firstMatch
+        if !heart.waitForExistence(timeout: 15) { print("VIZ_AUDIT_EMOJI_RESULTS \(app.debugDescription)") }
+        XCTAssertTrue(heart.exists); heart.tap()
+        XCTAssertTrue(app.buttons["Hide overlay"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.alerts["Unable to continue"].exists)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "native-emoji-added"; shot.lifetime = .keepAlways; add(shot)
+        app.terminate()
+    }
+
+    private func revealReviewTool(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        let tool = app.buttons[id]
+        if tool.exists && tool.isHittable { return tool }
+        let more = app.buttons["timeline.tools.clipMore"]
+        XCTAssertTrue(more.isHittable, "Clip actions must have a visible entry point")
+        more.tap()
+        let menuNames = ["timeline.adjust": "Adjust", "timeline.speed": "Speed", "timeline.transition": "Fade"]
+        let action = app.buttons[menuNames[id] ?? id]
+        XCTAssertTrue(action.waitForExistence(timeout: 5), "Grouped action must be reachable: \(id)")
+        XCTAssertTrue(action.isHittable)
+        return action
+    }
+
+    func testReviewClipEditsAndRenderedExport() throws {
+        let app = reviewApp()
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timeline.clip."))
+        clips.firstMatch.tap()
+        revealReviewTool(app, "timeline.adjust").tap()
+        app.sliders["clip.effect.brightness"].adjust(toNormalizedSliderPosition: 0.58)
+        app.buttons["clip.effect.cancel"].tap()
+        revealReviewTool(app, "timeline.adjust").tap()
+        app.sliders["clip.effect.saturation"].adjust(toNormalizedSliderPosition: 0.65)
+        app.buttons["clip.effect.apply"].tap()
+        revealReviewTool(app, "timeline.filters").tap()
+        app.buttons["clip.filter.Saigon Chrome"].tap()
+        app.buttons["clip.filter.apply"].tap()
+        revealReviewTool(app, "timeline.frame").tap()
+        app.buttons["clip.frame.rotate"].tap()
+        app.buttons["clip.frame.apply"].tap()
+        revealReviewTool(app, "timeline.speed").tap()
+        app.buttons["clip.speed.preset.2.0"].tap()
+        app.buttons["clip.speed.apply"].tap()
+        revealReviewTool(app, "timeline.sourceAudio.mix").tap()
+        app.sliders["audio.mix.volume"].adjust(toNormalizedSliderPosition: 0.65)
+        app.buttons["audio.mix.apply"].tap()
+        revealReviewTool(app, "timeline.transition").tap()
+        app.buttons["0.35 s"].tap()
+        app.buttons["clip.transition.apply"].tap()
+        revealReviewTool(app, "Duplicate clip").tap()
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 20)
+        revealReviewTool(app, "Move earlier").tap()
+        revealReviewTool(app, "Delete").tap()
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 20)
+        app.buttons["Undo"].tap()
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: clips); waitForExpectations(timeout: 20)
+        app.buttons["Redo"].tap()
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: clips); waitForExpectations(timeout: 20)
+        if app.buttons["timeline.context.back"].exists { app.buttons["timeline.context.back"].tap() }
+        app.buttons["timeline.playback.toggle"].tap()
+        XCTAssertEqual(app.buttons["timeline.playback.toggle"].label, "Pause")
+        app.buttons["timeline.playback.toggle"].tap()
+        app.buttons["Export and output settings"].tap()
+        app.buttons["60 fps"].tap()
+        app.buttons["timeline.export.confirm"].tap()
+        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 120))
+        app.buttons["Cancel"].tap()
+        print("VIZ_AUDIT rendered \(app.staticTexts["timeline.test.performance"].label)")
+        print("VIZ_AUDIT_FILE rendered \(app.staticTexts["timeline.test.exportURL"].label)")
+        XCTAssertTrue(app.staticTexts["timeline.test.performance"].label.contains("original=0"))
+        let identity = app.staticTexts["timeline.test.projectID"].label
+        app.buttons["timeline.back"].tap()
+        app.buttons["projects.open." + identity].tap()
+        XCTAssertTrue(app.buttons["timeline.playback.toggle"].waitForExistence(timeout: 20))
+        XCTAssertTrue(clips.firstMatch.label.replacingOccurrences(of: ",", with: ".").contains("4.7"))
+        app.terminate()
+    }
+
+    func testReviewOutputSizesCancelAndRetry() throws {
+        let app = reviewApp()
+        app.buttons["Export and output settings"].tap()
+        for (choice, size) in [("2K", "1440x2560@30"), ("4K", "2160x3840@30")] {
+            app.buttons[choice].tap()
+            expectation(for: NSPredicate(format: "label == %@", size), evaluatedWith: app.staticTexts["timeline.test.output"])
+            waitForExpectations(timeout: 20)
+        }
+        app.buttons["60 fps"].tap()
+        app.buttons["timeline.export.confirm"].tap()
+        let cancel = app.buttons["timeline.export.cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 15))
+        let exporting = app.otherElements["timeline.transfer.export"]
+        XCTAssertTrue(exporting.exists)
+        XCTAssertTrue(app.staticTexts["timeline.transfer.keepOpen"].exists)
+        // AX reports the safe-area content bounds; the black background also
+        // covers the Dynamic Island and home-indicator regions.
+        XCTAssertGreaterThan(exporting.frame.height, app.windows.firstMatch.frame.height * 0.85)
+        let progress = app.progressIndicators["timeline.transfer.progress"]
+        XCTAssertTrue(progress.exists)
+        expectation(for: NSPredicate { _, _ in
+            let value = progress.value as? String ?? "0%"
+            return value != "0%" && value != ""
+        }, evaluatedWith: progress)
+        waitForExpectations(timeout: 15)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "fullscreen-export-progress"; shot.lifetime = .keepAlways; add(shot)
+        cancel.tap()
+        XCTAssertTrue(app.buttons["Export and output settings"].waitForExistence(timeout: 30))
+        app.buttons["Export and output settings"].tap()
+        app.buttons["HD"].tap()
+        app.buttons["30 fps"].tap()
+        expectation(for: NSPredicate(format: "label == %@", "720x1280@30"), evaluatedWith: app.staticTexts["timeline.test.output"])
+        waitForExpectations(timeout: 20)
+        app.buttons["timeline.export.confirm"].tap()
+        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 30)); app.buttons["Cancel"].tap()
+        print("VIZ_AUDIT retry \(app.staticTexts["timeline.test.performance"].label)")
+        XCTAssertTrue(app.staticTexts["timeline.test.performance"].label.contains("original=1"))
+        XCTAssertFalse(app.alerts["Unable to continue"].exists)
+        app.buttons["Export and output settings"].tap()
+        app.buttons["4K"].tap()
+        expectation(for: NSPredicate(format: "label == %@", "2160x3840@30"), evaluatedWith: app.staticTexts["timeline.test.output"])
+        waitForExpectations(timeout: 20)
+        app.buttons["60 fps"].tap()
+        app.buttons["timeline.export.confirm"].tap()
+        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 120)); app.buttons["Cancel"].tap()
+        print("VIZ_AUDIT 4k60 \(app.staticTexts["timeline.test.performance"].label)")
+        print("VIZ_AUDIT_FILE 4k60 \(app.staticTexts["timeline.test.exportURL"].label)")
+        XCTAssertTrue(app.staticTexts["timeline.test.performance"].label.contains("original=0"))
+        app.terminate()
+    }
+
+    func testReviewTextSoundAndVoiceLayers() throws {
+        let app = reviewApp()
+        app.buttons["timeline.addAudio"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10)); search.tap(); search.typeText("Cat caffe")
+        let addSound = app.buttons["sound.add.tad_cat_caffe.mp3"]
+        XCTAssertTrue(addSound.waitForExistence(timeout: 20))
+        app.buttons["sound.preview.tad_cat_caffe.mp3"].tap()
+        addSound.tap()
+        XCTAssertTrue(app.buttons["timeline.overlay.addText"].waitForExistence(timeout: 20))
+        app.buttons["timeline.overlay.addText"].tap()
+        let text = app.textFields["overlay.text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10)); text.tap()
+        let initial = text.value as? String ?? ""
+        text.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: initial.count))
+        XCTAssertFalse(app.alerts["Unable to continue"].exists)
+        XCTAssertFalse(app.buttons["overlay.apply"].isEnabled)
+        app.buttons["overlay.cancel"].tap()
+        XCTAssertTrue(app.buttons["timeline.overlay.addText"].waitForExistence(timeout: 15))
+        XCTAssertEqual(app.staticTexts["timeline.test.selectedOverlay"].label, "none")
+        app.buttons["timeline.overlay.addText"].tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 10)); text.tap()
+        let old = text.value as? String ?? ""
+        text.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + "Viz QA")
+        app.buttons["overlay.text.done"].tap()
+        app.buttons["overlay.apply"].tap()
+        XCTAssertTrue(app.buttons["timeline.context.back"].waitForExistence(timeout: 20))
+        app.buttons["Hide overlay"].tap()
+        XCTAssertTrue(app.buttons["Show overlay"].waitForExistence(timeout: 15)); app.buttons["Show overlay"].tap()
+        app.buttons["timeline.context.back"].tap()
+        app.buttons["timeline.tools.more"].tap()
+        app.buttons["Voice recording"].tap()
+        let start = app.buttons["Start voice recording"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: start); waitForExpectations(timeout: 10)
+        start.tap()
+        let add = app.buttons["Add voice recording"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: add); waitForExpectations(timeout: 10)
+        app.buttons["Stop recording"].tap(); add.tap()
+        let layers = app.buttons["timeline.layers.toggle"]
+        XCTAssertTrue(layers.waitForExistence(timeout: 20))
+        XCTAssertEqual(layers.value as? String, "On", "New layers must be visible immediately")
+        let audio = app.descendants(matching: .any).matching(NSPredicate(format: "identifier MATCHES %@", "timeline\\.audio\\.[0-9A-Fa-f-]{36}"))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: audio); waitForExpectations(timeout: 20)
+        audio.firstMatch.tap()
+        app.buttons["timeline.audio.mute"].tap()
+        expectation(for: NSPredicate(format: "label CONTAINS[c] %@", "Unmute"), evaluatedWith: app.buttons["timeline.audio.mute"]); waitForExpectations(timeout: 15)
+        app.buttons["timeline.audio.edit"].tap()
+        app.sliders["audio.mix.fadeIn"].adjust(toNormalizedSliderPosition: 0.25)
+        app.buttons["audio.mix.apply"].tap()
+        app.buttons["timeline.context.back"].tap()
+        layers.tap()
+        XCTAssertEqual(audio.count, 0)
+        app.buttons["Export and output settings"].tap(); app.buttons["timeline.export.confirm"].tap()
+        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 120)); app.buttons["Cancel"].tap()
+        print("VIZ_AUDIT layers \(app.staticTexts["timeline.test.performance"].label)")
+        XCTAssertFalse(app.alerts["Unable to continue"].exists)
+        app.terminate()
     }
 
     func testCurrentEditorTimelineAndTransitionControls() throws {

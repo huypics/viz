@@ -11,6 +11,13 @@ import CoreMedia
     @Published private(set) var output: URL?
     @Published private(set) var exporting = false
     @Published private(set) var exportInFlight = false
+    @Published private(set) var exportProgress = 0.0
+    @Published private(set) var importProgress = 0.0
+#if DEBUG
+    @Published private(set) var lastImportSeconds = 0.0
+    @Published private(set) var lastExportSeconds = 0.0
+    @Published private(set) var lastExportUsedOriginal = false
+#endif
     private let exportLifecycle = ExportLifecycle()
     private var exportCancelled = false
     @Published private(set) var playhead = 0.0
@@ -349,11 +356,18 @@ import CoreMedia
         guard !busy else { return }
         var snapshot = project
         var layers = snapshot.overlays ?? []
+        // Clearing a text field is a valid intermediate edit. Hide only this
+        // draft until text exists again; never send an empty string to the
+        // renderer or interrupt typing with an Invalid overlay alert.
+        var previewLayer = layer
+        if layer.content == .text, layer.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            previewLayer.visible = false
+        }
         if let index = layers.firstIndex(where: { $0.id == layer.id }) {
-            layers[index] = layer
+            layers[index] = previewLayer
         } else {
             guard layers.count < 512 else { return }
-            layers.append(layer)
+            layers.append(previewLayer)
         }
         snapshot.overlays = layers
         previewOverlaySnapshot(snapshot)
@@ -392,7 +406,7 @@ import CoreMedia
         do { try await install(next) } catch { self.error = error.localizedDescription }
     }
     func setCanvasResolution(longSide: Double) async {
-        guard longSide.isFinite, (720...2160).contains(longSide), let canvas = project.canvas,
+        guard longSide.isFinite, (720...3840).contains(longSide), let canvas = project.canvas,
               max(canvas.width, canvas.height) > 0 else { return }
         let scale = longSide / max(canvas.width, canvas.height)
         func even(_ value: Double) -> Double { max(2, (value / 2).rounded() * 2) }
@@ -576,8 +590,13 @@ import CoreMedia
         busy = true; defer { busy = false }
         do { try await install(next) } catch { self.error = error.localizedDescription }
     }
-    func add(_ result: Result<URL, Error>, audio: Bool, audioStart: Double? = nil, adoptStagedFile: Bool = false) async {
+    func add(_ result: Result<URL, Error>, audio: Bool, audioStart: Double? = nil, adoptStagedFile: Bool = false, audioAttribution: SoundAttribution? = nil) async {
         guard !busy else { return }; busy = true; defer { busy = false }
+        importProgress = 0
+#if DEBUG
+        let importStarted = Date()
+        defer { lastImportSeconds = Date().timeIntervalSince(importStarted) }
+#endif
         var copiedName: String?
         do {
             let url = try result.get(); let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -586,17 +605,19 @@ import CoreMedia
                 adoptStagedFile ? try store.adoptMedia(url) : try store.copyMedia(url)
             }.value
             copiedName = name
+            importProgress = 0.45
             try Task.checkCancellation()
             let asset = AVURLAsset(url: store.directory.appendingPathComponent(name))
             let duration = try await asset.load(.duration)
             guard duration.isNumeric && duration.seconds > 0 else { throw TimelineError.invalidRange }
+            importProgress = 0.65
             var next = project
             if audio {
                 let timelineDuration = next.clips.reduce(CMTime.zero) { CMTimeAdd($0, $1.timelineDuration) }
                 let position = CMTime(seconds: max(0, audioStart ?? 0.5), preferredTimescale: 600)
                 let maxDuration = CMTimeSubtract(timelineDuration, position)
                 guard CMTimeCompare(maxDuration, .zero) > 0 else { throw TimelineError.invalidRange }
-                next.audio.append(ProjectAudio(id: UUID(), filename: name, sourceStart: ProjectTime(.zero), duration: ProjectTime(CMTimeMinimum(duration, maxDuration)), timelineStart: ProjectTime(position)))
+                next.audio.append(ProjectAudio(id: UUID(), filename: name, sourceStart: ProjectTime(.zero), duration: ProjectTime(CMTimeMinimum(duration, maxDuration)), timelineStart: ProjectTime(position), attribution: audioAttribution))
             } else {
                 let track = try await asset.loadTracks(withMediaType: .video).first
                 guard let track else { throw TimelineError.missingVideo }
@@ -605,6 +626,7 @@ import CoreMedia
                 next.clips.append(clip)
             }
             try await install(next)
+            importProgress = 1
         } catch {
             if let copiedName {
                 // Never remove a file that might have been committed to metadata.
@@ -619,11 +641,13 @@ import CoreMedia
     }
     func addPhoto(_ url: URL) async {
         guard !busy else { return }; busy = true; defer { busy = false }
+        importProgress = 0
         var created: [String] = []
         do {
             let store = self.store
             let original = try await Task.detached { try store.copyMedia(url) }.value
             created.append(original)
+            importProgress = 0.35
             try Task.checkCancellation()
             let proxy = UUID().uuidString + ".mp4"
             created.append(proxy)
@@ -632,6 +656,7 @@ import CoreMedia
             var next = project
             next.clips.append(ProjectClip(id: UUID(), filename: proxy, start: ProjectTime(.zero), duration: ProjectTime(CMTime(seconds: 3, preferredTimescale: 600)), originalImage: original, colorMode: colorMode))
             try await install(next)
+            importProgress = 1
         } catch {
             let metadataExists = FileManager.default.fileExists(atPath: store.metadata.path)
             let saved = try? store.load()
@@ -863,10 +888,36 @@ import CoreMedia
             return
         }
         busy = true; exporting = true; exportCancelled = false; output = nil
+        player.pause()
+        exportProgress = 0
+#if DEBUG
+        let exportStarted = Date()
+        lastExportUsedOriginal = false
+        defer { lastExportSeconds = Date().timeIntervalSince(exportStarted) }
+#endif
         defer { busy = false; exporting = false }
         do {
+            if let source = OriginalVideoExport.source(project: project, directory: store.directory),
+               let canvas = project.canvas?.size,
+               try await OriginalVideoExport.canCopy(source: source, duration: project.clips[0].duration.time, canvas: canvas, fps: outputFrameRate) {
+                guard !exportCancelled else { return }
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("timeline-\(UUID().uuidString)").appendingPathExtension(source.pathExtension.lowercased())
+                exportInFlight = true
+                let success = await exportLifecycle.run(operation: OriginalCopyExportOperation(source: source), destination: url)
+                exportInFlight = false
+                if success && !exportCancelled {
+                    exportProgress = 1
+#if DEBUG
+                    lastExportUsedOriginal = true
+#endif
+                    output = url
+                } else if success { try? FileManager.default.removeItem(at: url) }
+                else if case .failed(let message) = exportLifecycle.state { error = message }
+                return
+            }
             let built = try await store.build(project)
             let colorPreservingVideo = built.sourceColorModes.contains(where: { $0 != .sdr })
+            let highResolution60 = outputFrameRate == 60 && max(built.canvas.width, built.canvas.height) > 1920
             let preset = colorPreservingVideo ? AVAssetExportPresetHEVCHighestQuality : AVAssetExportPresetHighestQuality
             guard let session = AVAssetExportSession(asset: built.asset, presetName: preset) else { throw TimelineError.missingVideo }
             if project.clips.contains(where: { $0.playbackRate != 1 }) { session.audioTimePitchAlgorithm = .timeDomain }
@@ -874,11 +925,13 @@ import CoreMedia
             if let base = try await filteredComposition(for: project, built: built) {
                 guard let outputComposition = base.mutableCopy() as? AVMutableVideoComposition else { throw TimelineError.missingVideo }
                 outputComposition.frameDuration = CMTime(value: 1, timescale: Int32(outputFrameRate))
+                outputComposition.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid
                 session.videoComposition = outputComposition
             } else {
                 let outputComposition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: built.asset)
                 outputComposition.renderSize = built.canvas
                 outputComposition.frameDuration = CMTime(value: 1, timescale: Int32(outputFrameRate))
+                outputComposition.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid
                 session.videoComposition = outputComposition
             }
             guard !exportCancelled else { return }
@@ -886,9 +939,29 @@ import CoreMedia
             session.outputFileType = outputType
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("timeline-\(UUID().uuidString).\(outputType == .mov ? "mov" : "mp4")")
             exportInFlight = true
-            let success = await exportLifecycle.run(operation: AVExportOperation(session: session), destination: url)
+            let progressChanged: @MainActor (Double) -> Void = { [weak self] progress in
+                self?.exportProgress = max(self?.exportProgress ?? 0, min(1, max(0, progress)))
+            }
+            let operation: ExportOperation
+            if highResolution60 && !colorPreservingVideo, let composition = session.videoComposition {
+                operation = SDRVideoExportOperation(asset: built.asset, composition: composition,
+                    audioMix: built.audioMix, fps: outputFrameRate, progress: progressChanged)
+            } else {
+                operation = AVExportOperation(session: session, fileType: outputType, progress: progressChanged)
+            }
+            let success = await exportLifecycle.run(operation: operation, destination: url)
             exportInFlight = false
             if success && !exportCancelled {
+                do {
+                    let exported = AVURLAsset(url: url)
+                    guard let video = try await exported.loadTracks(withMediaType: .video).first else { throw TimelineError.missingVideo }
+                    let size = try await video.load(.naturalSize)
+                    let fps = try await video.load(.nominalFrameRate)
+                    guard size == built.canvas, abs(Double(fps) - Double(outputFrameRate)) < 0.01 else { throw TimelineError.exportSettingsMismatch }
+                } catch {
+                    try? FileManager.default.removeItem(at: url)
+                    throw error
+                }
 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("-Viz60CapturePreviewParity") {
                     await TimelinePreviewProbe.capture(player: player, export: url)

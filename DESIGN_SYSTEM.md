@@ -1,5 +1,20 @@
 # Viz Design System
 
+## Studio workspace — 29 November 2026
+
+This user-approved direction supersedes the icon-only workspace and manually revealed new layers described in the historical entries below.
+
+- One shared palette in `VizDesignMetrics`: charcoal page, slightly lifted editing surface, raised controls, white primary text, explicit gray secondary text and the existing mint accent. Solid secondary-text contrast is 9.39:1 on the page, 8.42:1 on the editing surface and 7.30:1 on raised controls. Media pixels are unchanged.
+- The header pairs the Viz Studio wordmark with stable Undo/Redo positions and a labeled Export action. Accessibility text sizes omit the decorative wordmark to protect action space.
+- Preview and playback have separate regions; playback never covers the artwork or a selectable overlay. A rounded lower dock contains timeline navigation, a labeled Layers toggle, the current editing context and named tools.
+- The primary row has five tools: Media, Text, Sound, Sticker and More. Selecting video reveals Split, Looks, Frame, Volume and More. The clip More menu groups Picture & motion separately from Arrange. Photo duration has a named menu. Audio and overlay rows show only their relevant actions.
+- A visible context title identifies Clip 01, Text or Audio, and Done returns to the common tools. The context hint explains direct manipulation without relying on icon recognition.
+- Adding supporting tracks reveals them automatically. Selecting an overlay also reveals its timeline track; collapsing layers clears hidden supporting-track selections. Cancelling a draft adds no layer.
+- Wide layouts place preview and dock side by side. Short layouts omit the context hint and tighten dock spacing. Larger text can scroll within its toolbar; ordinary phone tool rows fit without searching horizontally.
+- Projects have a labeled New project action, visible per-project options, date and clip/duration metadata. Navigation has text labels as well as icons.
+
+Implementation and verification record: `docs/specs/2026-11-29-editor-studio.md` and `QA/STUDIO_REVIEW_20261129.md`.
+
 ## Core mobile workflow principles (2026-11-23)
 
 - Projects are the entry point: one obvious Import action creates a project from selected media, then opens that project directly in the editor. Project cards use creation dates instead of names.
@@ -111,3 +126,43 @@ The provisional canvas-first, expandable-timeline direction and alternatives are
 ### Viz 4.3 debug layout experiments
 
 A DEBUG-only header menu exposes Canvas First, Timeline First and Focus Mode around the existing editor components. Timeline First permits a 260-point secondary-track cap and starts expanded in the automated fixture; Focus Mode insets the timeline and shows clip tools after selection while retaining the project dock. This is an experiment, not a complete replacement design or a completed corner/accessibility audit. The default production canvas path remains the selected layout.
+
+## Viz 6 workspace restructuring (2026-11-26)
+
+The editor uses a stable vertical hierarchy: header, aspect-fit video canvas, transport, timeline and contextual tools. The timeline is visible on entry and during playback; expanding Layers adds supporting rows to the same time axis. Playback no longer hides navigation or changes the layout. Media pixels stay on a black well, with opaque charcoal editing surfaces and mint reserved for primary actions and selection.
+
+The main track is 56 points high. Tool cells have a 72-point minimum width and scroll horizontally rather than squeezing every clip action onto one screen. The Split action names its actual behavior. Media, Audio, Sticker, Text and Captions are available without selecting a clip; Audio includes file import and voice recording. The transport and header actions have 44-point targets. Export settings use 44-point choices, a 52-point primary action and an expandable sheet.
+
+Projects use a visible wordmark, page heading, labeled New project action and a separate Files entry. Adaptive cards have 4:5 posters, creation dates, clip counts, durations and visible option menus. The bottom navigation uses one restrained surface, with a selected state that works in both light and dark appearances.
+
+The local media-review runner accepts an explicitly chosen video, stages it in the isolated test app and exercises playback, exact seek, split, undo/redo, export and project reopening. Personal media remains outside tracked source and app resources. Run `tests/Viz60/run_media_review.sh SIMULATOR_ID /absolute/video.mp4 /absolute/new.xcresult` on a dedicated simulator.
+
+## Minimal workspace revision (26 November 2026)
+
+Home shows only the wordmark, one Add menu and project posters with a small creation date. Slogans, section headings, project totals, summary lines, poster duration badges and permanent card menus are removed. Project management remains available by long press. Bottom navigation uses three icons without pill backgrounds or text.
+
+The editor drops its title, timeline heading, empty-layer hint, repeated durations and tool labels. The default tool row exposes Add, Text, Sticker, Sound and Record as icons. A selected clip shows only Deselect, Split/Duration, Filters and More. Less frequent edits live in More. Undo and Redo appear in the transport only when usable. Export options are collapsed.
+
+Sticker opens the native combined emoji/sticker keyboard directly, including iOS search and adaptive image glyph support. Sound opens a searchable, bundled library with preview and add actions. Record is a direct microphone action.
+
+## Editing workflow update (26 November 2026)
+
+Layers is a pinned toggle at the leading edge of the editing toolbar. Secondary tracks start collapsed and are expanded only by this toggle; adding media or opening a layer editor does not expand them implicitly. Collapsing clears hidden supporting-track selections while preserving a selected base-video clip. The main filmstrip remains visible.
+
+Clip, audio and overlay tools sit in one horizontal strip with 60-point cells. Every applicable action is directly available by swiping; selected-layer tools no longer use a More menu. Selection changes reset the strip to its beginning while Layers stays pinned.
+
+Export always displays resolution and frame-rate choices. Successful exports open the native iOS file-save picker; the persistent Share timeline export row is removed.
+
+Sound combines a bundled offline collection with paginated online CC0 results from Openverse/Freesound. Queries are debounced and cached, only CC0 results with a verified license URL and supported HTTPS audio source are accepted, and downloads are bounded and cached. Creator, source and license metadata are saved with imported audio. Openverse attribution and non-endorsement text remain visible in the library.
+
+## Dark theme and video transport (26 November 2026)
+
+Viz now forces a single dark appearance at the scene and application levels. Settings no longer offers System, Light or Dark choices. The deselection Back control is pinned outside the horizontal edit strip, ahead of Layers at the far left whenever a clip, audio or overlay is selected.
+
+Playback is overlaid inside the aspect-fit video bounds: current time at bottom left, Play/Pause at bottom center and total time at bottom right, on a restrained contrast gradient. The separate transport row is removed. Undo and Redo remain in the editor header, keeping the video controls limited to playback and time. These display controls do not affect exported video pixels.
+
+### Fullscreen media transfers
+
+Video/photo import and export cover the editor with one dark transfer screen. A pulsing arrow, one percentage and a horizontal progress bar communicate the operation; the only additional action is Cancel where cancellation is supported. The screen says “Vui lòng không đóng hoặc chuyển sang app khác.” It hides the status bar and prevents automatic screen sleep only while a transfer is active, restoring the setting afterward. Reduced Motion disables the symbol pulse.
+
+Export progress comes from AVFoundation's async state stream, not a simulated timer. Photos import combines the provider/iCloud transfer's Progress with actual validation/install milestones and completed item counts. Files import advances through copy, metadata validation and installation; there is no artificial minimum delay to display the animation.

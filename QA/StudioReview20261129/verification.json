@@ -1,0 +1,65 @@
+{
+  "date": "2026-11-29",
+  "build_log": "/tmp/viz-studio-build8.log",
+  "sources": {
+    "Viz60/TimelineEditorView.swift": "8b8513809c6170fc1621842d6d29b220b6729a9840eeb20d20411af600b4c69b",
+    "Viz60/TimelineOverlayTrack.swift": "15038680a767931968b0a03d8a27762184acac6fe058dae77b6361a4fbdca3f0",
+    "Viz60/ProjectsHome.swift": "f537e5b33ee5e51b495061e6b2df45f2110d9de64ccd00e315f9d3a232966a73",
+    "Viz60/VizDesignSystem.swift": "b5e4a520746289305415ffb96d384fa09c3adaaef69090c0452acf4aaf41f0d7"
+  },
+  "checks": {
+    "primary_clip_layout_large_text": "/tmp/VizStudioCorrections.xcresult",
+    "primary_context_mixed_export_projects": "/tmp/VizStudioFinalJourneys.xcresult",
+    "rendered_clip": "/tmp/viz-studio-clip-cadence.log",
+    "mixed_video_audio": "/tmp/viz-studio-mixed-output-checks.log",
+    "compact_375pt": "/tmp/VizStudioCompactFinal.xcresult",
+    "tablet_744pt": "/tmp/VizStudioTabletLayoutFinal.xcresult"
+  },
+  "results": [
+    {
+      "result": "VizStudioCorrections",
+      "totalTestCount": 3,
+      "passedTests": 3,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "testFailures": [],
+      "finishTime": 1795943074.986
+    },
+    {
+      "result": "VizStudioFinalJourneys",
+      "totalTestCount": 5,
+      "passedTests": 5,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "testFailures": [],
+      "finishTime": 1795943320.502
+    },
+    {
+      "result": "VizStudioCompactFinal",
+      "totalTestCount": 3,
+      "passedTests": 3,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "testFailures": [],
+      "finishTime": 1795943565.045
+    },
+    {
+      "result": "VizStudioTabletLayoutFinal",
+      "totalTestCount": 2,
+      "passedTests": 2,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "testFailures": [],
+      "finishTime": 1795944099.421
+    }
+  ],
+  "delivery": {
+    "simulator": "1A1275F5-4C4E-4817-89CD-12BFCD7D8D84",
+    "bundle": "studio.viz.videoeditor.studio.preview",
+    "project": "D3A03E1F-48E5-4B44-B11E-E184027C97D9",
+    "displayName": "Viz Studio Preview",
+    "build_log": "/tmp/viz-studio-preview-app-build.log",
+    "manual_observation": "Opened seeded text/music project, observed playback progress to the end, then sought to 1.000 seconds and left editor paused with common named tools visible.",
+    "constraint": "No new simulator created or downloaded after the user requested using existing devices."
+  }
+}

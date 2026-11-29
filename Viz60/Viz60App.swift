@@ -6,10 +6,13 @@ import UniformTypeIdentifiers
 struct Viz60App: App {
     var body: some Scene {
         WindowGroup {
-            if Viz60Storage.invalidTestConfiguration {
-                Text("Invalid test configuration. No project was opened.")
-                    .accessibilityIdentifier("test.isolation.invalid")
-            } else { VizRootView() }
+            Group {
+                if Viz60Storage.invalidTestConfiguration {
+                    Text("Invalid test configuration. No project was opened.")
+                        .accessibilityIdentifier("test.isolation.invalid")
+                } else { VizRootView() }
+            }
+            .preferredColorScheme(.dark)
         }
     }
 }

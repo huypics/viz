@@ -31,7 +31,10 @@ private final class EffectInstruction: NSObject, AVVideoCompositionInstructionPr
     let overlays: [VisualOverlayResource]
     let transitionDuration: Double
     let enablePostProcessing = false
-    var containsTweening: Bool { !overlays.isEmpty }
+    // Frame timing belongs to the composition, including duplicate source
+    // frames when exporting 30 fps media at 60 fps. Returning false lets
+    // AVFoundation omit unchanged frames and silently retain the source FPS.
+    let containsTweening = true
     let passthroughTrackID = kCMPersistentTrackID_Invalid
     var requiredSourceTrackIDs: [NSValue]? { [NSNumber(value: trackID)] }
     init(trackID: CMPersistentTrackID, timeRange: CMTimeRange, settings: VideoEffectSettings, transform: CGAffineTransform, canvas: CGSize? = nil, framing: ClipFraming = ClipFraming(), overlays: [VisualOverlayResource] = [], transitionDuration: Double = 0) {

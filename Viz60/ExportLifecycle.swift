@@ -6,10 +6,34 @@ import AVFoundation
     func run(to url: URL) async throws
     func cancel()
 }
+@MainActor final class OriginalCopyExportOperation: ExportOperation {
+    private let source: URL
+    init(source: URL) { self.source = source }
+    func run(to url: URL) async throws {
+        let source = source
+        try await Task.detached { try FileManager.default.copyItem(at: source, to: url) }.value
+        try Task.checkCancellation()
+    }
+    func cancel() { }
+}
 @MainActor final class AVExportOperation: ExportOperation {
     private let session: AVAssetExportSession
-    init(session: AVAssetExportSession) { self.session = session }
-    func run(to url: URL) async throws { try await session.export(to: url, as: .mp4) }
+    private let fileType: AVFileType
+    private let progressChanged: (@MainActor (Double) -> Void)?
+    init(session: AVAssetExportSession, fileType: AVFileType = .mp4, progress: (@MainActor (Double) -> Void)? = nil) {
+        self.session = session; self.fileType = fileType; progressChanged = progress
+    }
+    func run(to url: URL) async throws {
+        let updates = Task {
+            for await state in session.states(updateInterval: 0.15) {
+                guard !Task.isCancelled else { break }
+                if case .exporting(let progress) = state { progressChanged?(progress.fractionCompleted) }
+            }
+        }
+        defer { updates.cancel() }
+        try await session.export(to: url, as: fileType)
+        progressChanged?(1)
+    }
     func cancel() { /* The owning task cancels the modern async export. */ }
 }
 @MainActor final class ExportLifecycle: ObservableObject {

@@ -29,7 +29,7 @@ struct TimelineResult {
     let frameDuration: CMTime
 }
 enum TimelineError: LocalizedError {
-    case empty, invalidRange, missingVideo, missingAudio, incompatibleGeometry, overlayOutOfBounds, unsupportedColorProcessing
+    case empty, invalidRange, missingVideo, missingAudio, incompatibleGeometry, overlayOutOfBounds, unsupportedColorProcessing, exportSettingsMismatch
     var errorDescription: String? {
         switch self {
         case .empty: return "Add at least one video."
@@ -39,6 +39,7 @@ enum TimelineError: LocalizedError {
         case .incompatibleGeometry: return "The video has invalid geometry."
         case .overlayOutOfBounds: return "Move or shorten overlays before shortening the timeline."
         case .unsupportedColorProcessing: return "This HDR or wide-color clip is imported and preserved. Viz’s current custom compositor uses 8-bit SDR buffers, so canvas changes, filters, framing, and overlays are unavailable for this project."
+        case .exportSettingsMismatch: return "The encoder could not produce the selected resolution and frame rate. Please try another export setting."
         }
     }
 }
@@ -72,7 +73,34 @@ struct TimelineEngine {
         let minimumFrameDuration: CMTime
         let nominalFrameRate: Float
         let colorMode: MediaColorMode
+        let videoRange: CMTimeRange
     }
+
+    /// Some camera files have an audio tail beyond the last video sample.
+    /// Repeat that final sample over the tail so custom compositors receive a
+    /// source frame throughout the existing project duration.
+    private static func finalSampleRange(asset: AVAsset, track: AVAssetTrack, videoRange: CMTimeRange) throws -> CMTimeRange {
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        guard reader.canAdd(output) else { throw TimelineError.missingVideo }
+        output.alwaysCopiesSampleData = false
+        reader.add(output)
+        let lookback = CMTimeMaximum(videoRange.start, CMTimeSubtract(videoRange.end, CMTime(seconds: 2, preferredTimescale: 60000)))
+        reader.timeRange = CMTimeRange(start: lookback, end: videoRange.end)
+        guard reader.startReading() else { throw reader.error ?? TimelineError.missingVideo }
+        defer { reader.cancelReading() }
+        var last: CMTime?
+        while let sample = output.copyNextSampleBuffer() {
+            try Task.checkCancellation()
+            let time = CMSampleBufferGetPresentationTimeStamp(sample)
+            if time.isNumeric, CMTimeCompare(time, videoRange.end) < 0,
+               last.map({ CMTimeCompare(time, $0) > 0 }) ?? true { last = time }
+        }
+        guard reader.status == .completed, let last,
+              CMTimeCompare(last, videoRange.end) < 0 else { throw reader.error ?? TimelineError.missingVideo }
+        return CMTimeRange(start: last, end: videoRange.end)
+    }
+
     static func build(clips: [TimelineClip], audio: [TimelineAudio], canvas requestedCanvas: CGSize? = nil) async throws -> TimelineResult {
         guard !clips.isEmpty else { throw TimelineError.empty }
         var prepared: [PreparedClip] = []
@@ -90,12 +118,13 @@ struct TimelineEngine {
             let transform = try await track.load(.preferredTransform)
             let rate = (try? await track.load(.nominalFrameRate)) ?? 0
             let minimumFrameDuration = (try? await track.load(.minFrameDuration)) ?? .invalid
+            let videoRange = try await track.load(.timeRange)
             let bounds = CGRect(origin: .zero, size: size).applying(transform).standardized
             guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0,
                   abs(transform.a * transform.d - transform.b * transform.c) > 0.000001 else { throw TimelineError.incompatibleGeometry }
             prepared.append(PreparedClip(clip: clip, asset: asset, track: track, size: size, transform: transform, bounds: bounds,
                                          minimumFrameDuration: minimumFrameDuration, nominalFrameRate: rate,
-                                         colorMode: clip.colorMode ?? colorMode))
+                                         colorMode: clip.colorMode ?? colorMode, videoRange: videoRange))
         }
         let first = prepared[0]
         let canvas = requestedCanvas ?? CGSize(width: first.bounds.width.rounded(), height: first.bounds.height.rounded())
@@ -124,7 +153,19 @@ struct TimelineEngine {
                 try video.insertTimeRange(range, of: entry.track, at: cursor)
                 video.scaleTimeRange(CMTimeRange(start: cursor, duration: sourceDuration), toDuration: entry.clip.sourceRange.duration)
             } else {
-                try video.insertTimeRange(entry.clip.sourceRange, of: entry.track, at: cursor)
+                if CMTimeCompare(entry.clip.sourceRange.end, entry.videoRange.end) > 0 {
+                    let coveredDuration = CMTimeMaximum(.zero, CMTimeSubtract(entry.videoRange.end, entry.clip.sourceRange.start))
+                    if CMTimeCompare(coveredDuration, .zero) > 0 {
+                        try video.insertTimeRange(CMTimeRange(start: entry.clip.sourceRange.start, duration: coveredDuration), of: entry.track, at: cursor)
+                    }
+                    let tail = CMTimeSubtract(entry.clip.sourceRange.duration, coveredDuration)
+                    let final = try finalSampleRange(asset: entry.asset, track: entry.track, videoRange: entry.videoRange)
+                    let tailStart = CMTimeAdd(cursor, coveredDuration)
+                    try video.insertTimeRange(final, of: entry.track, at: tailStart)
+                    video.scaleTimeRange(CMTimeRange(start: tailStart, duration: final.duration), toDuration: tail)
+                } else {
+                    try video.insertTimeRange(entry.clip.sourceRange, of: entry.track, at: cursor)
+                }
                 if entry.clip.speed != 1 {
                     video.scaleTimeRange(CMTimeRange(start: cursor, duration: entry.clip.sourceRange.duration), toDuration: timelineDuration)
                 }

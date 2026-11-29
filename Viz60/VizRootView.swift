@@ -5,7 +5,6 @@ import CoreImage.CIFilterBuiltins
 import UIKit
 
 struct VizRootView: View {
-    @AppStorage("viz.appearance") private var appearance = "system"
     @State private var selectedTab = VizRootTab.projects.rawValue
     @State private var editorIsActive = false
 
@@ -39,7 +38,7 @@ struct VizRootView: View {
             }
         }
         .tint(VizDesignMetrics.accent)
-        .preferredColorScheme(editorIsActive ? .dark : (appearance == "system" ? nil : (appearance == "light" ? .light : .dark)))
+        .preferredColorScheme(.dark)
         .animation(VizDesignMetrics.quickMotion, value: editorIsActive)
         .onAppear {
             if VizRootTab(rawValue: selectedTab) == nil { selectedTab = VizRootTab.projects.rawValue }
@@ -59,6 +58,10 @@ private struct VizFiltersHome: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 23) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Filters").font(.title2.weight(.semibold))
+                }.padding(.top, 12)
+
                 LazyVGrid(columns: columns, spacing: 18) {
                     ForEach(VizFilmFilter.allCases) { look in
                         Button {
@@ -556,13 +559,13 @@ private enum VizFilterSample {
 }
 
 private struct VizSettingsHome: View {
-    @AppStorage("viz.appearance") private var appearance = "system"
     @State private var infoMessage: String?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 23) {
-                appearanceSection
+                Text("Settings").font(.largeTitle.weight(.bold)).padding(.top, 12)
+
                 VStack(alignment: .leading, spacing: 9) {
                     VizSectionEyebrow(title: "Editing & export")
                     VizSettingsGroup {
@@ -607,38 +610,4 @@ private struct VizSettingsHome: View {
         } message: { Text(infoMessage ?? "") }
     }
 
-    private var appearanceSection: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            VizSectionEyebrow(title: "Appearance")
-            HStack(spacing: 5) {
-                appearanceOption("System", icon: "circle.lefthalf.filled", value: "system")
-                appearanceOption("Light", icon: "sun.max", value: "light")
-                appearanceOption("Dark", icon: "moon", value: "dark")
-            }
-            .padding(5)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-            .vizLiquidGlass(in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(VizDesignMetrics.hairline, lineWidth: 0.7))
-        }
-    }
-
-    private func appearanceOption(_ title: String, icon: String, value: String) -> some View {
-        let selected = appearance == value
-        return Button { withAnimation(VizDesignMetrics.quickMotion) { appearance = value } } label: {
-            VStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 14, weight: .medium))
-                Text(title).font(.system(size: 11, weight: selected ? .semibold : .medium, design: .rounded))
-            }
-            .foregroundStyle(selected ? VizDesignMetrics.accent : VizDesignMetrics.secondaryText)
-            .frame(maxWidth: .infinity).frame(height: 50)
-            .background {
-                if selected { RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.white.opacity(0.10)).vizLiquidGlass(in: RoundedRectangle(cornerRadius: 11, style: .continuous)) }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        }
-        .buttonStyle(VizPressStyle())
-        .accessibilityLabel("\(title) appearance")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("settings.appearance.\(value)")
-    }
 }

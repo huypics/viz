@@ -10,8 +10,10 @@ import Translation
 
 /// Shared tokens for the editing workspace; media pixels are never tinted.
 enum VizWorkspaceStyle {
-    static let background = Color(uiColor: .systemBackground)
-    static let surface = Color(uiColor: .secondarySystemBackground)
+    static let background = VizDesignMetrics.pageBackground
+    static let surface = VizDesignMetrics.controlSurface
+    static let raised = VizDesignMetrics.raisedSurface
+    static let secondary = VizDesignMetrics.secondaryText
     static let accent = VizDesignMetrics.accent
     static let corner = VizDesignMetrics.controlRadius
     static let spacing: CGFloat = 8
@@ -70,34 +72,13 @@ private struct VizToolLabel: View {
     }
 }
 
-private struct WorkspaceToolStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
+private struct StudioToolLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.lineLimit(1).padding(.horizontal, 8).frame(minHeight: 52)
-            .background(configuration.isPressed ? VizWorkspaceStyle.surface.opacity(0.62) : .clear, in: RoundedRectangle(cornerRadius: VizWorkspaceStyle.corner))
-            .vizLiquidGlass(in: RoundedRectangle(cornerRadius: VizWorkspaceStyle.corner, style: .continuous))
-            .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.35))
-            .contentShape(Rectangle())
-    }
-}
-
-private struct ImportToolLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        VStack(spacing: 2) {
-            configuration.icon.font(.system(size: 15, weight: .medium))
-            configuration.title.font(.caption2.weight(.medium)).lineLimit(1)
+        VStack(spacing: 8) {
+            configuration.icon.font(.system(size: 22, weight: .regular)).frame(height: 24)
+            configuration.title.font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
         }
-    }
-}
-
-private struct ContextToolLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        VStack(spacing: 4) {
-            configuration.icon.frame(width: 22, height: 22)
-            configuration.title.font(.system(size: 11, weight: .medium, design: .rounded))
-                .lineLimit(1).minimumScaleFactor(0.82).multilineTextAlignment(.center).frame(height: 14)
-        }
-        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
     }
 }
 
@@ -116,11 +97,10 @@ private struct ContextToolStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.contextToolWidth) private var width
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.frame(width: width, height: 56)
-            .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.35))
-            .background(configuration.isPressed ? VizWorkspaceStyle.surface : .clear,
+        configuration.label.frame(width: width).frame(maxHeight: .infinity)
+            .foregroundStyle(enabled ? Color.white : VizWorkspaceStyle.secondary.opacity(0.6))
+            .background(configuration.isPressed ? VizWorkspaceStyle.raised : .clear,
                         in: RoundedRectangle(cornerRadius: VizWorkspaceStyle.corner))
-            .vizLiquidGlass(in: RoundedRectangle(cornerRadius: VizWorkspaceStyle.corner, style: .continuous))
             .contentShape(Rectangle())
     }
 }
@@ -168,101 +148,57 @@ private struct ExportSettingsSheet: View {
     let setFrameRate: (Int) -> Void
     let export: () -> Void
     @Environment(\.dismiss) private var dismiss
-    private let choices: [(String, Double)] = [("HD", 720), ("2K", 1440), ("4K", 2160)]
+    private let choices: [(String, Double)] = [("HD", 1280), ("2K", 2560), ("4K", 3840)]
 
     var body: some View {
-        VStack(spacing: 0) {
-            Capsule().fill(.secondary.opacity(0.62)).frame(width: 32, height: 4)
-                .padding(.top, 9).padding(.bottom, 3).accessibilityHidden(true)
-            HStack(spacing: 10) {
+        VStack(spacing: 20) {
+            HStack {
                 Button { dismiss() } label: {
-                    Image("LUCCancel").resizable().scaledToFit().frame(width: 15, height: 15)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel("Close export settings")
-                .accessibilityIdentifier("timeline.export.close")
-                Spacer(minLength: 0)
-                Text("Export").font(.system(size: 15, weight: .semibold, design: .rounded))
-                Spacer(minLength: 0)
-                Text("MP4").font(.system(size: 10, weight: .medium, design: .rounded))
-                    .foregroundStyle(.secondary).frame(width: 44, height: 44)
+                    Image(systemName: "xmark").frame(width: 44, height: 44)
+                }.accessibilityLabel("Close export settings").accessibilityIdentifier("timeline.export.close")
+                Spacer()
+                Text("Export").font(.headline)
+                Spacer()
+                Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
             }
-            .padding(.horizontal, 16).frame(height: 44)
-
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Text("Resolution").font(.system(size: 11, weight: .medium, design: .rounded))
-                    Spacer()
-                    Text(resolution).font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(VizWorkspaceStyle.accent)
-                }.foregroundStyle(.secondary)
-                HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Resolution").foregroundStyle(.secondary)
+                HStack(spacing: 8) {
                     ForEach(choices, id: \.0) { label, size in
                         Button { setResolution(size) } label: {
-                            Text(label).font(.system(size: 11, weight: .semibold, design: .rounded))
-                                .foregroundStyle(resolution == label ? Color.black : Color.white.opacity(0.72))
-                                .frame(maxWidth: .infinity).frame(height: 34)
-                                .background(resolution == label ? VizWorkspaceStyle.accent : .clear,
-                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).disabled(!canChangeResolution)
-                        .accessibilityAddTraits(resolution == label ? .isSelected : [])
+                            Text(label).frame(maxWidth: .infinity, minHeight: 44)
+                                .foregroundStyle(resolution == label ? .black : .white)
+                                .background(resolution == label ? VizWorkspaceStyle.accent : .white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                        }.disabled(!canChangeResolution)
+                            .accessibilityAddTraits(resolution == label ? .isSelected : [])
                     }
                 }
-                .padding(4)
-                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .accessibilityIdentifier("timeline.export.resolution")
-            }
-            .padding(.horizontal, 20).padding(.top, 5)
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Frame rate").font(.system(size: 11, weight: .medium, design: .rounded))
-                    Spacer()
-                    Text("\(frameRate) fps").font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(VizWorkspaceStyle.accent)
-                }.foregroundStyle(.secondary)
-                HStack(spacing: 4) {
+                if !canChangeResolution { Text("Resolution is fixed for this source.").font(.caption).foregroundStyle(.secondary) }
+                Text("Frame rate").foregroundStyle(.secondary).padding(.top, 4)
+                HStack(spacing: 8) {
                     ForEach([30, 60], id: \.self) { rate in
                         Button { setFrameRate(rate) } label: {
-                            Text("\(rate) fps").font(.system(size: 11, weight: .semibold, design: .rounded))
-                                .foregroundStyle(frameRate == rate ? Color.black : Color.white.opacity(0.72))
-                                .frame(maxWidth: .infinity).frame(height: 34)
-                                .background(frameRate == rate ? VizWorkspaceStyle.accent : .clear,
-                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).accessibilityAddTraits(frameRate == rate ? .isSelected : [])
+                            Text("\(rate) fps").frame(maxWidth: .infinity, minHeight: 44)
+                                .foregroundStyle(frameRate == rate ? .black : .white)
+                                .background(frameRate == rate ? VizWorkspaceStyle.accent : .white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                        }.accessibilityAddTraits(frameRate == rate ? .isSelected : [])
                     }
                 }
-                .padding(4)
-                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .accessibilityIdentifier("timeline.export.frameRate")
-            }
-            .padding(.horizontal, 20).padding(.top, 12)
-
-            if !canChangeResolution {
-                Text("Resolution is fixed for this source.")
-                    .font(.system(size: 10, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 6)
-            }
-
+            }.font(.subheadline)
             Button(action: export) {
-                HStack(spacing: 8) {
-                    Image("LUCArrowUp").resizable().scaledToFit().frame(width: 16, height: 16)
-                    Text("Export video").font(.system(size: 12, weight: .semibold, design: .rounded))
-                }
-                .foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 44)
-                .background(VizWorkspaceStyle.accent, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                Text("Export video").font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.black).frame(maxWidth: .infinity, minHeight: 48)
+                    .background(VizWorkspaceStyle.accent, in: RoundedRectangle(cornerRadius: 12))
             }
-            .buttonStyle(VizPressStyle()).disabled(!canExport)
-            .accessibilityIdentifier("timeline.export.confirm")
-            .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 12)
+            .disabled(!canExport).accessibilityIdentifier("timeline.export.confirm")
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.regularMaterial)
-        .background(Color(uiColor: .secondarySystemBackground).opacity(0.78))
-        .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.07)).frame(height: 0.5) }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20).padding(.vertical, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(VizWorkspaceStyle.surface)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("timeline.exportPopover")
+        .presentationDetents([.height(380), .large])
     }
 }
 
@@ -279,17 +215,23 @@ struct TimelineEditorView: View {
         self.initialFileURLs = initialFileURLs
     }
     @State private var pickingVideo = false
-    @State private var pickingAudio = false
+    @State private var pickingPhotosInEditor = false
     @State private var showingVoiceRecorder = false
+    @State private var showingSoundLibrary = false
     @State private var showingStickerKeyboard = false
     @State private var photoSelection: [PhotosPickerItem] = []
+    @StateObject private var photoTransfer = PhotoTransferLoader()
+    @State private var filesImporting = false
+    @State private var importingCompleted = 0
+    @State private var importingTotal = 1
+    @State private var installingPhoto = false
     @State private var photosImporting = false
     @State private var photoImportTask: Task<Void, Never>?
     @State private var pointsPerSecond = 100.0
     @State private var showingTimelineZoom = false
     @State private var showingExportPopover = false
+    @State private var savingExport = false
     @State private var showingAllTracks = false
-    @State private var chromeVisible = true
     @State private var captionBusy = false
     @State private var captionProgress = 0.0
     @State private var showingCaptionPanel = false
@@ -310,6 +252,10 @@ struct TimelineEditorView: View {
     @State private var editingOverlay: ProjectOverlay?
     @State private var overlayToDelete: ProjectOverlay?
     @State private var selectedOverlay: UUID?
+    private var studioToolHeight: CGFloat { dynamicTypeSize.isAccessibilitySize ? 112 : 76 }
+    @ScaledMetric(relativeTo: .caption) private var studioToolWidth: CGFloat = 68
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var pickingOverlay = false
     private var previewAspectRatio: CGFloat {
         max(0.5, min(2.4, CGFloat((model.project.canvas?.width ?? 16) / (model.project.canvas?.height ?? 9))))
@@ -328,10 +274,10 @@ struct TimelineEditorView: View {
     }
     private var visibleTimelineLayerCount: Int { showingAllTracks ? layerCount : 0 }
     private var visibleTimelineHeight: CGFloat {
-        guard showingAllTracks else { return 67 }
+        guard showingAllTracks else { return 82 }
         let fullSupportingRows = min(2, layerCount)
         let partialRow: CGFloat = layerCount > fullSupportingRows ? 18 : 0
-        return 26 + 41 + CGFloat(fullSupportingRows) * 41 + partialRow
+        return 26 + 56 + CGFloat(fullSupportingRows) * 41 + partialRow
     }
     private var visibleOverlays: [ProjectOverlay] {
         guard showingAllTracks else { return [] }
@@ -349,14 +295,10 @@ struct TimelineEditorView: View {
     private var visibleAudioTracks: [ProjectAudio] {
         showingAllTracks ? model.project.audio : []
     }
-    private var selectedStillClip: Bool {
-        guard let selected = model.project.clips.first(where: { $0.id == model.selected }) else { return false }
-        return selected.originalImage != nil
-    }
     private var resolutionLabel: String {
         let longSide = max(model.project.canvas?.width ?? 1080, model.project.canvas?.height ?? 1080)
-        if longSide >= 2000 { return "4K" }
-        if longSide >= 1400 { return "2K" }
+        if longSide >= 3800 { return "4K" }
+        if longSide >= 2500 { return "2K" }
         return "HD"
     }
     private var hasContextualSelection: Bool { model.selected != nil || selectedAudio != nil || selectedOverlay != nil }
@@ -404,27 +346,22 @@ struct TimelineEditorView: View {
         GeometryReader { geometry in
             let size = previewSize(in: geometry.size)
             ZStack {
-                VizWorkspaceStyle.background
-                PlayerSurface(player: model.player)
-                    .frame(width: size.width, height: size.height)
-                if !model.hasNonSDRVideo {
-                    TimelineStillPreviewOverlay(preview: model.stillPreview, player: model.player, isPlaying: model.isPlaying)
-                        .frame(width: size.width, height: size.height)
+                ZStack(alignment: .bottom) {
+                    Color.black
+                    PlayerSurface(player: model.player)
+                    if !model.hasNonSDRVideo {
+                        TimelineStillPreviewOverlay(preview: model.stillPreview, player: model.player, isPlaying: model.isPlaying)
+                    }
+                    TimelineOverlayCanvas(model: model, selected: $selectedOverlay)
                 }
-                TimelineOverlayCanvas(model: model, selected: $selectedOverlay)
-                    .frame(width: size.width, height: size.height)
+                .frame(width: size.width, height: size.height)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topLeading) { if !model.isPlaying { colorStatusBadge } }
             .overlay(alignment: .bottom) { if !model.isPlaying { seekFailureBadge } }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-    private var playbackControls: some View {
-        previewTransport
-            .frame(height: 62)
-            .padding(.horizontal, 12)
-            .accessibilityElement(children: .contain)
     }
     private var timelineContent: some View {
         let laneWidth = max(1, model.timelineDuration * pointsPerSecond)
@@ -435,6 +372,7 @@ struct TimelineEditorView: View {
                     HStack(spacing: 0) {
                         Color.clear.frame(width: max(0, overlay.start.time.seconds * pointsPerSecond), height: 36)
                         TimelineOverlayTrack(overlay: overlay, sourceURL: model.overlayURL(for: overlay), pointsPerSecond: pointsPerSecond,
+                            selected: selectedOverlay == overlay.id,
                             select: { focusOverlay(overlay) },
                             move: { delta in await model.shiftOverlayTime(overlay.id, delta: delta) },
                             trim: { start, delta in await model.trimOverlayTime(overlay.id, startEdge: start, delta: delta) })
@@ -472,104 +410,167 @@ struct TimelineEditorView: View {
                     PhotosPicker(selection: $photoSelection, maxSelectionCount: 10, selectionBehavior: .ordered,
                                  matching: .any(of: [.videos, .images])) {
                         VizIcon.add.image.resizable().scaledToFit().frame(width: 18, height: 18)
-                            .foregroundStyle(.black).frame(width: 36, height: 36)
-                            .background(.white, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            .vizLiquidGlass(in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .foregroundStyle(.white).frame(width: 44, height: 56)
+                            .background(VizWorkspaceStyle.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
-                    .padding(.leading, 8).frame(width: 44, height: 41, alignment: .leading)
+                    .padding(.leading, 8).frame(width: 52, height: 56, alignment: .leading)
                     .accessibilityLabel("Add photos or videos after the final clip")
                     .accessibilityIdentifier("timeline.addMediaTrack")
                 }
-            }.frame(width: laneWidth + 44, height: 41)
+            }.frame(width: laneWidth + 52, height: 56)
         }
     }
     private var timelineViewport: some View {
         CenteredTimelineViewport(time: model.playhead, duration: model.timelineDuration,
                                  pointsPerSecond: pointsPerSecond,
-                                 contentHeight: CGFloat(41 + visibleTimelineLayerCount * 41),
+                                 contentHeight: CGFloat(56 + visibleTimelineLayerCount * 41),
                                  allowsVerticalScroll: showingAllTracks && layerCount > 2,
                                  onSeek: model.seek, onZoom: { pointsPerSecond = $0 }, onTrackingChanged: model.setScrubbing,
                                  onViewportWidth: { timelineViewportWidth = $0 },
                                  onBlankTap: { selectedOverlay = nil; selectedAudio = nil; model.selected = nil },
-                                 contentTrailingWidth: 44) { timelineContent }
+                                 contentTrailingWidth: 52) { timelineContent }
             .frame(height: visibleTimelineHeight)
-            .padding(.horizontal, -12)
+            .padding(.horizontal, -16)
             .overlay { TimelineCenterPlayhead().frame(height: visibleTimelineHeight).allowsHitTesting(false) }
     }
     private var layerExpansionControl: some View {
         Button {
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) { showingAllTracks.toggle() }
+            withAnimation(reduceMotion ? nil : VizDesignMetrics.quickMotion) {
+                showingAllTracks.toggle()
+                if !showingAllTracks { selectedAudio = nil; selectedOverlay = nil }
+            }
         } label: {
-            Label(showingAllTracks ? "Layers" : "Layers", systemImage: showingAllTracks ? "square.3.layers.3d" : "square.3.layers.3d")
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .frame(height: 50).padding(.horizontal, 8)
+            HStack(spacing: 6) {
+                VizIcon.layers.image.resizable().scaledToFit().frame(width: 22, height: 22)
+                Text("Layers \(layerCount)").font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+                Image(systemName: showingAllTracks ? "chevron.down" : "chevron.up")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(showingAllTracks ? VizWorkspaceStyle.accent : VizWorkspaceStyle.secondary)
+            .padding(.horizontal, 10).frame(minHeight: 44)
+            .background(showingAllTracks ? VizWorkspaceStyle.accent.opacity(0.09) : VizWorkspaceStyle.raised.opacity(0.5), in: Capsule())
+            .contentShape(Capsule())
         }
-        .accessibilityLabel(showingAllTracks ? "Hide layers" : "Show layers")
-        .accessibilityValue("\(layerCount) supporting layers")
+        .buttonStyle(.plain)
+        .disabled(layerCount == 0 || model.busy)
+        .accessibilityLabel("Layers")
+        .accessibilityValue(showingAllTracks ? "On" : "Off")
+        .accessibilityAddTraits(showingAllTracks ? .isSelected : [])
         .accessibilityIdentifier("timeline.layers.toggle")
     }
-    @ViewBuilder private var editorWorkspace: some View {
-        ZStack(alignment: .bottom) {
-            editorPreview
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    if model.isPlaying { model.player.pause(); withAnimation(.easeOut(duration: 0.28)) { chromeVisible = true } }
-                    else if !chromeVisible { withAnimation(.easeOut(duration: 0.28)) { chromeVisible = true } }
-                }
-                .accessibilityHint("Tap to show controls or pause playback")
-            VStack(spacing: 8) {
-                Spacer(minLength: 0)
-                playbackControls
-                if model.exporting {
-                    if model.exportInFlight { Text("Exporting…").accessibilityIdentifier("timeline.export.active") }
-                    Button("Cancel timeline export") { model.cancelExport() }.accessibilityIdentifier("timeline.export.cancel")
-                }
-                if let output = model.output { ShareLink("Share timeline export", item: output) }
-                editorBottomToolbar
-            }
-            .padding(.bottom, 4)
-            .opacity(chromeVisible && !model.isPlaying ? 1 : 0)
-            .offset(y: chromeVisible && !model.isPlaying ? 0 : 18)
-            .allowsHitTesting(chromeVisible && !model.isPlaying)
-            .animation(.easeOut(duration: 0.28), value: chromeVisible)
-            .animation(.easeOut(duration: 0.28), value: model.isPlaying)
 
-            if showingAllTracks && !model.isPlaying {
-                VStack(spacing: 10) {
-                    HStack {
-                        Text("LAYERS").font(.system(size: 10, weight: .bold, design: .rounded)).tracking(1.2).foregroundStyle(.secondary)
-                        Spacer()
-                        Button { addTextOverlay() } label: { Label("Text", systemImage: "textformat").font(.system(size: 11, weight: .medium)) }
-                            .accessibilityIdentifier("timeline.overlay.addText")
-                        Menu {
-                            Button("Image or sticker", systemImage: "photo") { pickingOverlay = true }
-                            Button("Text layer", systemImage: "textformat") { addTextOverlay() }
-                        } label: { Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).frame(width: 32, height: 30) }
-                            .accessibilityLabel("Add overlay")
-                        Button { showingCaptionPanel = true } label: { Label("Captions", systemImage: "captions.bubble").font(.system(size: 11, weight: .medium)) }
-                            .disabled(model.busy || captionBusy)
-                            .accessibilityIdentifier("timeline.captions")
-                        Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { showingAllTracks = false } } label: {
-                            Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).frame(width: 34, height: 30)
-                        }.accessibilityLabel("Hide layers")
-                    }
-                    timelineViewport
+    private var editorWorkspace: some View {
+        GeometryReader { geometry in
+            if geometry.size.width > geometry.size.height * 1.15 {
+                HStack(spacing: 16) {
+                    studioPreview
+                    ScrollView(.vertical) { studioDock(compact: geometry.size.height < 360) }
+                        .scrollIndicators(.hidden)
+                        .frame(width: min(420, max(364, geometry.size.width * 0.46)))
+                        .background(VizWorkspaceStyle.surface, in: RoundedRectangle(cornerRadius: 24))
+                }.padding(12)
+            } else {
+                VStack(spacing: 0) {
+                    studioPreview.padding(.horizontal, 16)
+                    studioDock()
+                        .background(VizWorkspaceStyle.surface, in: UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24))
                 }
-                .padding(10)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .vizLiquidGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 0.8))
-                .padding(.horizontal, 4)
-                .padding(.bottom, 70)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .zIndex(2)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: model.isPlaying) { _, playing in
-            withAnimation(.easeOut(duration: 0.34)) { chromeVisible = !playing }
+    }
+
+    private var studioPreview: some View {
+        VStack(spacing: 0) {
+            editorPreview.padding(.top, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("timeline.preview")
+            previewTransport.padding(.horizontal, 4).padding(.vertical, 6)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func studioDock(compact: Bool = false) -> some View {
+        VStack(spacing: 0) {
+            studioTimelineHeader.padding(.horizontal, 16).padding(.top, compact ? 0 : 8)
+            timelineViewport.padding(.horizontal, 16).padding(.top, compact ? 2 : 6).padding(.bottom, compact ? 4 : 12)
+            Rectangle().fill(.white.opacity(0.08)).frame(height: 0.5)
+            studioContextHeader(compact: compact)
+            editorBottomToolbar(compact: compact)
+        }.padding(.bottom, compact ? 0 : 6)
+            .fixedSize(horizontal: false, vertical: true)
+            .layoutPriority(1)
+    }
+
+    @ViewBuilder private var studioTimelineHeader: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Timeline").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                HStack {
+                    studioClipCount
+                    Spacer(minLength: 4)
+                    layerExpansionControl
+                }
+            }
+        } else {
+            HStack {
+                Text("Timeline").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                studioClipCount
+                Spacer(minLength: 4)
+                layerExpansionControl
+            }
         }
+    }
+
+    private var studioClipCount: some View {
+        Text("\(model.project.clips.count) \(model.project.clips.count == 1 ? "clip" : "clips")")
+            .font(.caption).foregroundStyle(VizWorkspaceStyle.secondary).lineLimit(1)
+    }
+
+    private var studioContextTitle: String {
+        if let index = model.project.clips.firstIndex(where: { $0.id == model.selected }) {
+            return String(format: "Clip %02d", index + 1)
+        }
+        if selectedAudio != nil { return "Audio" }
+        if let overlay = model.project.overlays?.first(where: { $0.id == selectedOverlay }) {
+            return overlay.content == .text ? "Text" : "Image & sticker"
+        }
+        return "Your edit"
+    }
+
+    private var studioContextHint: String {
+        if model.selected != nil { return "Drag clip edges to trim" }
+        if selectedAudio != nil { return "Mix and arrange your sound" }
+        if selectedOverlay != nil { return "Edit your layer on the canvas" }
+        return "Select a clip to edit"
+    }
+
+    private func studioContextHeader(compact: Bool) -> some View {
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(hasContextualSelection ? VizWorkspaceStyle.accent : VizWorkspaceStyle.secondary)
+                .frame(width: 3, height: 26).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(studioContextTitle).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .accessibilityIdentifier("timeline.context.title")
+                if !compact && !dynamicTypeSize.isAccessibilitySize {
+                    Text(studioContextHint).font(.caption2).foregroundStyle(VizWorkspaceStyle.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+            if hasContextualSelection {
+                Button {
+                    model.selected = nil; selectedAudio = nil; selectedOverlay = nil
+                } label: {
+                    Text("Done").font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14).frame(minHeight: 44)
+                        .background(VizWorkspaceStyle.raised, in: Capsule())
+                }
+                .buttonStyle(.plain).foregroundStyle(.white)
+                .accessibilityLabel("Done")
+                .accessibilityIdentifier("timeline.context.back")
+            }
+        }.padding(.horizontal, 16).padding(.top, compact ? 0 : 8).frame(minHeight: compact ? 44 : 52)
     }
     private var emptyEditor: some View {
         VStack(spacing: 16) {
@@ -588,45 +589,52 @@ struct TimelineEditorView: View {
     }
 
     private var editorHeader: some View {
-        ZStack {
-            HStack {
-                Button { dismiss() } label: {
-                    Image("LUCBack").resizable().scaledToFit().frame(width: 17, height: 17)
-                        .foregroundStyle(.primary).frame(width: 42, height: 42).vizLiquidGlass(in: Circle())
-                }.accessibilityLabel("Back to Projects")
-                Spacer(minLength: 8)
-                if !model.project.clips.isEmpty {
-                    exportSettingsButton
-                }
+        HStack(spacing: 8) {
+            Button { dismiss() } label: {
+                Image("LUCBack").resizable().scaledToFit().frame(width: 18, height: 18)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
+            .buttonStyle(.plain).accessibilityLabel("Back to Projects")
+            .accessibilityIdentifier("timeline.back")
+            if !dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: -3) {
+                Text("viz").font(.system(size: 25, weight: .black, design: .rounded)).tracking(-1.6)
+                Text("STUDIO").font(.system(size: 8, weight: .semibold)).tracking(2)
+                    .foregroundStyle(VizWorkspaceStyle.secondary)
+            }.accessibilityElement(children: .ignore).accessibilityLabel("Viz Studio")
+            }
+            Spacer(minLength: 0)
+            historyControls
             if !model.project.clips.isEmpty {
-                HStack(spacing: 10) {
-                    Button { Task { await model.undo() } } label: {
-                        VizIcon.undo.image.resizable().scaledToFit().frame(width: 18, height: 18)
-                            .foregroundStyle(model.canUndo && !model.busy ? .primary : .tertiary)
-                            .frame(width: 42, height: 42).vizLiquidGlass(in: Circle())
-                    }
-                    .disabled(!model.canUndo || model.busy).accessibilityLabel("Undo")
-                    Button { Task { await model.redo() } } label: {
-                        VizIcon.redo.image.resizable().scaledToFit().frame(width: 18, height: 18)
-                            .foregroundStyle(model.canRedo && !model.busy ? .primary : .tertiary)
-                            .frame(width: 42, height: 42).vizLiquidGlass(in: Circle())
-                    }
-                    .disabled(!model.canRedo || model.busy).accessibilityLabel("Redo")
-                }
+                exportSettingsButton
             }
         }
-        .frame(height: 44)
+        .foregroundStyle(.white)
+        .frame(minHeight: 52)
+        .padding(.horizontal, 12)
+    }
+
+    private var historyControls: some View {
+        HStack(spacing: 0) {
+                Button { Task { await model.undo() } } label: {
+                    VizIcon.undo.image.resizable().scaledToFit().frame(width: 17, height: 17)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.disabled(model.busy || !model.canUndo).accessibilityLabel("Undo")
+                Button { Task { await model.redo() } } label: {
+                    VizIcon.redo.image.resizable().scaledToFit().frame(width: 17, height: 17)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.disabled(model.busy || !model.canRedo).accessibilityLabel("Redo")
+        }.buttonStyle(.plain).foregroundStyle(.secondary)
     }
 
     private var exportSettingsButton: some View {
         Button { showingExportPopover = true } label: {
             HStack(spacing: 6) {
-                Text(resolutionLabel).font(.system(size: 12, weight: .semibold, design: .rounded))
-                Image("LUCArrowUp").resizable().scaledToFit().frame(width: 17, height: 17)
+                Text("Export").font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                Image("LUCArrowUp").resizable().scaledToFit().frame(width: 14, height: 14)
             }
-            .foregroundStyle(VizWorkspaceStyle.accent).padding(.horizontal, 12)
-            .frame(height: 42).vizLiquidGlass(in: Capsule()).contentShape(Capsule())
+            .foregroundStyle(.black).padding(.horizontal, 14).frame(minHeight: 44)
+            .background(VizWorkspaceStyle.accent, in: Capsule()).contentShape(Capsule())
         }
         .disabled(model.busy)
         .accessibilityLabel("Export and output settings")
@@ -640,8 +648,7 @@ struct TimelineEditorView: View {
                 setFrameRate: { model.setOutputFrameRate($0) },
                 export: { showingExportPopover = false; Task { await model.export() } }
             )
-            .presentationDetents([.height(316)])
-            .presentationDragIndicator(.hidden)
+            .presentationDragIndicator(.visible)
             .presentationCornerRadius(24)
             .presentationBackground(.regularMaterial)
         }
@@ -652,8 +659,9 @@ struct TimelineEditorView: View {
             Button {
                 exactSeekText = String(format: "%.3f", model.playhead); showingTimelineZoom = true
             } label: {
-                Text(timeLabel(model.playhead)).font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                Text(timeLabel(model.playhead))
+                    .font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }
             .accessibilityIdentifier("timeline.time")
             .accessibilityLabel("Current time \(timeLabel(model.playhead)). Tap to enter a time.")
@@ -675,21 +683,19 @@ struct TimelineEditorView: View {
                 (model.isPlaying ? VizIcon.pause : VizIcon.play).image.resizable().scaledToFit()
                     .frame(width: 25, height: 25).padding(.leading, 3)
                     .foregroundStyle(.white)
-                    .frame(width: 58, height: 58)
-                    .background(Circle().fill(.white.opacity(0.12)).vizLiquidGlass(in: Circle()))
-                    .overlay(Circle().strokeBorder(.white.opacity(0.18), lineWidth: 0.8))
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(VizPressStyle())
             .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
             .accessibilityIdentifier("timeline.playback.toggle")
-            Text(timeLabel(model.timelineDuration)).font(.system(size: 13, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            Text(timeLabel(model.timelineDuration))
+                .font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
                 .accessibilityLabel("Total duration \(timeLabel(model.timelineDuration))")
+                .accessibilityIdentifier("timeline.duration")
         }
-        .padding(.horizontal, 14).padding(.vertical, 4)
-        .background(Capsule().fill(.ultraThinMaterial).vizLiquidGlass(in: Capsule()))
-        .overlay(Capsule().strokeBorder(.white.opacity(0.11), lineWidth: 0.8))
-        .frame(maxWidth: 300)
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
         .accessibilityValue(String(format: "%.3f seconds", model.playhead))
     }
 
@@ -702,35 +708,49 @@ struct TimelineEditorView: View {
         guard !items.isEmpty, !photosImporting else { return }
         model.error = nil
         photosImporting = true
+        importingCompleted = 0; importingTotal = items.count; installingPhoto = false
         photoImportTask = Task {
             defer { photosImporting = false; photoSelection = []; photoImportTask = nil }
             for item in items {
                 guard !Task.isCancelled else { break }
+                installingPhoto = false
                 do {
                     if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
-                        guard let transfer = try await item.loadTransferable(type: PhotosVideoTransfer.self) else {
+                        guard let transfer = try await photoTransfer.load(item, type: PhotosVideoTransfer.self) else {
                             model.error = "This Photos video is unavailable or unsupported."; break
                         }
                         defer { try? FileManager.default.removeItem(at: transfer.url) }
                         try Task.checkCancellation()
+                        installingPhoto = true
                         await model.add(.success(transfer.url), audio: false, adoptStagedFile: true)
                     } else {
-                        guard let transfer = try await item.loadTransferable(type: PhotosImageTransfer.self) else {
+                        guard let transfer = try await photoTransfer.load(item, type: PhotosImageTransfer.self) else {
                             model.error = "This Photos image is unavailable or unsupported."; break
                         }
                         defer { try? FileManager.default.removeItem(at: transfer.url) }
                         try Task.checkCancellation()
+                        installingPhoto = true
                         await model.addPhoto(transfer.url)
                     }
                     if model.error != nil { break }
+                    importingCompleted += 1
                 } catch is CancellationError { break }
-                catch { model.error = "Could not import this Photos item: \(error.localizedDescription)"; break }
+                catch {
+                    if !Task.isCancelled && (error as NSError).code != NSUserCancelledError {
+                        model.error = "Could not import this Photos item: \(error.localizedDescription)"
+                    }
+                    break
+                }
             }
         }
     }
 
     @MainActor private func importFiles(_ urls: [URL]) async {
+        guard !urls.isEmpty, !filesImporting else { return }
+        filesImporting = true; importingCompleted = 0; importingTotal = urls.count
+        defer { filesImporting = false }
         for url in urls {
+            guard !Task.isCancelled else { return }
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             guard let type = UTType(filenameExtension: url.pathExtension) else {
@@ -746,7 +766,16 @@ struct TimelineEditorView: View {
                 return
             }
             if model.error != nil { return }
+            importingCompleted += 1
         }
+    }
+
+    private var transferIsActive: Bool { model.exporting || photosImporting || filesImporting }
+    private var importingFraction: Double {
+        let current = photosImporting
+            ? (installingPhoto ? 0.75 + model.importProgress * 0.25 : photoTransfer.fraction * 0.75)
+            : model.importProgress
+        return min(1, (Double(importingCompleted) + current) / Double(max(1, importingTotal)))
     }
 
     /// Keep an edited audio edge reachable without moving the playhead when it
@@ -773,12 +802,9 @@ struct TimelineEditorView: View {
             start: ProjectTime(CMTime(seconds: start, preferredTimescale: 60000)),
             duration: ProjectTime(CMTime(seconds: min(3, model.timelineDuration - start), preferredTimescale: 60000)),
             x: 0.5, y: 0.5, width: 0.55, font: "system", weight: "semibold", color: "white", alignment: "center")
-        Task {
-            await model.setOverlay(layer)
-            selectedOverlay = layer.id
-            editingOverlay = layer
-            showingAllTracks = true
-        }
+        model.player.pause()
+        model.previewOverlayDraft(layer)
+        editingOverlay = layer
     }
     @MainActor private func processInitialImports() async {
         while model.busy && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(60)) }
@@ -803,8 +829,8 @@ struct TimelineEditorView: View {
             if state == "adjust" { adjusting = true }
         case "default": showingExportPopover = false; model.seek(min(0.05, model.timelineDuration))
         case "text", "textPanel":
-            guard let overlay = model.project.overlays?.first(where: { $0.content == .text }) else { return }
             showingAllTracks = true
+            guard let overlay = model.project.overlays?.first(where: { $0.content == .text }) else { return }
             model.seek(min(model.timelineDuration, overlay.start.time.seconds + min(0.05, overlay.duration.time.seconds / 2)))
             selectedOverlay = overlay.id
             if state == "textPanel" { editingOverlay = overlay }
@@ -845,8 +871,7 @@ struct TimelineEditorView: View {
                 let group = UUID()
                 await model.setCaptionCues(transcript.cues, group: group)
                 pendingCaptionGroup = group
-                showingAllTracks = true
-                if let target, target != transcript.sourceLanguage {
+                    if let target, target != transcript.sourceLanguage {
                     pendingCaptionCues = transcript.cues
                     let sourceLanguage = transcript.sourceLanguage == "und" ? nil : Locale.Language(identifier: transcript.sourceLanguage)
                     let targetLanguage = Locale.Language(identifier: target)
@@ -863,144 +888,125 @@ struct TimelineEditorView: View {
             }
         }
     }
-    private var editorBottomToolbar: some View {
-        GeometryReader { geometry in
-            let evenlySpacedCount = toolbarEvenSpacingCount
-            let cellWidth = evenlySpacedCount > 0 ? geometry.size.width / CGFloat(evenlySpacedCount) : 58
-            ScrollViewReader { toolbarProxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                    Color.clear.frame(width: 1, height: 1).id("toolbar-leading")
-                    if hasContextualSelection {
-                        Button {
-                            model.selected = nil
-                            selectedAudio = nil
-                            selectedOverlay = nil
-                        } label: {
-                            Image("LUCBack").resizable().scaledToFit().frame(width: 17, height: 17)
-                                .frame(width: cellWidth, height: 56).contentShape(Rectangle())
-                        }
-                        .accessibilityLabel("Back to common editing tools")
-                        .accessibilityIdentifier("timeline.context.back")
-                    }
-                    if !hasContextualSelection {
-                        layerExpansionControl
-                        Menu {
-                            Button { pickingAudio = true } label: { Label("Add audio file", systemImage: "folder") }
-                        } label: { VizToolLabel(title: "Audio", icon: .audio) }
-                            .disabled(model.busy || photosImporting || model.project.clips.isEmpty).accessibilityIdentifier("timeline.addAudio")
-                        Button { showingStickerKeyboard = true } label: { Label("Sticker", systemImage: "face.smiling") }
-                            .disabled(model.busy || model.hasNonSDRMedia).accessibilityIdentifier("timeline.tool.sticker")
-                        Button { showingVoiceRecorder = true } label: { VizToolLabel(title: "Voice", icon: .audio) }
-                            .disabled(model.busy || model.project.clips.isEmpty).accessibilityIdentifier("timeline.tool.voice")
-                    }
-                if let selected = model.project.clips.first(where: { $0.id == model.selected }) {
-                        if selected.originalImage != nil {
-                            Menu {
-                                Button("Shorten by 0.5 s") { Task { await model.changePhotoDuration(selected.id, delta: -0.5) } }
-                                    .disabled(model.busy || selected.duration.time.seconds <= 0.5)
-                                Button("Lengthen by 0.5 s") { Task { await model.changePhotoDuration(selected.id, delta: 0.5) } }
-                                    .disabled(model.busy)
-                            } label: { VizToolLabel(title: "Duration", icon: .duration) }
-                                .accessibilityIdentifier("timeline.photo.duration")
-                            Button { model.player.pause(); model.focusSelectedClip(); framingClip = selected } label: { VizToolLabel(title: "Frame", icon: .frame) }
-                                .disabled(model.busy).accessibilityIdentifier("timeline.frame")
-                            if !model.hasNonSDRMedia {
-                                Button { showingFilterPicker = true } label: { VizToolLabel(title: "Filters", icon: .aperture) }
-                                    .disabled(model.busy).accessibilityIdentifier("timeline.filters")
-                                Button { model.focusSelectedClip(); adjusting = true } label: { VizToolLabel(title: "Adjust", icon: .adjust) }
-                                    .disabled(model.busy).accessibilityIdentifier("timeline.adjust")
-                            }
-                            Button { Task { await model.move(selected.id, by: -1) } } label: { VizToolLabel(title: "Earlier", icon: .earlier) }
-                                .disabled(!model.canMoveEarlier || model.busy).accessibilityLabel("Move clip earlier")
-                            Button { Task { await model.move(selected.id, by: 1) } } label: { VizToolLabel(title: "Later", icon: .later) }
-                                .disabled(!model.canMoveLater || model.busy).accessibilityLabel("Move clip later")
-                        } else {
-                            Button { editingSourceAudio = selected } label: { VizToolLabel(title: "Volume", icon: .volume) }
-                                .disabled(model.busy).accessibilityLabel("Adjust clip volume").accessibilityIdentifier("timeline.sourceAudio.mix")
-                            Button { Task { await model.splitSelected() } } label: { VizToolLabel(title: "Trim", icon: .trim) }
-                                .disabled(!model.canSplit || model.busy).accessibilityIdentifier("timeline.tool.trim")
-                            Button { speedClip = selected } label: { VizToolLabel(title: "Speed", icon: .speed) }.disabled(model.busy).accessibilityIdentifier("timeline.speed")
-                            if !model.hasNonSDRVideo {
-                                Button { transitionClip = selected } label: { VizToolLabel(title: "Fade", icon: .transition) }
-                                    .disabled(model.busy).accessibilityLabel("Clip edge fade").accessibilityIdentifier("timeline.transition")
-                            }
-                            Button { model.player.pause(); model.focusSelectedClip(); framingClip = selected } label: { VizToolLabel(title: "Frame", icon: .frame) }.disabled(model.busy).accessibilityIdentifier("timeline.frame")
-                            if !model.hasNonSDRMedia {
-                                Button { showingFilterPicker = true } label: { VizToolLabel(title: "Filters", icon: .aperture) }.disabled(model.busy).accessibilityIdentifier("timeline.filters")
-                                Button { model.focusSelectedClip(); adjusting = true } label: { VizToolLabel(title: "Adjust", icon: .adjust) }.disabled(model.busy).accessibilityIdentifier("timeline.adjust")
-                            }
-                            Button { Task { await model.move(selected.id, by: -1) } } label: { VizToolLabel(title: "Earlier", icon: .earlier) }
-                                .disabled(!model.canMoveEarlier || model.busy).accessibilityLabel("Move clip earlier")
-                            Button { Task { await model.move(selected.id, by: 1) } } label: { VizToolLabel(title: "Later", icon: .later) }
-                                .disabled(!model.canMoveLater || model.busy).accessibilityLabel("Move clip later")
-                            Button { Task { await model.duplicateSelected() } } label: { VizToolLabel(title: "Duplicate", icon: .duplicate) }
-                                .disabled(model.busy).accessibilityLabel("Duplicate clip")
-                        }
-                        Button { Task { await model.deleteSelected() } } label: { VizToolLabel(title: "Delete", icon: .delete) }
-                            .disabled(model.project.clips.count < 2 || model.busy)
-                    }
-                    if let id = selectedOverlay, let layer = model.project.overlays?.first(where: { $0.id == id }) {
-                        Button { editingOverlay = layer } label: { VizToolLabel(title: "Edit", icon: .adjust) }.accessibilityLabel("Edit overlay")
-                        Button {
-                            var updated = layer
-                            updated.visible = !(layer.visible ?? true)
-                            Task { await model.setOverlay(updated) }
-                        } label: { VizToolLabel(title: (layer.visible ?? true) ? "Hide" : "Show", icon: .layers) }
-                            .disabled(model.busy).accessibilityLabel((layer.visible ?? true) ? "Hide overlay" : "Show overlay")
-                        Button { Task { await model.moveOverlay(id, by: -1) } } label: { VizToolLabel(title: "Behind", icon: .earlier) }
-                            .disabled(model.busy).accessibilityLabel("Move overlay backward")
-                        Button { Task { await model.moveOverlay(id, by: 1) } } label: { VizToolLabel(title: "Forward", icon: .later) }
-                            .disabled(model.busy).accessibilityLabel("Move overlay forward")
-                        Button { Task { await model.duplicateOverlay(id) } } label: { VizToolLabel(title: "Duplicate", icon: .duplicate) }.disabled(model.busy).accessibilityLabel("Duplicate overlay")
-                        Button(role: .destructive) { overlayToDelete = layer } label: { VizToolLabel(title: "Delete", icon: .delete) }.disabled(model.busy).accessibilityLabel("Delete overlay")
-                    }
-                    if let id = selectedAudio, let audio = model.project.audio.first(where: { $0.id == id }) {
-                        Button { editingAudio = audio } label: { VizToolLabel(title: "Mix", icon: .adjust) }
-                            .disabled(model.busy).accessibilityLabel("Edit selected audio").accessibilityIdentifier("timeline.audio.edit")
-                        Button {
-                            var mix = audio.mix ?? AudioClipMix()
-                            mix.muted.toggle()
-                            Task { await model.setAudioMix(id, mix: mix) }
-                        } label: { VizToolLabel(title: (audio.mix?.muted ?? false) ? "Unmute" : "Mute", icon: (audio.mix?.muted ?? false) ? .volume : .mute) }
-                            .disabled(model.busy).accessibilityIdentifier("timeline.audio.mute")
-                        Button(role: .destructive) { audioToDelete = audio } label: { VizToolLabel(title: "Delete", icon: .delete) }
-                            .disabled(model.busy).accessibilityLabel("Delete selected audio").accessibilityIdentifier("timeline.audio.delete")
-                    }
-                    if selectedOverlay != nil {
-                        Button { selectedOverlay = nil } label: { VizToolLabel(title: "Deselect", icon: .done) }
-                            .accessibilityLabel("Deselect overlay").accessibilityIdentifier("overlay.canvas.deselect")
-                    }
-                }
-                .labelStyle(ContextToolLabelStyle()).buttonStyle(ContextToolStyle())
-                .environment(\.contextToolWidth, cellWidth)
-                .scrollTargetLayout()
-            }
-            .defaultScrollAnchor(.leading)
-            .scrollTargetBehavior(.viewAligned)
-            .accessibilityIdentifier("timeline.contextTools")
-            .accessibilityHint("Scroll horizontally for more editing tools.")
-            .task {
-                await Task.yield()
-                toolbarProxy.scrollTo("toolbar-leading", anchor: .leading)
-            }
-            .onChange(of: hasContextualSelection) { _, _ in
-                toolbarProxy.scrollTo("toolbar-leading", anchor: .leading)
-            }
-            }
-        }
-        .frame(height: 56).frame(maxWidth: .infinity)
-        .background { Capsule().fill(.ultraThinMaterial).vizLiquidGlass(in: Capsule()) }
-        .padding(.horizontal, 6)
+    private var studioToolCount: CGFloat {
+        if model.selected != nil { return 5 }
+        if selectedAudio != nil { return 3 }
+        if selectedOverlay != nil { return 4 }
+        return 5
     }
 
-    private var toolbarEvenSpacingCount: Int {
-        if !hasContextualSelection { return 4 }
-        if selectedStillClip { return model.hasNonSDRMedia ? 6 : 8 }
-        if selectedAudio != nil { return 4 }
-        if selectedOverlay != nil { return 8 }
-        if model.selected != nil { return model.hasNonSDRMedia ? 8 : 12 }
-        return 5
+    private func editorBottomToolbar(compact: Bool) -> some View {
+        GeometryReader { geometry in
+            ScrollView(.horizontal, showsIndicators: true) {
+                HStack(spacing: 0) { contextualTools }
+                    .labelStyle(StudioToolLabelStyle()).buttonStyle(ContextToolStyle())
+                    .environment(\.contextToolWidth, max(studioToolWidth, geometry.size.width / studioToolCount))
+                    .frame(minHeight: compact ? max(64, studioToolHeight - 12) : studioToolHeight)
+            }
+            .accessibilityIdentifier("timeline.contextTools")
+        }
+        .frame(height: compact ? max(64, studioToolHeight - 12) : studioToolHeight).padding(.horizontal, 12)
+        .id(selectionKey)
+    }
+
+    private var selectionKey: String {
+        model.selected?.uuidString ?? selectedAudio?.uuidString ?? selectedOverlay?.uuidString ?? "none"
+    }
+
+    @ViewBuilder private var contextualTools: some View {
+        if let clip = model.project.clips.first(where: { $0.id == model.selected }) {
+            if clip.originalImage == nil {
+                Button { Task { await model.splitSelected() } } label: { VizToolLabel(title: "Split", icon: .split) }
+                    .disabled(!model.canSplit || model.busy).accessibilityIdentifier("timeline.tool.trim")
+            } else {
+                Menu {
+                    Button { Task { await model.changePhotoDuration(clip.id, delta: -0.5) } } label: { Label("Shorten by 0.5 s", systemImage: "minus.circle") }
+                        .disabled(model.busy || clip.duration.time.seconds <= 0.5).accessibilityIdentifier("timeline.photo.shorten")
+                    Button { Task { await model.changePhotoDuration(clip.id, delta: 0.5) } } label: { Label("Lengthen by 0.5 s", systemImage: "plus.circle") }
+                        .disabled(model.busy).accessibilityIdentifier("timeline.photo.lengthen")
+                } label: { VizToolLabel(title: "Duration", icon: .duration) }
+            }
+            Button { showingFilterPicker = true } label: { VizToolLabel(title: "Looks", icon: .aperture) }
+                .disabled(model.busy || model.hasNonSDRMedia).accessibilityIdentifier("timeline.filters")
+            Button { model.player.pause(); model.focusSelectedClip(); framingClip = clip } label: { VizToolLabel(title: "Frame", icon: .frame) }
+                .disabled(model.busy).accessibilityIdentifier("timeline.frame")
+            if clip.originalImage == nil {
+                Button { editingSourceAudio = clip } label: { VizToolLabel(title: "Volume", icon: .volume) }
+                    .disabled(model.busy).accessibilityIdentifier("timeline.sourceAudio.mix")
+            } else {
+                Button { model.focusSelectedClip(); adjusting = true } label: { VizToolLabel(title: "Adjust", icon: .adjust) }
+                    .disabled(model.busy || model.hasNonSDRMedia).accessibilityIdentifier("timeline.adjust")
+            }
+            Menu {
+                if clip.originalImage == nil {
+                    Section("Picture & motion") {
+                        Button { model.focusSelectedClip(); adjusting = true } label: { Label("Adjust", systemImage: "slider.horizontal.3") }
+                            .disabled(model.busy || model.hasNonSDRMedia).accessibilityIdentifier("timeline.adjust")
+                        Button { speedClip = clip } label: { Label("Speed", systemImage: "speedometer") }
+                            .disabled(model.busy).accessibilityIdentifier("timeline.speed")
+                        Button { transitionClip = clip } label: { Label("Fade", systemImage: "arrow.left.and.right") }
+                            .disabled(model.busy || model.hasNonSDRVideo).accessibilityIdentifier("timeline.transition")
+                    }
+                }
+                Section("Arrange") {
+                    Button { Task { await model.move(clip.id, by: -1) } } label: { Label("Move earlier", systemImage: "arrow.left") }
+                        .disabled(model.busy || !model.canMoveEarlier)
+                    Button { Task { await model.move(clip.id, by: 1) } } label: { Label("Move later", systemImage: "arrow.right") }
+                        .disabled(model.busy || !model.canMoveLater)
+                    Button { Task { await model.duplicateSelected() } } label: { Label("Duplicate clip", systemImage: "plus.square.on.square") }
+                        .disabled(model.busy)
+                }
+                Button(role: .destructive) { Task { await model.deleteSelected() } } label: { Label("Delete", systemImage: "trash") }
+                    .disabled(model.busy || model.project.clips.count < 2)
+            } label: { VizToolLabel(title: "More", icon: .more) }
+            .accessibilityIdentifier("timeline.tools.clipMore")
+        } else if let id = selectedAudio, let audio = model.project.audio.first(where: { $0.id == id }) {
+            Button { editingAudio = audio } label: { VizToolLabel(title: "Mix", icon: .adjust) }
+                .disabled(model.busy).accessibilityIdentifier("timeline.audio.edit")
+            Button {
+                var mix = audio.mix ?? AudioClipMix(); mix.muted.toggle()
+                Task { await model.setAudioMix(id, mix: mix) }
+            } label: { VizToolLabel(title: (audio.mix?.muted ?? false) ? "Unmute" : "Mute", icon: (audio.mix?.muted ?? false) ? .volume : .mute) }
+                .disabled(model.busy).accessibilityIdentifier("timeline.audio.mute")
+            Button(role: .destructive) { audioToDelete = audio } label: { VizToolLabel(title: "Delete", icon: .delete) }
+                .disabled(model.busy).accessibilityIdentifier("timeline.audio.delete")
+        } else if let id = selectedOverlay, let layer = model.project.overlays?.first(where: { $0.id == id }) {
+            Button { editingOverlay = layer } label: { VizToolLabel(title: "Edit", icon: .adjust) }.disabled(model.busy)
+            Button {
+                var updated = layer; updated.visible = !(layer.visible ?? true)
+                Task { await model.setOverlay(updated) }
+            } label: { Label((layer.visible ?? true) ? "Hide" : "Show", systemImage: (layer.visible ?? true) ? "eye" : "eye.slash") }
+                .disabled(model.busy).accessibilityLabel((layer.visible ?? true) ? "Hide overlay" : "Show overlay")
+            Button { Task { await model.duplicateOverlay(id) } } label: { VizToolLabel(title: "Duplicate", icon: .duplicate) }.disabled(model.busy)
+            Menu {
+                Section("Arrange") {
+                    Button { Task { await model.moveOverlay(id, by: -1) } } label: { Label("Move backward", systemImage: "arrow.down.square") }
+                    Button { Task { await model.moveOverlay(id, by: 1) } } label: { Label("Move forward", systemImage: "arrow.up.square") }
+                }
+                Button(role: .destructive) { overlayToDelete = layer } label: { Label("Delete", systemImage: "trash") }
+                    .accessibilityIdentifier("timeline.overlay.delete")
+            } label: { VizToolLabel(title: "More", icon: .more) }
+            .disabled(model.busy).accessibilityIdentifier("timeline.overlay.more")
+        } else {
+            Menu {
+                Button("Photos", systemImage: "photo.on.rectangle") { pickingPhotosInEditor = true }
+                Button("Files", systemImage: "folder") { pickingVideo = true }
+            } label: { VizToolLabel(title: "Media", icon: .add) }
+                .disabled(model.busy || photosImporting).accessibilityIdentifier("timeline.addMedia")
+            Button { addTextOverlay() } label: { VizToolLabel(title: "Text", icon: .text) }
+                .disabled(model.busy || model.hasNonSDRMedia).accessibilityIdentifier("timeline.overlay.addText")
+            Button { model.player.pause(); showingSoundLibrary = true } label: { VizToolLabel(title: "Sound", icon: .audio) }
+                .disabled(model.busy).accessibilityIdentifier("timeline.addAudio")
+            Button { showingStickerKeyboard = true } label: { Label("Sticker", systemImage: "face.smiling") }
+                .disabled(model.busy || model.hasNonSDRMedia).accessibilityIdentifier("timeline.tool.sticker")
+            Menu {
+                Button("Voice recording", systemImage: "mic") { model.player.pause(); showingVoiceRecorder = true }
+                    .accessibilityIdentifier("timeline.tool.voice")
+                Button("Captions", systemImage: "captions.bubble") { showingCaptionPanel = true }.disabled(captionBusy)
+                Button("Image or GIF layer", systemImage: "square.on.square") { pickingOverlay = true }.disabled(model.hasNonSDRMedia)
+            } label: { VizToolLabel(title: "More", icon: .more) }
+            .disabled(model.busy).accessibilityIdentifier("timeline.tools.more")
+        }
     }
 
     private var editorWorkspacePresentations: some View {
@@ -1026,7 +1032,16 @@ struct TimelineEditorView: View {
                         x: 0.5, y: 0.5, width: 0.32, font: "system", weight: "regular", color: "white", alignment: "center")
                     Task { await model.setOverlay(layer); selectedOverlay = layer.id; showingStickerKeyboard = false }
                 }
-                .presentationDetents([.medium, .large]).presentationBackground(.ultraThinMaterial).presentationCornerRadius(28)
+                .presentationDetents([.height(72)]).presentationDragIndicator(.hidden)
+                    .presentationBackground(.regularMaterial).presentationCornerRadius(20)
+            }
+            .sheet(isPresented: $showingSoundLibrary) {
+                SoundLibrarySheet { url, attribution in
+                    let start = min(model.playhead, max(0, model.timelineDuration - 0.1))
+                    await model.add(.success(url), audio: true, audioStart: start, audioAttribution: attribution)
+                    return model.error == nil
+                }
+                .presentationDetents([.medium, .large])
             }
             .sheet(isPresented: $showingCaptionPanel) {
                 CaptionGenerationSheet(isGenerating: captionBusy, progress: captionProgress) { target in
@@ -1060,7 +1075,11 @@ struct TimelineEditorView: View {
         }
         .sheet(isPresented: $showingVoiceRecorder) {
             VoiceRecordingSheet(maxDuration: max(0.5, model.timelineDuration - model.playhead)) { url in
-                Task { await model.add(.success(url), audio: true, audioStart: model.playhead) }
+                Task {
+                    let start = min(model.playhead, max(0, model.timelineDuration - 0.1))
+                    await model.add(.success(url), audio: true, audioStart: start, adoptStagedFile: true)
+                    try? FileManager.default.removeItem(at: url)
+                }
             }
             .presentationDetents([.height(320)])
             .presentationBackground(.ultraThinMaterial)
@@ -1097,7 +1116,10 @@ struct TimelineEditorView: View {
             VisualOverlaySheet(overlay: overlay, timelineDuration: model.timelineDuration,
                 player: model.player, previewState: model.stillPreview, isPlaying: model.isPlaying,
                 canvas: model.project.canvas?.size,
-                apply: { value in Task { await model.setOverlay(value) } },
+                apply: { value in Task {
+                    await model.setOverlay(value)
+                    if model.project.overlays?.contains(where: { $0.id == value.id }) == true { selectedOverlay = value.id }
+                } },
                 preview: { model.previewOverlayDraft($0) },
                 cancel: { model.discardOverlayDraft() })
                 // Keep the canvas visible above the keyboard while editing text.
@@ -1140,20 +1162,16 @@ struct TimelineEditorView: View {
                 Text("Select a clip to apply a filter.").padding()
             }
         }
-        .fileImporter(isPresented: $pickingVideo, allowedContentTypes: [.movie, .video, .audiovisualContent], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $pickingVideo, allowedContentTypes: [.movie, .video, .audiovisualContent, .image], allowsMultipleSelection: true) { result in
             Task { await importFiles((try? result.get()) ?? []) }
         }
-        .fileImporter(isPresented: $pickingAudio, allowedContentTypes: [.audio]) { result in Task { await model.add(result, audio: true) } }
         .fileImporter(isPresented: $pickingOverlay, allowedContentTypes: [.image]) { result in Task { await model.importOverlay(result) } }
         .alert("Unable to continue", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK") { model.error = nil } } message: { Text(model.error ?? "") }
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            editorHeader.padding(.top, 1).opacity(model.isPlaying || !chromeVisible ? 0 : 1)
-                .allowsHitTesting(!model.isPlaying && chromeVisible)
-                .animation(.easeOut(duration: 0.28), value: model.isPlaying)
-                .animation(.easeOut(duration: 0.28), value: chromeVisible)
+            editorHeader
             Group { if model.project.clips.isEmpty { emptyEditor } else { editorWorkspacePresentations } }
                 .frame(maxHeight: .infinity, alignment: .top)
 #if DEBUG
@@ -1162,19 +1180,9 @@ struct TimelineEditorView: View {
             }
 #endif
         }
-        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .topTrailing) {
-            if photosImporting {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Importing").font(.system(size: 11, weight: .medium))
-                    Button("Cancel") { photoImportTask?.cancel() }
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .padding(.horizontal, 11).padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: Capsule()).vizLiquidGlass(in: Capsule())
-                .padding(.top, 48).padding(.trailing, 14)
-            } else if captionBusy {
+            if captionBusy {
                 HStack(spacing: 8) {
                     ProgressView(value: captionProgress).frame(width: 26)
                     Text("Creating captions").font(.system(size: 11, weight: .medium))
@@ -1188,6 +1196,17 @@ struct TimelineEditorView: View {
                     .padding(.top, 46).padding(.trailing, 16)
             }
         }
+        .overlay {
+            if transferIsActive {
+                MediaTransferScreen(exporting: model.exporting,
+                    progress: model.exporting ? model.exportProgress : importingFraction,
+                    cancel: model.exporting ? { model.cancelExport() } : (photosImporting ? { photoImportTask?.cancel() } : nil))
+                    .transition(.opacity)
+                    .zIndex(100)
+            }
+        }
+        .statusBarHidden(transferIsActive)
+        .onChange(of: transferIsActive) { _, active in UIApplication.shared.isIdleTimerDisabled = active }
         .background(VizWorkspaceStyle.background).tint(VizWorkspaceStyle.accent)
         .preferredColorScheme(.dark)
         .toolbar(.hidden, for: .tabBar)
@@ -1202,13 +1221,20 @@ struct TimelineEditorView: View {
             if ProcessInfo.processInfo.environment[Viz60Storage.testKey] != nil {
                 VStack {
                     Text(model.project.id.uuidString).accessibilityIdentifier("timeline.test.projectID")
+                    Text(String(format: "import=%.4f export=%.4f original=%d", model.lastImportSeconds, model.lastExportSeconds, model.lastExportUsedOriginal ? 1 : 0)).accessibilityIdentifier("timeline.test.performance")
+                    Text(String(format: "%.0fx%.0f@%d", model.project.canvas?.width ?? 0, model.project.canvas?.height ?? 0, model.outputFrameRate)).accessibilityIdentifier("timeline.test.output")
+                    Text(model.output?.path ?? "none").accessibilityIdentifier("timeline.test.exportURL")
                     Text(selectedOverlay?.uuidString ?? "none").accessibilityIdentifier("timeline.test.selectedOverlay")
                 }.font(.system(size: 1)).opacity(0.01).allowsHitTesting(false)
             }
         }
 #endif
         .onChange(of: selectedOverlay) { _, selection in
-            if selection != nil { selectedAudio = nil; model.selected = nil }
+            if selection != nil { selectedAudio = nil; model.selected = nil; showingAllTracks = true }
+        }
+        .onChange(of: layerCount) { previous, count in
+            if count == 0 { showingAllTracks = false }
+            else if count > previous { showingAllTracks = true }
         }
         .onChange(of: model.project.audio) { _, clips in
             if let selectedAudio, !clips.contains(where: { $0.id == selectedAudio }) { self.selectedAudio = nil }
@@ -1223,8 +1249,20 @@ struct TimelineEditorView: View {
             guard !items.isEmpty, !photosImporting else { return }
             beginPhotosImport(items)
         }
+        .photosPicker(isPresented: $pickingPhotosInEditor, selection: $photoSelection,
+                      maxSelectionCount: 10, selectionBehavior: .ordered,
+                      matching: .any(of: [.videos, .images]))
+        .onChange(of: model.output) { _, output in
+            if output != nil { savingExport = true }
+        }
+        .sheet(isPresented: $savingExport) {
+            if let output = model.output {
+                VideoExportFilePicker(url: output) { savingExport = false }
+                    .ignoresSafeArea()
+            }
+        }
         .task { await processInitialImports() }
-        .onDisappear { photoImportTask?.cancel() }
+        .onDisappear { photoImportTask?.cancel(); UIApplication.shared.isIdleTimerDisabled = false }
         .confirmationDialog("Delete overlay?", isPresented: overlayDeletePresentation,
             titleVisibility: .visible, presenting: overlayToDelete) { layer in
                 Button("Delete overlay", role: .destructive) { Task { await model.removeOverlay(layer.id) } }
@@ -1296,7 +1334,7 @@ private struct VisualOverlaySheet: View {
                 switch tab {
                 case .text:
                     VStack(alignment: .leading, spacing: 10) {
-                        TextField("Type something…", text: $draft.value, axis: .vertical)
+                        TextField("Type something…", text: Binding(get: { draft.value }, set: { draft.value = String($0.prefix(500)) }), axis: .vertical)
                             .font(.system(size: 17, weight: .medium, design: .rounded))
                             .lineLimit(1...3).textFieldStyle(.plain).padding(12)
                             .background(VizWorkspaceStyle.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -1467,6 +1505,7 @@ private struct VoiceRecordingSheet: View {
     @State private var elapsed = 0.0
     @State private var permissionGranted = false
     @State private var errorMessage: String?
+    @State private var submitted = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -1510,6 +1549,7 @@ private struct VoiceRecordingSheet: View {
         .onDisappear {
             timer?.invalidate(); timer = nil
             recorder?.stop()
+            if !submitted, let url = recorder?.url { try? FileManager.default.removeItem(at: url) }
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
@@ -1550,7 +1590,7 @@ private struct VoiceRecordingSheet: View {
     }
     private func stopAndUseRecording() {
         guard let url = recorder?.url, elapsed >= 0.3 else { return }
-        stopRecording(); finished(url); dismiss()
+        stopRecording(); submitted = true; finished(url); dismiss()
     }
     private func timeString(_ seconds: Double) -> String {
         let value = max(0, Int(seconds))
@@ -1669,84 +1709,6 @@ private struct CaptionGenerationSheet: View {
     }
 }
 
-/// Uses the real iOS emoji/sticker keyboard. Pasted sticker attachments become
-/// transparent image layers; regular emoji remain crisp system text layers.
-private struct SystemStickerPickerSheet: View {
-    let onSticker: (UIImage) -> Void
-    let onEmoji: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
-    var body: some View {
-        VStack(spacing: 16) {
-            Capsule().fill(.secondary.opacity(0.65)).frame(width: 34, height: 4).padding(.top, 10)
-            HStack {
-                Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).frame(width: 42, height: 42) }
-                Spacer()
-                Text("Stickers").font(.system(size: 17, weight: .semibold, design: .rounded))
-                Spacer()
-                Button("Done") {
-                    let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !value.isEmpty { onEmoji(value) } else { dismiss() }
-                }.font(.system(size: 13, weight: .semibold)).frame(width: 52, height: 42)
-            }.padding(.horizontal, 14)
-            Text("Open the emoji keyboard, switch to Stickers, then tap a sticker to add it to your video.")
-                .font(.system(size: 12, weight: .regular, design: .rounded)).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center).padding(.horizontal, 28)
-            StickerKeyboardTextView(text: $text, onSticker: onSticker)
-                .frame(height: 70).padding(.horizontal, 18)
-            Spacer(minLength: 0)
-        }
-        .background(Color(uiColor: .systemBackground))
-        .task { try? await Task.sleep(for: .milliseconds(350)); NotificationCenter.default.post(name: .vizStickerFocus, object: nil) }
-    }
-}
-
-private extension Notification.Name { static let vizStickerFocus = Notification.Name("vizStickerFocus") }
-
-private struct StickerKeyboardTextView: UIViewRepresentable {
-    @Binding var text: String
-    let onSticker: (UIImage) -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-    func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
-        view.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.7)
-        view.layer.cornerRadius = 14
-        view.font = .systemFont(ofSize: 22)
-        view.textColor = .label
-        view.text = text
-        view.keyboardType = .default
-        view.returnKeyType = .done
-        view.delegate = context.coordinator
-        context.coordinator.view = view
-        NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.focus), name: .vizStickerFocus, object: nil)
-        DispatchQueue.main.async { view.becomeFirstResponder() }
-        return view
-    }
-    func updateUIView(_ view: UITextView, context: Context) { if view.text != text { view.text = text } }
-    static func dismantleUIView(_ view: UITextView, coordinator: Coordinator) {
-        NotificationCenter.default.removeObserver(coordinator)
-        view.resignFirstResponder()
-    }
-    final class Coordinator: NSObject, UITextViewDelegate {
-        let parent: StickerKeyboardTextView
-        weak var view: UITextView?
-        init(_ parent: StickerKeyboardTextView) { self.parent = parent }
-        @objc func focus() { view?.becomeFirstResponder() }
-        func textViewDidChange(_ textView: UITextView) {
-            let full = textView.attributedText ?? NSAttributedString(string: textView.text)
-            var picked: UIImage?
-            full.enumerateAttribute(.attachment, in: NSRange(location: 0, length: full.length)) { value, _, stop in
-                guard let attachment = value as? NSTextAttachment else { return }
-                picked = attachment.image ?? attachment.fileWrapper?.regularFileContents.flatMap(UIImage.init(data:))
-                if picked != nil { stop.pointee = true }
-            }
-            if let picked { parent.onSticker(picked); return }
-            parent.text = textView.text
-        }
-    }
-}
-
-
 private struct TransitionSheet: View {
     let duration: Double
     let apply: (Double) -> Void
@@ -1830,7 +1792,8 @@ private struct ClipSpeedSheet: View {
                         .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
                         .foregroundStyle(abs(pow(10, logarithm) - rate) < 0.03 ? VizWorkspaceStyle.accent : Color.secondary)
                         .frame(maxWidth: .infinity, minHeight: 38)
-                        .accessibilityLabel("Set speed to \(rate) times")
+                        .accessibilityLabel(String(format: "Set speed to %.1f times", rate))
+                        .accessibilityIdentifier("clip.speed.preset.\(String(format: "%.1f", rate))")
                 }
                 Button { logarithm = 0 } label: { Image(systemName: "arrow.counterclockwise").frame(width: 40, height: 38) }
                     .accessibilityLabel("Reset speed").accessibilityIdentifier("clip.speed.reset")
@@ -1870,7 +1833,7 @@ private struct ClipFramingSheet: View {
                     GeometryReader { geometry in
                         ZStack {
                             Color.black
-                            VideoPlayer(player: player).allowsHitTesting(false)
+                            PlayerSurface(player: player).allowsHitTesting(false)
                             TimelineStillPreviewOverlay(preview: previewState, player: player, isPlaying: isPlaying, showsPlayControl: false)
                                 .allowsHitTesting(false)
                             Rectangle().stroke(.white.opacity(0.35), lineWidth: 1).padding(1).allowsHitTesting(false)

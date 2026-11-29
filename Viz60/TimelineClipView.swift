@@ -35,14 +35,6 @@ struct TimelineClipView: View {
                                    duration: clip.originalImage == nil ? CMTime(seconds: max(minimumSourceDuration, clip.duration.time.seconds + liveRightDelta - liveLeftDelta), preferredTimescale: 60000) : CMTime(seconds: 3, preferredTimescale: 600),
                    phase: clip.originalImage == nil ? -liveLeftDelta / max(clip.duration.time.seconds, 0.1) : 0)
                 .clipShape(RoundedRectangle(cornerRadius: 7))
-            if liveWidth >= 58 {
-                Text("\(max(0.1, clip.timelineDuration.seconds + Double(rightDelta - leftDelta) * secondsPerPoint), specifier: "%.1f") s")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded)).monospacedDigit()
-                    .padding(.horizontal, 5).padding(.vertical, 2)
-                    .background(.black.opacity(0.68), in: Capsule())
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .padding(.leading, 7).allowsHitTesting(false).accessibilityHidden(true)
-            }
             if selected { RoundedRectangle(cornerRadius: 7).stroke(VizWorkspaceStyle.accent, lineWidth: 2).padding(1).allowsHitTesting(false) }
             if targeted { Rectangle().fill(VizWorkspaceStyle.accent).frame(width: 3).frame(maxWidth: .infinity, alignment: .leading).allowsHitTesting(false) }
             if selected {
@@ -53,7 +45,7 @@ struct TimelineClipView: View {
                 }
             }
         }
-        .frame(width: liveWidth, height: 41)
+        .frame(width: liveWidth, height: 56)
         .contentShape(RoundedRectangle(cornerRadius: 8))
         .onTapGesture(perform: select)
         .draggable(clip.id.uuidString)
